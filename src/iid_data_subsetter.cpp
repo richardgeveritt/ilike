@@ -1,4 +1,5 @@
 #include "iid_data_subsetter.h"
+#include "hooks.h"
 #include "distributions.h"
 #include "parameters.h"
 #include "data_subsampler.h"
@@ -59,7 +60,7 @@ void IIDDataSubsetter::subset(size_t num_pieces)
     if (this->subsampler->ratio!=0.0)
     {
       if (this->subsampler->ratio!=current_ratio)
-        Rcpp::stop("IIDDataSubsetter::subset - not yet implemented where we have different subsetting ratios for different variables in the data.");
+        ilike::stop("IIDDataSubsetter::subset - not yet implemented where we have different subsetting ratios for different variables in the data.");
       this->subsampler->ratio = current_ratio;
     }
     else

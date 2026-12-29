@@ -1,4 +1,5 @@
 #include "no_u_turn_mcmc.h"
+#include "hooks.h"
 #include "hmc_proposal_kernel.h"
 #include "mcmc_adaptor.h"
 #include "index.h"
@@ -58,7 +59,7 @@ const HMCProposalKernel* NoUTurnMCMC::hamiltonian() const
 {
   const HMCProposalKernel* kernel = dynamic_cast<const HMCProposalKernel*>(this->proposal.get());
   if (kernel == NULL)
-    Rcpp::stop("nuts: the move has no Hamiltonian system.");
+    ilike::stop("nuts: the move has no Hamiltonian system.");
   return kernel;
 }
 
@@ -495,7 +496,7 @@ void NoUTurnMCMC::diagnostic_move_in_place(RandomNumberGenerator &rng,
 Particle NoUTurnMCMC::subsample_move(RandomNumberGenerator &rng,
                                      const Particle &particle) const
 {
-  Rcpp::stop("nuts with subsampling is not available.");
+  ilike::stop("nuts with subsampling is not available.");
 }
 
 }

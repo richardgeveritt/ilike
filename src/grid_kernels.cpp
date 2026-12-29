@@ -1,4 +1,5 @@
 #include "grid_kernels.h"
+#include "hooks.h"
 #include "proposal_target.h"
 #include "distributions.h"
 
@@ -18,7 +19,7 @@ GridDistributionFactor::GridDistributionFactor(const std::string &variable_in, c
   : GammaDistributionFactor(variable_in, 1.0, 1.0), values(values_in), log_weights(log_weights_in)
 {
   if (this->values.n_elem != this->log_weights.n_elem)
-    Rcpp::stop("grid: the values and their log weights differ in number.");
+    ilike::stop("grid: the values and their log weights differ in number.");
   // divided by the sum of the weights, as the simulator does
   if (this->log_weights.n_elem > 0)
   {
@@ -40,7 +41,7 @@ double GridDistributionFactor::distribution_evaluate(const Parameters &input) co
 
 arma::mat GridDistributionFactor::distribution_evaluate_gradient(const std::string &variable, const Parameters &input) const
 {
-  Rcpp::stop("grid: a variable on a grid has no gradient.");
+  ilike::stop("grid: a variable on a grid has no gradient.");
 }
 
 GridIndependentProposalKernel::GridIndependentProposalKernel(const std::string &variable_in, const arma::colvec &values_in,
@@ -48,7 +49,7 @@ GridIndependentProposalKernel::GridIndependentProposalKernel(const std::string &
   : GammaIndependentProposalKernel(variable_in, 1.0, 1.0), grid_variable(variable_in), values(values_in)
 {
   if (values_in.n_elem != log_weights_in.n_elem)
-    Rcpp::stop("grid: the values and their log weights differ in number.");
+    ilike::stop("grid: the values and their log weights differ in number.");
   this->probabilities = arma::exp(log_weights_in - log_weights_in.max());
   this->probabilities = this->probabilities/arma::accu(this->probabilities);
 }
@@ -92,7 +93,7 @@ GridRandomWalkProposalKernel::GridRandomWalkProposalKernel(const std::string &va
   : UniformRandomWalkProposalKernel(variable_in, 0.0), grid_variable(variable_in), values(arma::sort(values_in))
 {
   if (this->values.n_elem < 2)
-    Rcpp::stop("grid_rw: the grid has at least two values.");
+    ilike::stop("grid_rw: the grid has at least two values.");
 }
 
 GridRandomWalkProposalKernel::GridRandomWalkProposalKernel(const GridRandomWalkProposalKernel &another)
@@ -104,7 +105,7 @@ double GridRandomWalkProposalKernel::step(RandomNumberGenerator &rng, double x) 
 {
   const long k = grid_position(this->values, x);
   if (k < 0)
-    Rcpp::stop("grid_rw: " + this->grid_variable + " is not on its grid.");
+    ilike::stop("grid_rw: " + this->grid_variable + " is not on its grid.");
   const long next = k + ((runif(rng) < 0.5) ? -1 : 1);
   if ((next < 0) || (next >= long(this->values.n_elem)))
     return this->values[k];

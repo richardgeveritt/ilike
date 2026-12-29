@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include <cmath>
 #include "annealed_path.h"
 
@@ -42,7 +43,7 @@ FieldPath::FieldPath(const std::string &variable_in,
   this->reversible = reversible_in;
   this->data = data_in;
   if (this->reversible && (this->reverse_sweep == NULL))
-    Rcpp::stop("FieldPath: a reversible path needs the reverse sweep.");
+    ilike::stop("FieldPath: a reversible path needs the reverse sweep.");
 }
 
 AnnealedPath* FieldPath::duplicate() const

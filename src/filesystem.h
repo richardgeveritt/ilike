@@ -9,6 +9,7 @@
 #define FILESYSTEM_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 using namespace Rcpp;
 
 #include <sys/types.h>
@@ -48,7 +49,7 @@ inline void make_directory(const std::string &sPath)
   nError = mkdir(sPath.c_str(),nMode); // can be used on non-Windows
 #endif
   if (nError != 0) {
-    stop("Error creating directory.");
+    ilike::stop("Error creating directory.");
   }
 }
 }

@@ -29,6 +29,7 @@
 #endif
 
 #include <highfive/highfive.hpp>
+#include "hooks.h"
 #include <RcppArmadillo.h>
 #include <string>
 #include <vector>
@@ -421,7 +422,7 @@ public:
     if ((nrows == 0) || (ncols == 0)) return;
     Entry &e = this->entry(path, Kind::rows, ncols);
     if (e.ncols != ncols)
-      Rcpp::stop("H5AppendBuffer: rows of " + std::to_string(ncols) + " values appended to " + path + ", which has rows of " + std::to_string(e.ncols) + ".");
+      ilike::stop("H5AppendBuffer: rows of " + std::to_string(ncols) + " values appended to " + path + ", which has rows of " + std::to_string(e.ncols) + ".");
     e.d.insert(e.d.end(), values, values + nrows*ncols);
     this->count = this->count + nrows*ncols;
   }

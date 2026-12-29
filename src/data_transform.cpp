@@ -1,4 +1,5 @@
 #include "data_transform.h"
+#include "hooks.h"
 
 namespace ilike
 {
@@ -9,7 +10,7 @@ RecursiveSpectrumTransform::RecursiveSpectrumTransform(const std::string &name_i
   estimate(forgetting, lag_window, M)
 {
   if (this->hop < 1)
-    Rcpp::stop("local_whittle: hop is a whole number of samples, at least 1.");
+    ilike::stop("local_whittle: hop is a whole number of samples, at least 1.");
 }
 
 arma::mat RecursiveSpectrumTransform::at(size_t time, const Data &all_data)
@@ -27,7 +28,7 @@ arma::mat RecursiveSpectrumTransform::at(size_t time, const Data &all_data)
   }
   const arma::uword needed = arma::uword(time + 1)*this->hop;  // samples 0..needed - 1
   if (needed > length)
-    Rcpp::stop("local_whittle (factor " + this->factor + "): the filter's time " + std::to_string(time) +
+    ilike::stop("local_whittle (factor " + this->factor + "): the filter's time " + std::to_string(time) +
                " has no spectral estimate: the signal of " + std::to_string(length) + " samples gives " +
                std::to_string(length/this->hop) + " (times 0 to " + std::to_string((long)(length/this->hop) - 1) +
                ", the estimate at sample hop - 1 + time × hop), so the last index of ssm(…) is at most " +
@@ -40,7 +41,7 @@ arma::mat RecursiveSpectrumTransform::at(size_t time, const Data &all_data)
     {
       const arma::colvec v = y.row(s).t();
       if (!v.is_finite())
-        Rcpp::stop("local_whittle (factor " + this->factor + "): sample " + std::to_string(s + 1) + " (row " + std::to_string(s + 1) +
+        ilike::stop("local_whittle (factor " + this->factor + "): sample " + std::to_string(s + 1) + " (row " + std::to_string(s + 1) +
                    ") of the signal " + this->signal + " has a missing or infinite value.");
       this->cross.add(v);
     }
@@ -55,7 +56,7 @@ arma::mat RecursiveSpectrumTransform::at(size_t time, const Data &all_data)
   {
     const double v = y(s);
     if (!std::isfinite(v))
-      Rcpp::stop("local_whittle (factor " + this->factor + "): sample " + std::to_string(s + 1) + " of the signal " + this->signal +
+      ilike::stop("local_whittle (factor " + this->factor + "): sample " + std::to_string(s + 1) + " of the signal " + this->signal +
                  " is missing or infinite.");
     this->estimate.add(v);
   }

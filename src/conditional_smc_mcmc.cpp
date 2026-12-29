@@ -1,4 +1,5 @@
 #include "coupled_draws.h"
+#include "hooks.h"
 #include <typeinfo>
 #include "conditional_smc_mcmc.h"
 #include "complete_data_ssm_factor.h"
@@ -111,7 +112,7 @@ const CompleteDataSSMFactor* ConditionalSMCMCMC::find_factor(const Particle &par
     for (size_t i = 0; (i < exact->number_of_likelihood_factors()) && (found == NULL); ++i)
       found = dynamic_cast<const CompleteDataSSMFactor*>(exact->get_likelihood_factor(i));
   if (found == NULL)
-    Rcpp::stop("conditional_smc: factor " + std::to_string(this->factor + 1) + " is not ssm(inner, path = …).");
+    ilike::stop("conditional_smc: factor " + std::to_string(this->factor + 1) + " is not ssm(inner, path = …).");
   return found;
 }
 
@@ -155,7 +156,7 @@ Particle ConditionalSMCMCMC::move(RandomNumberGenerator &rng,
     this->filter->set_compact_stored_output(false);
     this->filter->set_lag(this->filter->number_of_times() + 1);
     if ((this->backward || this->ancestor_sampling) && !this->filter->has_backward_density())
-      Rcpp::stop(who + ": path = backward and path = ancestor_sampling need the density of the transition model "
+      ilike::stop(who + ": path = backward and path = ancestor_sampling need the density of the transition model "
                  "(evaluate_log_transition_model, or a built-in transition); path = ancestral does not.");
     this->filter->set_ancestor_sampling(this->ancestor_sampling);
     if (this->resampling_scheme_given)
@@ -174,7 +175,7 @@ Particle ConditionalSMCMCMC::move(RandomNumberGenerator &rng,
   const Parameters conditioned = ssm->conditioned_on(particle.parameters);
   std::unique_ptr<SMCOutput> run(this->filter->run(conditioned));
   if (run->number_of_stored_generations() != this->filter->number_of_times())
-    Rcpp::stop(who + ": the filter's run kept " + std::to_string(run->number_of_stored_generations()) + " generations, not " +
+    ilike::stop(who + ": the filter's run kept " + std::to_string(run->number_of_stored_generations()) + " generations, not " +
                std::to_string(this->filter->number_of_times()) + ".");
   Parameters drawn;
   this->filter->set_coupled_draws(NULL);
@@ -185,7 +186,7 @@ Particle ConditionalSMCMCMC::move(RandomNumberGenerator &rng,
     const arma::mat &path = static_cast<const Parameters&>(drawn)[v];
     const arma::mat &current = static_cast<const Parameters&>(particle.parameters)[v];
     if ((path.n_rows != current.n_rows) || (path.n_cols != current.n_cols))
-      Rcpp::stop(who + ": the filter's state " + v + " has " + std::to_string(path.n_cols) + " elements, while " + v +
+      ilike::stop(who + ": the filter's state " + v + " has " + std::to_string(path.n_cols) + " elements, while " + v +
                  " has " + std::to_string(current.n_cols) + " columns.");
     same = same && arma::approx_equal(path, current, "absdiff", 0.0);
   }
@@ -214,7 +215,7 @@ Particle ConditionalSMCMCMC::move_on_estimated_factor(RandomNumberGenerator &rng
   // ((B3) pf(…, path = [x, v]): the path's state variables, drawn together)
   const std::vector<std::string> names = LatentCandidates::split_names(this->variable);
   if (this->ancestor_sampling)
-    Rcpp::stop(who + ": path = ancestor_sampling is not available on pf(…, path = " + LatentCandidates::listed(this->variable) + "), whose run the move "
+    ilike::stop(who + ": path = ancestor_sampling is not available on pf(…, path = " + LatentCandidates::listed(this->variable) + "), whose run the move "
                "makes the factor's current one (ancestor sampling is a partially collapsed step; its order with the PMMH moves "
                "is not settled). Use path = ancestral or path = backward.");
   Particle moved = particle;
@@ -223,29 +224,29 @@ Particle ConditionalSMCMCMC::move_on_estimated_factor(RandomNumberGenerator &rng
   SMC* filter = dynamic_cast<SMC*>(current->get_likelihood_estimator());
   ParticleFilter* particle_filter = dynamic_cast<ParticleFilter*>(filter);
   if (filter == NULL)
-    Rcpp::stop(who + ": factor " + std::to_string(this->factor + 1) + " has no run of an SMC algorithm to condition on.");
+    ilike::stop(who + ": factor " + std::to_string(this->factor + 1) + " has no run of an SMC algorithm to condition on.");
   // (dev/algorithms/active-subspaces.md AS6) as for sample_path
   if (filter->follows_caller())
-    Rcpp::stop(who + ": factor " + std::to_string(this->factor + 1) + " follows the outer annealing (anneal = inside), and a "
+    ilike::stop(who + ": factor " + std::to_string(this->factor + 1) + " follows the outer annealing (anneal = inside), and a "
                "conditional run of it is not available.");
   filter->check_conditional_run(who);
   const std::string kind = (particle_filter != NULL) ? "pf(…, path = " + LatentCandidates::listed(this->variable) + ")"
                                                      : "integrate " + this->variable + " with smc(…)";
   if ((this->particles != 0) && (this->particles != filter->get_number_of_particles()))
-    Rcpp::stop(who + ": on " + kind + " the conditional run is the factor's, with " +
+    ilike::stop(who + ": on " + kind + " the conditional run is the factor's, with " +
                std::to_string(filter->get_number_of_particles()) + " particles (leave particles out, or give that number).");
   if (this->backward && (particle_filter == NULL))
-    Rcpp::stop(who + ": path = backward is for a particle filter (an SMC sampler's moves have no density, and only its final "
+    ilike::stop(who + ": path = backward is for a particle filter (an SMC sampler's moves have no density, and only its final "
                "points matter): use path = ancestral.");
   if (this->backward && !filter->has_backward_density())
-    Rcpp::stop(who + ": path = backward needs the density of the transition model (evaluate_log_transition_model, or a "
+    ilike::stop(who + ": path = backward needs the density of the transition model (evaluate_log_transition_model, or a "
                "built-in transition); path = ancestral does not.");
   // (a filter's generations are its times; a sampler's, as many as its run
   // made, all kept: the conditional run, through the same fixed sequence,
   // makes as many)
   const size_t T = (particle_filter != NULL) ? particle_filter->number_of_times() : current->number_of_stored_generations();
   if ((T == 0) || (current->number_of_stored_generations() != T))
-    Rcpp::stop(who + ": the factor's run kept " + std::to_string(current->number_of_stored_generations()) + " generations, not " +
+    ilike::stop(who + ": the factor's run kept " + std::to_string(current->number_of_stored_generations()) + " generations, not " +
                std::to_string(T) + ".");
   // k given the current run (the reference: a path of that run), by its ancestors
   Parameters visible_storage;
@@ -259,7 +260,7 @@ Particle ConditionalSMCMCMC::move_on_estimated_factor(RandomNumberGenerator &rng
     {
       const arma::mat* state = static_cast<const Parameters&>(point).find_vector(v);
       if (state == NULL)
-        Rcpp::stop(who + ": the inner algorithm's points have no variable " + v + " (a path takes the names of the inner states).");
+        ilike::stop(who + ": the inner algorithm's points have no variable " + v + " (a path takes the names of the inner states).");
       reference[t][v] = *state;
     }
   }
@@ -278,7 +279,7 @@ Particle ConditionalSMCMCMC::move_on_estimated_factor(RandomNumberGenerator &rng
   }
   run->write_to_file_flag = false;
   if (run->number_of_stored_generations() != T)
-    Rcpp::stop(who + ": the conditional run kept " + std::to_string(run->number_of_stored_generations()) + " generations, not " +
+    ilike::stop(who + ": the conditional run kept " + std::to_string(run->number_of_stored_generations()) + " generations, not " +
                std::to_string(T) + ".");
   // the new value: a filter's path (one row per time), or a sampler's final point
   std::vector<size_t> chosen = run->select_path(rng, this->backward, conditioned, this->coupled_draws);
@@ -295,12 +296,12 @@ Particle ConditionalSMCMCMC::move_on_estimated_factor(RandomNumberGenerator &rng
     {
       const arma::mat* found = static_cast<const Parameters&>(point).find_vector(v);
       if (found == NULL)
-        Rcpp::stop(who + ": the inner algorithm's points have no variable " + v + ".");
+        ilike::stop(who + ": the inner algorithm's points have no variable " + v + ".");
       path = *found;
     }
     const arma::mat* x = static_cast<const Parameters&>(moved.parameters).find_vector(v);
     if ((x == NULL) || (x->n_rows != path.n_rows) || (x->n_cols != path.n_cols))
-      Rcpp::stop(who + ": " + v + " needs an initial value of " + std::to_string(path.n_rows) + " x " +
+      ilike::stop(who + ": " + v + " needs an initial value of " + std::to_string(path.n_rows) + " x " +
                  std::to_string(path.n_cols) + " (initial_values)" + ((particle_filter != NULL) ? ", one row per time." : "."));
     paths.push_back(path);
   }
@@ -331,10 +332,10 @@ Particle ConditionalSMCMCMC::move_on_model_variable(RandomNumberGenerator &rng, 
   // point back into the chain, drawn again from their seeds
   const std::vector<size_t> estimated = this->candidates.estimated_factors(particle);
   if (!this->sampler.path)
-    Rcpp::stop(who + ": the move's sampler was not built.");
+    ilike::stop(who + ": the move's sampler was not built.");
   const arma::mat* current = static_cast<const Parameters&>(particle.parameters).find_vector(this->variable);
   if (current == NULL)
-    Rcpp::stop(who + ": " + this->variable + " has no value (initial_values).");
+    ilike::stop(who + ": " + this->variable + " has no value (initial_values).");
   // the first generation: the current u (replaced by the reference's first
   // point) and N - 1 draws from u's statements given theta; (AS13 step 3) on
   // a subspace, N - 1 draws of theta's active part given its inactive part,
@@ -343,7 +344,7 @@ Particle ConditionalSMCMCMC::move_on_model_variable(RandomNumberGenerator &rng, 
   if (this->subspace)
   {
     if ((current->n_rows != this->subspace->theta_rows()) || (current->n_cols != this->subspace->theta_cols()))
-      Rcpp::stop(who + ": " + this->variable + " does not have the shape of subspace " + this->subspace->get_name() + "'s variable.");
+      ilike::stop(who + ": " + this->variable + " does not have the shape of subspace " + this->subspace->get_name() + "'s variable.");
     starts.push_back(*current);
     const arma::colvec x = arma::vectorise(*current);
     for (size_t n = 1; n < this->particles; ++n)
@@ -352,7 +353,7 @@ Particle ConditionalSMCMCMC::move_on_model_variable(RandomNumberGenerator &rng, 
   else
     starts = this->candidates.draw(rng, particle.parameters, *current);
   if (starts.size() != this->particles)
-    Rcpp::stop(who + ": " + std::to_string(starts.size()) + " starting points for " + std::to_string(this->particles) + " particles.");
+    ilike::stop(who + ": " + std::to_string(starts.size()) + " starting points for " + std::to_string(this->particles) + " particles.");
   Particle chosen_particle;
   arma::mat chosen = estimated.empty()
     ? this->sampler.path->conditional_state(rng, particle.parameters, this->variable, starts, particle.tuning,
@@ -360,7 +361,7 @@ Particle ConditionalSMCMCMC::move_on_model_variable(RandomNumberGenerator &rng, 
     : this->sampler.path->conditional_state(rng, particle.parameters, this->variable, starts, particle.tuning,
                                             &particle, estimated, &chosen_particle, this->coupled_draws);
   if ((chosen.n_rows != current->n_rows) || (chosen.n_cols != current->n_cols))
-    Rcpp::stop(who + ": the sampler's point of " + this->variable + " has another size than " + this->variable + ".");
+    ilike::stop(who + ": the sampler's point of " + this->variable + " has another size than " + this->variable + ".");
   if (arma::approx_equal(chosen, *current, "absdiff", 0.0))
   {
     Particle same = particle;
@@ -400,7 +401,7 @@ void ConditionalSMCMCMC::adaptive_move_in_place(RandomNumberGenerator &rng,
 Particle ConditionalSMCMCMC::subsample_move(RandomNumberGenerator &rng,
                                             const Particle &particle) const
 {
-  Rcpp::stop("conditional_smc with subsampling is not available.");
+  ilike::stop("conditional_smc with subsampling is not available.");
 }
 
 }
@@ -511,7 +512,7 @@ void ConditionalSMCMCMC::check_coupled_start(const Particle &x) const
     const SMC* run = dynamic_cast<const SMC*>(kept->get_likelihood_estimator());
     const std::string who = "conditional_smc(" + LatentCandidates::listed(this->variable) + ", ...)";
     if (run == NULL)
-      Rcpp::stop("unbiased MCMC: " + who + ": the kept run is not an SMC algorithm's.");
+      ilike::stop("unbiased MCMC: " + who + ": the kept run is not an SMC algorithm's.");
     return;
   }
   // (on a path of ssm(…): any resampling scheme since UM-20; ancestor

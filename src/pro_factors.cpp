@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include "pro_factors.h"
 #include "plate_likelihood_estimator.h"
 #include "independent_proposal_kernel.h"
@@ -22,13 +23,13 @@ Parameters pro_copy(const Parameters &parameters, const std::vector<std::string>
     {
       const std::string own = variable + "_" + std::to_string(j + 1);
       if (parameters.find_vector(own) == NULL)
-        Rcpp::stop("pro(…): neither " + variable + " nor its copy " + own + " is a parameter.");
+        ilike::stop("pro(…): neither " + variable + " nor its copy " + own + " is a parameter.");
       copy[variable] = arma::mat(parameters[own]);
       continue;
     }
     const arma::mat &values = parameters[variable];
     if (j >= values.n_rows)
-      Rcpp::stop("pro(…): " + variable + " has " + std::to_string(values.n_rows) + " copies (rows), fewer than needed.");
+      ilike::stop("pro(…): " + variable + " has " + std::to_string(values.n_rows) + " copies (rows), fewer than needed.");
     copy[variable] = arma::mat(values.row(j).t());
   }
   return copy;
@@ -194,7 +195,7 @@ arma::mat ProLogScoreFactor::likelihood_evaluate_gradient(const std::string &var
     if (matrix_copy >= this->copies)
       return gradient;
     if (!this->plate->term_gradients_at(matrix_name, copy[matrix_copy], term_gradients))
-      Rcpp::stop("pro(…): the gradient needs each term's gradient, which this likelihood's statements do not give (they are "
+      ilike::stop("pro(…): the gradient needs each term's gradient, which this likelihood's statements do not give (they are "
                  "generated for statements on numbers and elements); use moves without gradients.");
     for (arma::uword i = 0; i < term_gradients.size(); ++i)
       if (responsibility(i, matrix_copy) > 0.0)
@@ -204,7 +205,7 @@ arma::mat ProLogScoreFactor::likelihood_evaluate_gradient(const std::string &var
   for (arma::uword j = 0; j < this->copies; ++j)
   {
     if (!this->plate->term_gradients_at(variable, copy[j], term_gradients))
-      Rcpp::stop("pro(…): the gradient needs each term's gradient, which this likelihood's statements do not give (they are "
+      ilike::stop("pro(…): the gradient needs each term's gradient, which this likelihood's statements do not give (they are "
                  "generated for statements on numbers and elements); use moves without gradients.");
     arma::rowvec row(value.n_cols, arma::fill::zeros);
     for (arma::uword i = 0; i < term_gradients.size(); ++i)
@@ -303,7 +304,7 @@ void CopiesSimulator::independent_simulate_many(RandomNumberGenerator &rng, cons
                                                 size_t number_of_points, std::vector<Parameters> &output) const
 {
   if (number_of_points % this->copies != 0)
-    Rcpp::stop("pro(…): the simulations are not a multiple of the copies.");
+    ilike::stop("pro(…): the simulations are not a multiple of the copies.");
   const size_t each = number_of_points/this->copies;
   for (arma::uword j = 0; j < this->copies; ++j)
     this->inner->independent_simulate_many(rng, pro_copy(conditioned_on_parameters, this->variables, j), each, output);

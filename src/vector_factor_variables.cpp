@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include "vector_factor_variables.h"
 #include "estimate_replay.h"
 #include "annealed_likelihood_estimator_output.h"
@@ -345,12 +346,12 @@ void VectorFactorVariables::redraw_if_moved(size_t factor) const
   if (same)
     return;
   if (this->vector_factors == NULL)
-    Rcpp::stop(this->redraw_who + ": the model's factors are needed as a list.");
+    ilike::stop(this->redraw_who + ": the model's factors are needed as a list.");
   LikelihoodEstimator* outer = this->vector_factors->get_likelihood_estimator(factor);
   LikelihoodEstimator* inner = estimator_of(outer);
   const LikelihoodEstimatorOutput* original = estimate_of(current);
   if (original == NULL)
-    Rcpp::stop(this->redraw_who + ": factor " + std::to_string(factor + 1) + " has no estimate to draw again.");
+    ilike::stop(this->redraw_who + ": factor " + std::to_string(factor + 1) + " has no estimate to draw again.");
   LikelihoodEstimatorOutput* redrawn = redraw_estimate(inner, parameters, *original, this->redraw_who, factor);
   VectorFactorVariables* self = const_cast<VectorFactorVariables*>(this);
   if (outer != inner)
@@ -359,7 +360,7 @@ void VectorFactorVariables::redraw_if_moved(size_t factor) const
     if (annealed == NULL)
     {
       delete redrawn;
-      Rcpp::stop(this->redraw_who + ": factor " + std::to_string(factor + 1) + "'s output is not of its annealed estimator.");
+      ilike::stop(this->redraw_who + ": factor " + std::to_string(factor + 1) + "'s output is not of its annealed estimator.");
     }
     annealed->set_inner_output(redrawn);
     annealed->reweight_from_inner(parameters);
@@ -545,7 +546,7 @@ arma::mat VectorFactorVariables::direct_get_gradient_of_log(const Index* index,
   // (C1762) every caller passes an index today; a future NULL stops with a
   // message instead of crashing
   if (index==NULL)
-    Rcpp::stop("VectorFactorVariables::direct_get_gradient_of_log: internal: no index of factors given (for all factors, use the version without an index).");
+    ilike::stop("VectorFactorVariables::direct_get_gradient_of_log: internal: no index of factors given (for all factors, use the version without an index).");
   arma::mat current_parameter = this->particle->parameters[variable];
   arma::mat result(current_parameter.n_rows,current_parameter.n_cols);
   for (auto i=index->begin();
@@ -934,12 +935,12 @@ double VectorFactorVariables::smcadaptive_from_summary(const Index* index,
   double result = 0.0;
   size_t offset = 0;
   if (!this->redraw_factors.empty())
-    Rcpp::stop(this->redraw_who + ": an estimate drawn again at each value cannot be weighted from a summary (an adaptive target); give the path a fixed schedule.");
+    ilike::stop(this->redraw_who + ": an estimate drawn again at each value cannot be weighted from a summary (an adaptive target); give the path a fixed schedule.");
   for (auto i=index->begin(); i!=index->end(); ++i)
   {
     const LikelihoodEstimatorOutput* output = this->likelihood_estimator_outputs[*i].get();
     if (kept_through_points(output))
-      Rcpp::stop("VectorFactorVariables::smcadaptive_from_summary: a factor is kept through the points, which are not given.");
+      ilike::stop("VectorFactorVariables::smcadaptive_from_summary: a factor is kept through the points, which are not given.");
     result = result + output->smcadaptive_from_summary(values + offset, parameters);
     offset = offset + size_t(output->adaptive_summary_size());
   }
@@ -956,7 +957,7 @@ bool VectorFactorVariables::restore_from_summary(const Index* index,
   // evaluated: the point's, with the restore's schedule (a shallow copy of
   // the particle's parameters, the schedule's matrices replacing its own)
   if (!this->redraw_factors.empty())
-    Rcpp::stop(this->redraw_who + ": an estimate drawn again at each value cannot be restored from a summary; give the path a fixed schedule.");
+    ilike::stop(this->redraw_who + ": an estimate drawn again at each value cannot be restored from a summary; give the path a fixed schedule.");
   Parameters with_schedule;
   bool have_variables = (variables != NULL);
   size_t offset = 0;
@@ -1059,7 +1060,7 @@ void VectorFactorVariables::smcadaptive_from_summaries(const Index* index,
     if (kept_through_points(output))
     {
       if (points == NULL)
-        Rcpp::stop("VectorFactorVariables::smcadaptive_from_summaries: a factor is kept through the points, which are not given.");
+        ilike::stop("VectorFactorVariables::smcadaptive_from_summaries: a factor is kept through the points, which are not given.");
       if (!point_parameters_made)
       {
         point_parameters.merge_with_fixed(parameters);
@@ -1093,7 +1094,7 @@ void VectorFactorVariables::smcadaptive_from_summaries(const Index* index,
   if (!reading_points.empty())
   {
     if (points == NULL)
-      Rcpp::stop("VectorFactorVariables::smcadaptive_from_summaries: a factor's power reads the points, which are not given.");
+      ilike::stop("VectorFactorVariables::smcadaptive_from_summaries: a factor's power reads the points, which are not given.");
     if (!point_parameters_made)
       point_parameters.merge_with_fixed(parameters);
     // (only the variables the powers read)

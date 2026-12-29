@@ -1,4 +1,5 @@
 #include "direct_nonlinear_gaussian_measurement_covariance_estimator.h"
+#include "hooks.h"
 #include "direct_gaussian_measurement_covariance_estimator_output.h"
 #include "transform.h"
 
@@ -237,6 +238,6 @@ arma::mat DirectNonLinearGaussianMeasurementCovarianceEstimator::get_sqrt_adjust
                                                                                      const arma::mat &Cyy,
                                                                                      double inverse_incremental_temperature) const
 {
-  Rcpp::stop("DirectNonLinearGaussianMeasurementCovarianceEstimator::get_sqrt_adjustment - not yet implemented.");
+  ilike::stop("DirectNonLinearGaussianMeasurementCovarianceEstimator::get_sqrt_adjustment - not yet implemented.");
 }
 }

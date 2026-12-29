@@ -1,5 +1,6 @@
 // Include the class definition.
 #include "ensemble.h"
+#include "hooks.h"
 #include "ensemble_factor_variables.h"
 #include "ensemble_factors.h"
 #include "ensemble_kalman.h"
@@ -436,7 +437,7 @@ double Ensemble::log_unbiased_gaussian_density(const std::vector<size_t> &ks,
   const size_t n = this->size();
   const size_t d = y.n_elem;
   if (n < d + 4)
-    Rcpp::stop("The unbiased Gaussian estimate (estimator = unbiased_gaussian) needs more than d + 3 ensemble members, d being the "
+    ilike::stop("The unbiased Gaussian estimate (estimator = unbiased_gaussian) needs more than d + 3 ensemble members, d being the "
                "size of the measurement: here d = " + std::to_string(d) + " and there are " + std::to_string(n) + " members.");
   arma::mat sample(n, d);
   std::vector<size_t> active;
@@ -530,7 +531,7 @@ static void stop_if_measurements_not_finite(const std::vector<arma::mat> &measur
       }
       message << ". The measurement function or simulator should be defined wherever the prior puts mass (a transform of "
               << "the parameters can keep them in its support).";
-      Rcpp::stop(message.str());
+      ilike::stop(message.str());
     }
   }
 }
@@ -594,12 +595,12 @@ void Ensemble::find_measurement_covariances(const Parameters &conditioned_on_par
 
 void Ensemble::set_temperature(double temperature_in)
 {
-  Rcpp::stop("Ensemble::set_temperature - should no longer be used.");
+  ilike::stop("Ensemble::set_temperature - should no longer be used.");
 }
 
 double Ensemble::get_inverse_incremental_temperature() const
 {
-  Rcpp::stop("Ensemble::get_inverse_incremental_temperature - should no longer be used.");
+  ilike::stop("Ensemble::get_inverse_incremental_temperature - should no longer be used.");
 }
 
 void Ensemble::precompute_gaussian_covariance(double inverse_incremental_temperature)

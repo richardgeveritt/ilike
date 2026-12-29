@@ -8,6 +8,7 @@
 // are generated here as C++ code.
 
 #include <functional>
+#include "hooks.h"
 #include <algorithm>
 #include <RcppArmadillo.h>
 
@@ -860,7 +861,7 @@ private:
     std::string where = this->file;
     if (node.is_list() && node.contains("line"))
       where = where + ":" + std::to_string(node["line"].as_int()) + ":" + std::to_string(node["column"].as_int());
-    Rcpp::stop(where + ": " + message);
+    ilike::stop(where + ": " + message);
   }
 
   // --- expressions ---------------------------------------------------------------
@@ -2411,7 +2412,7 @@ private:
     if (this->literal_data.empty())
       return;
     if (this->data_function)
-      Rcpp::stop(this->file + ": the data are given either by a function (data = cpp::f) or as values, not both.");
+      ilike::stop(this->file + ": the data are given either by a function (data = cpp::f) or as values, not both.");
     std::string name = "ilike_generated_data_" + std::to_string(++this->generated_count);
     std::string code = "Data " + name + "()\n{\n  Data data;\n";
     for (const auto &item : this->literal_data)

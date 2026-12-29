@@ -1,4 +1,5 @@
 #include "coupled_draws.h"
+#include "hooks.h"
 #include <math.h>
 #include "proposal_kernel.h"
 #include "likelihood_estimator_output.h"
@@ -122,7 +123,7 @@ Particle ProposalKernel::move(RandomNumberGenerator &rng,
 void ProposalKernel::set_fresh_inactive(std::shared_ptr<SubspaceBasis> basis_in, double rho_in)
 {
   if ((basis_in == NULL) || (basis_in->points() == 0) || !basis_in->has_gaussian_prior())
-    Rcpp::stop("fresh = s.inactive: for a move of the active block of the points of integrate theta with is(…, as = T), theta with a Gaussian prior.");
+    ilike::stop("fresh = s.inactive: for a move of the active block of the points of integrate theta with is(…, as = T), theta with a Gaussian prior.");
   this->fresh_inactive = basis_in;
   this->fresh_rho = rho_in;
 }
@@ -136,9 +137,9 @@ Parameters ProposalKernel::with_fresh_inactive(RandomNumberGenerator &rng, const
   const std::string &T_name = this->fresh_inactive->get_variable();
   const arma::mat* T = changed.find_vector(T_name);
   if (T == NULL)
-    Rcpp::stop("fresh = s.inactive: the proposal did not move " + T_name + ".");
+    ilike::stop("fresh = s.inactive: the proposal did not move " + T_name + ".");
   if (!this->fresh_inactive->is_estimated())
-    Rcpp::stop("fresh = s.inactive: a move on the subspace ran before the subspace was estimated.");
+    ilike::stop("fresh = s.inactive: a move on the subspace ran before the subspace was estimated.");
   arma::mat fresh(arma::size(*T));
   for (arma::uword n = 0; n < T->n_rows; ++n)
     fresh.row(n) = this->fresh_inactive->conditional_draw(rng, T->row(n).t(), 0.0).t();
@@ -162,7 +163,7 @@ Parameters ProposalKernel::with_fresh_inactive(RandomNumberGenerator &rng, const
   {
     const arma::mat* current = static_cast<const Parameters&>(particle.parameters).find_vector(T_name);
     if ((current == NULL) || (current->n_rows != T->n_rows) || (current->n_cols != T->n_cols))
-      Rcpp::stop("fresh_rho: the current particle has no " + T_name + " of the proposal's shape.");
+      ilike::stop("fresh_rho: the current particle has no " + T_name + " of the proposal's shape.");
     const double root = std::sqrt(1.0 - rho*rho);
     for (arma::uword n = 0; n < T->n_rows; ++n)
     {
@@ -296,7 +297,7 @@ void ProposalKernel::mask_coupled(const Particle &x, const Particle &y, CoupledP
 
 Particle ProposalKernel::move_to(const Particle &particle, const Parameters &point) const
 {
-  Rcpp::stop("This proposal cannot continue a conditional run's reference path.");
+  ilike::stop("This proposal cannot continue a conditional run's reference path.");
 }
 
 // simulated parameters on the proposal's scale, on the model's scale. (R2a)
@@ -730,7 +731,7 @@ double ProposalKernel::subsample_evaluate_kernel(const Particle &proposed_partic
                                                  const Particle &old_particle) const
 {
   if (this->fresh_inactive)
-    Rcpp::stop("fresh = s.inactive: not available with subsampling.");
+    ilike::stop("fresh = s.inactive: not available with subsampling.");
   if (this->transform==NULL)
   {
     return this->specific_subsample_evaluate_kernel(proposed_particle,
@@ -764,7 +765,7 @@ arma::mat ProposalKernel::parameter_gradient_of_log(const std::string &variable,
                                                     const Parameters &proposed_parameters,
                                                     const Parameters &old_parameters) const
 {
-  Rcpp::stop("The gradient of this kernel's log density in " + variable + " is not available.");
+  ilike::stop("The gradient of this kernel's log density in " + variable + " is not available.");
 }
 
 arma::mat ProposalKernel::gradient_of_log(const std::string &variable,
@@ -943,7 +944,7 @@ static Parameters unstack_like(const arma::colvec &stacked, const std::vector<st
     result[v] = value;
   }
   if (position != stacked.n_elem)
-    Rcpp::stop("coupled proposals: the Gaussian moments do not match the proposed variables.");
+    ilike::stop("coupled proposals: the Gaussian moments do not match the proposed variables.");
   return result;
 }
 
@@ -1039,7 +1040,7 @@ static void maximal_draw(const ProposalKernel &kernel, RandomNumberGenerator &rn
     if (log(runif(rng)) > log_eta + log_q_x - log_q_y)
       return;
     if ((attempts % 100000) == 0)
-      Rcpp::checkUserInterrupt();
+      ilike::check_user_interrupt();
   }
 }
 
@@ -1151,7 +1152,7 @@ static bool gradient_draw(const ProposalKernel &kernel, RandomNumberGenerator &r
     const arma::colvec n_x = unit_or_zero(L_x.t()*stacked_target_gradient(kernel, x, variables_x, index));
     const arma::colvec n_y = unit_or_zero(L_y.t()*stacked_target_gradient(kernel, y, variables_y, index));
     if ((n_x.n_elem != mean_x.n_elem) || (n_y.n_elem != mean_y.n_elem))
-      Rcpp::stop("coupling = gcrn: the target's gradient does not match the proposed variables.");
+      ilike::stop("coupling = gcrn: the target's gradient does not match the proposed variables.");
     const arma::uword d = mean_x.n_elem;
     arma::colvec z(d);
     for (arma::uword i = 0; i < d; ++i)
@@ -1177,7 +1178,7 @@ static bool gradient_draw(const ProposalKernel &kernel, RandomNumberGenerator &r
   const arma::colvec n_x = unit_or_zero(L.t()*stacked_target_gradient(kernel, x, variables_x, index));
   const arma::colvec n_y = unit_or_zero(L.t()*stacked_target_gradient(kernel, y, variables_y, index));
   if ((n_x.n_elem != mean_x.n_elem) || (n_y.n_elem != mean_y.n_elem))
-    Rcpp::stop("coupling = " + coupling_name(coupling.kind) + ": the target's gradient does not match the proposed variables.");
+    ilike::stop("coupling = " + coupling_name(coupling.kind) + ": the target's gradient does not match the proposed variables.");
   const arma::uword d = mean_x.n_elem;
   arma::colvec z(d);
   for (arma::uword i = 0; i < d; ++i)
@@ -1274,7 +1275,7 @@ void ProposalKernel::coupled_proposals(RandomNumberGenerator &rng,
         maximal_draw(*this, rng, x, y, 1.0, proposals.x_star, proposals.y_star, proposals.same);
       break;
     default:
-      Rcpp::stop("unbiased MCMC: a proposal that cannot be coupled was asked for coupled proposals.");
+      ilike::stop("unbiased MCMC: a proposal that cannot be coupled was asked for coupled proposals.");
   }
   if (masked)
   {

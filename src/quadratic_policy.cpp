@@ -1,4 +1,5 @@
 #include "quadratic_policy.h"
+#include "hooks.h"
 
 namespace ilike
 {
@@ -18,9 +19,9 @@ QuadraticPolicy::QuadraticPolicy(const std::vector<std::string> &variables_in,
 void QuadraticPolicy::set_step(size_t k, const arma::mat &A_in, const arma::colvec &b_in, double c_in)
 {
   if (k >= this->A.size())
-    Rcpp::stop("twisting: the policy has " + std::to_string(this->A.size()) + " steps; step " + std::to_string(k) + " does not exist.");
+    ilike::stop("twisting: the policy has " + std::to_string(this->A.size()) + " steps; step " + std::to_string(k) + " does not exist.");
   if ((A_in.n_rows != this->d) || (A_in.n_cols != this->d) || (b_in.n_elem != this->d))
-    Rcpp::stop("twisting: the coefficients of step " + std::to_string(k) + " do not have the state's dimension (" + std::to_string(this->d) + ").");
+    ilike::stop("twisting: the coefficients of step " + std::to_string(k) + " do not have the state's dimension (" + std::to_string(this->d) + ").");
   this->A[k] = 0.5*(A_in + A_in.t()); // (only the symmetric part enters x' A x)
   this->b[k] = b_in;
   this->c[k] = c_in;
@@ -29,7 +30,7 @@ void QuadraticPolicy::set_step(size_t k, const arma::mat &A_in, const arma::colv
 size_t QuadraticPolicy::step_of_index(size_t time_index) const
 {
   if (time_index < this->first_index)
-    Rcpp::stop("twisting: a time index before the filter's first (internal error).");
+    ilike::stop("twisting: a time index before the filter's first (internal error).");
   return time_index - this->first_index;
 }
 
@@ -39,7 +40,7 @@ size_t QuadraticPolicy::step_of(const Parameters &parameters) const
     return this->current_step;
   const arma::mat* index = parameters.find_vector(this->index_name);
   if ((index == NULL) || (index->n_elem == 0))
-    Rcpp::stop("twisting: the particle does not hold the time index " + this->index_name + " (internal error).");
+    ilike::stop("twisting: the particle does not hold the time index " + this->index_name + " (internal error).");
   double value = (*index)[0];
   return this->step_of_index(size_t(std::llround(value)));
 }
@@ -58,12 +59,12 @@ Parameters QuadraticPolicy::unstack(const arma::colvec &x, const Parameters &sha
     arma::mat shape = shapes[v];
     arma::uword n = shape.n_elem;
     if (start + n > x.n_elem)
-      Rcpp::stop("twisting: the state does not have the policy's dimension (internal error).");
+      ilike::stop("twisting: the state does not have the policy's dimension (internal error).");
     output[v] = arma::reshape(x.subvec(start, start + n - 1), shape.n_rows, shape.n_cols);
     start += n;
   }
   if (start != x.n_elem)
-    Rcpp::stop("twisting: the state does not have the policy's dimension (internal error).");
+    ilike::stop("twisting: the state does not have the policy's dimension (internal error).");
   return output;
 }
 
@@ -77,7 +78,7 @@ double QuadraticPolicy::log_value(size_t k, const arma::colvec &x) const
 void QuadraticPolicy::check_moments(const arma::colvec &m, const arma::mat &S) const
 {
   if ((m.n_elem != this->d) || (S.n_rows != this->d) || (S.n_cols != this->d))
-    Rcpp::stop("twisting: the kernel's state has dimension " + std::to_string(m.n_elem) + ", the policy's " + std::to_string(this->d) + ".");
+    ilike::stop("twisting: the kernel's state has dimension " + std::to_string(m.n_elem) + ", the policy's " + std::to_string(this->d) + ".");
 }
 
 double QuadraticPolicy::log_integral(size_t k, const arma::colvec &m, const arma::mat &S) const
@@ -89,7 +90,7 @@ double QuadraticPolicy::log_integral(size_t k, const arma::colvec &m, const arma
   arma::mat P = S_inv + 2.0*this->A[k];
   arma::mat P_chol;
   if (!arma::chol(P_chol, P))
-    Rcpp::stop("twisting: at " + this->describe_step(k) + ", the twisted kernel's precision is not positive definite.");
+    ilike::stop("twisting: at " + this->describe_step(k) + ", the twisted kernel's precision is not positive definite.");
   arma::colvec h = S_inv*m - this->b[k];
   arma::colvec z = arma::solve(arma::trimatl(P_chol.t()), h);
   // log|I + 2 S A| = log|S| + log|P|
@@ -113,7 +114,7 @@ void QuadraticPolicy::twisted_moments(size_t k, const arma::colvec &m, const arm
   arma::mat P = S_inv + 2.0*this->A[k];
   arma::mat P_chol;
   if (!arma::chol(P_chol, P))
-    Rcpp::stop("twisting: at " + this->describe_step(k) + ", the twisted kernel's precision is not positive definite.");
+    ilike::stop("twisting: at " + this->describe_step(k) + ", the twisted kernel's precision is not positive definite.");
   arma::mat P_inv = arma::inv_sympd(P);
   covariance = 0.5*(P_inv + P_inv.t());
   mean = covariance*(S_inv*m - this->b[k]);
@@ -140,7 +141,7 @@ double QuadraticPolicy::log_integral_given(size_t k, const arma::uvec &fixed, co
   QuadraticPolicy::restrict(this->A[k], this->b[k], this->c[k], fixed, free, y, Ar, br, cr);
   double value;
   if (!QuadraticPolicy::log_gaussian_integral(m, S, Ar, br, cr, value))
-    Rcpp::stop("twisting: at " + this->describe_step(k) + ", the twisted kernel's precision is not positive definite.");
+    ilike::stop("twisting: at " + this->describe_step(k) + ", the twisted kernel's precision is not positive definite.");
   return value;
 }
 
@@ -163,7 +164,7 @@ void QuadraticPolicy::twisted_moments_given(size_t k, const arma::uvec &fixed, c
   P = 0.5*(P + P.t());
   arma::mat P_chol;
   if (!arma::chol(P_chol, P))
-    Rcpp::stop("twisting: at " + this->describe_step(k) + ", the twisted kernel's precision is not positive definite.");
+    ilike::stop("twisting: at " + this->describe_step(k) + ", the twisted kernel's precision is not positive definite.");
   arma::mat P_inv = arma::inv_sympd(P);
   covariance = 0.5*(P_inv + P_inv.t());
   mean = covariance*(S_inv*m - br);

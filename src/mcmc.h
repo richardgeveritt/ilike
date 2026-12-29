@@ -2,6 +2,7 @@
 #define MCMC_H
 
 #include "factor_needs.h"
+#include "hooks.h"
 #include <RcppArmadillo.h>
 #include <memory>
 using namespace Rcpp;
@@ -377,7 +378,7 @@ public:
   virtual void tau_one_first_step(RandomNumberGenerator &rng, Particle &x, const Particle &y, const Parameters &drawn_y,
                                   Particle &scratch_x) const
   {
-    Rcpp::stop("unbiased MCMC: this move cannot take its first proposal from the other chain.");
+    ilike::stop("unbiased MCMC: this move cannot take its first proposal from the other chain.");
   }
   // one coupled step of the chains x and y: each moves by this move's kernel,
   // jointly (coupled proposals, common uniforms); scratch_x and scratch_y are

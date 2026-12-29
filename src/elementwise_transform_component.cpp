@@ -1,4 +1,5 @@
 #include "elementwise_transform_component.h"
+#include "hooks.h"
 #include <algorithm>
 
 namespace ilike
@@ -18,7 +19,7 @@ ElementwiseTransformComponent::ElementwiseTransformComponent(const std::vector<S
   {
     this->any_moving = this->any_moving || (spec.moving != NULL);
     if ((spec.moving == NULL) && (spec.kind == Kind::logit) && !(spec.lower < spec.upper))
-      Rcpp::stop("logit(" + spec.variable + ", a, b): a must be below b.");
+      ilike::stop("logit(" + spec.variable + ", a, b): a must be below b.");
   }
   if (!this->any_moving)
     return;
@@ -41,7 +42,7 @@ ElementwiseTransformComponent::ElementwiseTransformComponent(const std::vector<S
       break;
     }
     if (left.size() == before)
-      Rcpp::stop("transform: the limits of " + left[0].variable + " read a variable whose limits read it back, so no order of the variables gives them.");
+      ilike::stop("transform: the limits of " + left[0].variable + " read a variable whose limits read it back, so no order of the variables gives them.");
   }
   this->specs = ordered;
 }
@@ -90,7 +91,7 @@ std::pair<double, double> ElementwiseTransformComponent::limits_at(const std::st
     return std::make_pair(spec->lower, spec->upper);
   const arma::mat* x = model.find_vector(variable);
   if (x == NULL)
-    Rcpp::stop("The limits of " + variable + " need its value.");
+    ilike::stop("The limits of " + variable + " need its value.");
   const Limits limits = limits_of(*spec, model, *x);
   return std::make_pair(limits.lower[k], limits.upper[k]);
 }
@@ -148,12 +149,12 @@ void ElementwiseTransformComponent::gradients_to_transformed(const std::vector<s
       continue;
     }
     if (spec.moving->gradient == NULL)
-      Rcpp::stop("transform: the gradient of the limits of " + spec.variable + " is not available, so it cannot be moved with " + read[0] +
+      ilike::stop("transform: the gradient of the limits of " + spec.variable + " is not available, so it cannot be moved with " + read[0] +
                  ", which they read, by a move that uses gradients.");
     const arma::mat* z = transformed.find_vector(spec.variable);
     arma::mat &g = gradients[at];
     if ((z == NULL) || (z->n_elem != g.n_elem))
-      Rcpp::stop("The transform of " + spec.variable + " does not match its gradient.");
+      ilike::stop("The transform of " + spec.variable + " does not match its gradient.");
     const Limits limits = limits_of(spec, model, *z);
     arma::mat d_lower(arma::size(*z), arma::fill::zeros), d_upper(arma::size(*z), arma::fill::zeros);
     Spec one;
@@ -181,7 +182,7 @@ void ElementwiseTransformComponent::gradients_to_transformed(const std::vector<s
     {
       arma::mat &to = gradients[std::find(names.begin(), names.end(), read[r]) - names.begin()];
       if (to.n_elem != passed[r].n_elem)
-        Rcpp::stop("The transform of " + spec.variable + " does not match the gradient of " + read[r] + ".");
+        ilike::stop("The transform of " + spec.variable + " does not match the gradient of " + read[r] + ".");
       for (arma::uword k = 0; k < to.n_elem; ++k)
         to[k] += passed[r][k];
     }
@@ -198,7 +199,7 @@ static arma::uword simplex_rows_count(double K, arma::uword elements, bool trans
 {
   const arma::uword columns = arma::uword(K) - (transformed ? 1 : 0);
   if ((K < 2.0) || (elements % columns != 0))
-    Rcpp::stop("transform simplex(" + variable + "): the matrix does not have " + std::to_string(int(K)) + " columns.");
+    ilike::stop("transform simplex(" + variable + "): the matrix does not have " + std::to_string(int(K)) + " columns.");
   return elements/columns;
 }
 
@@ -303,7 +304,7 @@ static arma::uword triangle_side(arma::uword n, bool diagonal)
   double p = diagonal ? (std::sqrt(8.0*double(n) + 1.0) - 1.0)/2.0 : (std::sqrt(8.0*double(n) + 1.0) + 1.0)/2.0;
   arma::uword side = arma::uword(std::lround(p));
   if ((diagonal ? side*(side + 1)/2 : side*(side - 1)/2) != n)
-    Rcpp::stop("A transformed matrix has a number of elements that is not triangular.");
+    ilike::stop("A transformed matrix has a number of elements that is not triangular.");
   return side;
 }
 
@@ -354,7 +355,7 @@ arma::colvec ElementwiseTransformComponent::whole_forward(const Spec &spec, cons
     return z; // (NaN or infinite outside the support, as the other transforms)
   }
   if (x.n_rows != x.n_cols)
-    Rcpp::stop("transform " + std::string(spec.kind == Kind::cov ? "cov" : "corr") + "(" + spec.variable +
+    ilike::stop("transform " + std::string(spec.kind == Kind::cov ? "cov" : "corr") + "(" + spec.variable +
                "): the value is not a square matrix.");
   arma::uword p = x.n_rows;
   arma::mat L;
@@ -743,12 +744,12 @@ arma::mat ElementwiseTransformComponent::jacobian(const Parameters &input) const
 {
   // dz/dx on the transformed variables' elements (input: the model's scale)
   if (this->any_moving)
-    Rcpp::stop("The Jacobian matrix of a transform whose limits are not numbers is not available here.");
+    ilike::stop("The Jacobian matrix of a transform whose limits are not numbers is not available here.");
   std::vector<double> diagonal;
   for (const Spec &spec : this->specs)
   {
     if (whole(spec.kind))
-      Rcpp::stop("The Jacobian matrix of the simplex, cov, corr and ordered transforms is not available here.");
+      ilike::stop("The Jacobian matrix of the simplex, cov, corr and ordered transforms is not available here.");
     const arma::mat* x = input.find_vector(spec.variable);
     if (x != NULL)
       for (arma::uword k = 0; k < x->n_elem; ++k)
@@ -761,12 +762,12 @@ arma::mat ElementwiseTransformComponent::inverse_jacobian(const Parameters &inpu
 {
   // dx/dz on the transformed variables' elements (input: the transformed scale)
   if (this->any_moving)
-    Rcpp::stop("The Jacobian matrix of a transform whose limits are not numbers is not available here.");
+    ilike::stop("The Jacobian matrix of a transform whose limits are not numbers is not available here.");
   std::vector<double> diagonal;
   for (const Spec &spec : this->specs)
   {
     if (whole(spec.kind))
-      Rcpp::stop("The Jacobian matrix of the simplex, cov, corr and ordered transforms is not available here.");
+      ilike::stop("The Jacobian matrix of the simplex, cov, corr and ordered transforms is not available here.");
     const arma::mat* z = input.find_vector(spec.variable);
     if (z != NULL)
       for (arma::uword k = 0; k < z->n_elem; ++k)
@@ -843,11 +844,11 @@ void ElementwiseTransformComponent::gradient_to_transformed(const std::string &v
     return; // (identity)
   const arma::mat* z = transformed.find_vector(variable);
   if (z == NULL)
-    Rcpp::stop("The transform of " + variable + " does not match its gradient.");
+    ilike::stop("The transform of " + variable + " does not match its gradient.");
   if (spec->moving != NULL) // (TL: what the limits read is not moved with it)
   {
     if (z->n_elem != gradient.n_elem)
-      Rcpp::stop("The transform of " + variable + " does not match its gradient.");
+      ilike::stop("The transform of " + variable + " does not match its gradient.");
     const Limits limits = limits_of(*spec, this->inverse_transform(transformed), *z);
     Spec one;
     for (arma::uword k = 0; k < gradient.n_elem; ++k)
@@ -866,7 +867,7 @@ void ElementwiseTransformComponent::gradient_to_transformed(const std::string &v
     arma::colvec z0 = arma::vectorise(*z);
     arma::colvec g = arma::vectorise(gradient);
     if (g.n_elem != this->model_size(variable, z0.n_elem))
-      Rcpp::stop("The transform of " + variable + " does not match its gradient.");
+      ilike::stop("The transform of " + variable + " does not match its gradient.");
     if ((spec->kind == Kind::simplex) || (spec->kind == Kind::simplex_rows))
     {
       gradient = simplex_rows_gradient((spec->kind == Kind::simplex) ? one_simplex_row(*spec, z0.n_elem + 1) : *spec, z0, g);
@@ -891,7 +892,7 @@ void ElementwiseTransformComponent::gradient_to_transformed(const std::string &v
     return;
   }
   if (z->n_elem != gradient.n_elem)
-    Rcpp::stop("The transform of " + variable + " does not match its gradient.");
+    ilike::stop("The transform of " + variable + " does not match its gradient.");
   for (arma::uword k = 0; k < gradient.n_elem; ++k)
     gradient[k] = gradient[k]*dx_dz(*spec, (*z)[k]) + d_log_dx_dz(*spec, (*z)[k]);
 }

@@ -1,4 +1,5 @@
 #include "custom_distribution_proposal_kernel.h"
+#include "hooks.h"
 #include "likelihood_estimator_output.h"
 #include "likelihood_estimator.h"
 
@@ -94,7 +95,7 @@ Parameters CustomDistributionProposalKernel::subsample_independent_simulate(Rand
                                                                            const std::string &variable) const
 {
   // no difference since size of data set does not impact on proposal
-  Rcpp::stop("CustomDistributionProposalKernel::subsample_independent_simulate - not written yet.");
+  ilike::stop("CustomDistributionProposalKernel::subsample_independent_simulate - not written yet.");
   return this->proposal_simulate(rng);
 }
 
@@ -120,13 +121,13 @@ Parameters CustomDistributionProposalKernel::subsample_independent_simulate(Rand
 arma::mat CustomDistributionProposalKernel::independent_gradient_of_log(const std::string &variable,
                                                                         const Parameters &proposed_particle)
 {
-  Rcpp::stop("CustomDistributionProposalKernel::independent_gradient_of_log - not written yet.");
+  ilike::stop("CustomDistributionProposalKernel::independent_gradient_of_log - not written yet.");
 }
 
 arma::mat CustomDistributionProposalKernel::subsample_independent_gradient_of_log(const std::string &variable,
                                                                                   const Parameters &proposed_particle)
 {
-  Rcpp::stop("CustomDistributionProposalKernel::independent_gradient_of_log - not written yet.");
+  ilike::stop("CustomDistributionProposalKernel::independent_gradient_of_log - not written yet.");
 }
 
 void CustomDistributionProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

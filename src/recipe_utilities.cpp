@@ -1,4 +1,5 @@
 #include "chunk_parallel.h"
+#include "hooks.h"
 #include <thread>
 #include "recipe_internal.h"
 #include "rqmc_points.h"
@@ -26,15 +27,12 @@ void inform_once(const std::string &note)
 {
   if (quiet_notes() > 0)
     return;
-  // (dev/algorithms/smc.md DC-c) R's message only from its main thread,
+  // (dev/algorithms/smc.md DC-c) the front end's message only from the main thread,
   // outside parallel regions (the note is dropped elsewhere)
   if ((std::this_thread::get_id() != ilike_main_thread()) || (ilike_parallel_depth() > 0))
     return;
   if (informed_notes().insert(note).second)
-  {
-    Rcpp::Function message("message");
-    message(note);
-  }
+    ilike::message(note);
 }
 
 void ilike::inform_from_run(const std::string &note)
@@ -96,13 +94,13 @@ void apply_data_override(const RecipeValue &model, Data &data) {
     return;
   const RecipeValue &override = model["data_override"];
   if (!override.is_list())
-    stop("data_override is a named list of numbers.");
+    ilike::stop("data_override is a named list of numbers.");
   std::vector<std::string> names = override.names();
   for (size_t k = 0; k < override.size(); ++k) {
     if ((k >= names.size()) || names[k].empty())
-      stop("data_override: every element is named after a data variable.");
+      ilike::stop("data_override: every element is named after a data variable.");
     if (!override[k].is_numeric())
-      stop("data_override: " + names[k] + " is not numeric.");
+      ilike::stop("data_override: " + names[k] + " is not numeric.");
     arma::mat value = override[k].as_matrix();
     // (S2-a) a size the model fixed when compiling cannot change
     if (model.contains("fixed_sizes") && (data.find_vector(names[k]) != NULL)) {
@@ -110,7 +108,7 @@ void apply_data_override(const RecipeValue &model, Data &data) {
       if (std::find(fixed.begin(), fixed.end(), names[k]) != fixed.end()) {
         const arma::mat &now = data[names[k]];
         if ((now.n_rows != value.n_rows) || (now.n_cols != value.n_cols))
-          stop("the data " + names[k] + " have " + std::to_string(now.n_rows) + " x " + std::to_string(now.n_cols) +
+          ilike::stop("the data " + names[k] + " have " + std::to_string(now.n_rows) + " x " + std::to_string(now.n_cols) +
                " elements, and the model fixes that size when compiling (length, nrow or ncol of " + names[k] +
                " is used where it must be known then: a parameter's size, an expression, or a loop that also reads a parameter "
                "by its index), so the new data must have the same size.");
@@ -122,7 +120,7 @@ void apply_data_override(const RecipeValue &model, Data &data) {
       if (std::find(fixed.begin(), fixed.end(), names[k]) != fixed.end()) {
         const arma::mat &now = data[names[k]];
         if ((now.n_rows != value.n_rows) || (now.n_cols != value.n_cols))
-          stop("the data " + names[k] + " have " + std::to_string(now.n_rows) + " x " + std::to_string(now.n_cols) +
+          ilike::stop("the data " + names[k] + " have " + std::to_string(now.n_rows) + " x " + std::to_string(now.n_cols) +
                " elements, and the model reads them to the end in a loop whose range is a number or a constant "
                "(e.g. for (i in 1:" + std::to_string(now.n_elem) + ")), fixed when compiling, so the new data must have the same size; "
                "to let the size change, write the loop over the data's size (for (i in 1:length(" + names[k] + "))).");
@@ -144,7 +142,7 @@ Data get_data(const RecipeValue &model) {
     if (data_list0.contains("parameters"))
       for (const std::string &name : data_list0["parameters"].as_strings())
         if (output.find_vector(name) != NULL)
-          stop("the function that gives the data returns " + name + ", but the data section does not name " + name + ", so its distribution "
+          ilike::stop("the function that gives the data returns " + name + ", but the data section does not name " + name + ", so its distribution "
                "in the model was read as a prior and " + name + " as a parameter. Name it in the data section, on a line of its own, with its type: real " +
                name + ", int " + name + ", vector " + name + " or matrix " + name + ". (If " + name + " is a parameter, the function should not return it.)");
     apply_data_override(model, output);
@@ -192,7 +190,7 @@ size_t enk_estimator_type_from_name(const std::string &name, const std::string &
   if (name == "unbiased_gaussian") return 2;
   if (name == "path") return 3;
   if (name == "corrected_path") return 4;
-  stop(who + ": estimator = " + name + " is not known (product, gaussian, unbiased_gaussian, path or corrected_path).");
+  ilike::stop(who + ": estimator = " + name + " is not known (product, gaussian, unbiased_gaussian, path or corrected_path).");
 }
 
 RecipeValue get_abc_enki_parameter_info(const RecipeValue &model_parameters,
@@ -204,13 +202,13 @@ RecipeValue get_abc_enki_parameter_info(const RecipeValue &model_parameters,
   // (NS-E) estimator = name, or the integer estimator_type (kept)
   int estimator_type;
   if (a.has("estimator") && a.has("estimator_type"))
-    stop("ienki_abc: give estimator = name or estimator_type = integer, not both.");
+    ilike::stop("ienki_abc: give estimator = name or estimator_type = integer, not both.");
   else if (a.has("estimator"))
     estimator_type = int(enk_estimator_type_from_name(a.string("estimator"), "ienki_abc"));
   else if (a.has("estimator_type"))
     estimator_type = int(a.integer("estimator_type"));
   else
-    stop("ienki_abc: the estimator is needed (estimator = product, gaussian, unbiased_gaussian, path or corrected_path).");
+    ilike::stop("ienki_abc: the estimator is needed (estimator = product, gaussian, unbiased_gaussian, path or corrected_path).");
   return RecipeValue::list({int(a.integer("number_of_points")), estimator_type,
                             a.variable("tolerance_variable"), a.real("epsilon"), a.string("shifter"),
                             size_t(a.integer("number_of_targets")), a.real("significance_level"),
@@ -238,7 +236,7 @@ RecipeValue get_discrepancy_abc_info(const RecipeValue &model_parameters, const 
     spec.p = a.real("p");
     spec.method = a.string("method");
     if ((spec.method != "exact") && (spec.method != "sort") && (spec.method != "hilbert") && (spec.method != "swapping"))
-      stop("wasserstein_abc(method = …): exact, sort, hilbert or swapping.");
+      ilike::stop("wasserstein_abc(method = …): exact, sort, hilbert or swapping.");
     if (a.has("curve"))
       spec.curve = a.real("curve");
   } else {
@@ -246,20 +244,20 @@ RecipeValue get_discrepancy_abc_info(const RecipeValue &model_parameters, const 
     if (a.has("bandwidth")) {
       spec.bandwidth = a.real("bandwidth");
       if (!(spec.bandwidth > 0.0))
-        stop("mmd_abc: the bandwidth is positive.");
+        ilike::stop("mmd_abc: the bandwidth is positive.");
     }
   }
   if (a.has("lags")) {
     arma::colvec lags = a.vector("lags");
     for (double l : lags) {
       if (!(l >= 0.0) || (l != std::floor(l)))
-        stop(sbi_name + "(lags = …): the lags are whole numbers, 0 or more.");
+        ilike::stop(sbi_name + "(lags = …): the lags are whole numbers, 0 or more.");
       spec.lags.push_back(unsigned(l));
     }
   }
   std::string kernel = a.string("kernel");
   if ((kernel != "uniform") && (kernel != "gaussian"))
-    stop(sbi_name + "(kernel = …): uniform or gaussian.");
+    ilike::stop(sbi_name + "(kernel = …): uniform or gaussian.");
   return RecipeValue::list({int(a.integer("number_of_points")), a.variable("tolerance_variable"), a.real("tolerance"),
                             kernel == "gaussian", a.logical("store_output"), a.logical("parallel"),
                             int(a.integer("grain_size"))});
@@ -275,18 +273,18 @@ RecipeValue get_scoring_rule_parameter_info(const RecipeValue &model_parameters,
   int kind = (sbi_name == "energy_score") ? 0 : ((sbi_name == "kernel_score") ? 1 : 2);
   double beta = (kind == 0) ? a.real("beta") : 1.0;
   if (!(beta > 0.0))
-    stop("energy_score: beta is in (0, 2] (beta = 1 by default).");
+    ilike::stop("energy_score: beta is in (0, 2] (beta = 1 by default).");
   double bandwidth = -1.0;
   if ((kind != 0) && a.has("bandwidth")) {
     bandwidth = a.real("bandwidth");
     if (!(bandwidth > 0.0))
-      stop(sbi_name + ": the bandwidth is positive.");
+      ilike::stop(sbi_name + ": the bandwidth is positive.");
   }
   bool v_statistic = false;
   if (kind == 2) {
     std::string statistic = a.string("statistic");
     if ((statistic != "u") && (statistic != "v"))
-      stop("mmd: statistic is u (unbiased) or v.");
+      ilike::stop("mmd: statistic is u (unbiased) or v.");
     v_statistic = (statistic == "v");
   }
   return RecipeValue::list({int(a.integer("number_of_points")), kind, beta, bandwidth, v_statistic,
@@ -327,7 +325,7 @@ static double latent_random_numbers(const std::string &name)
     return double(RQMCPoints::owen);
   if (name == "independent")
     return 0.0;
-  Rcpp::stop("enkf(…, latent_random_numbers = …) is rqmc (the default: quasi-random draws) or independent, not '" + name + "'.");
+  ilike::stop("enkf(…, latent_random_numbers = …) is rqmc (the default: quasi-random draws) or independent, not '" + name + "'.");
 }
 
 RecipeValue get_enkf_info(const RecipeValue &model_parameters, const RecipeValue &current_likelihood,
@@ -356,7 +354,7 @@ bool enkf_unbiased_density(const std::string &name)
     return false;
   if (name == "unbiased_gaussian")
     return true;
-  Rcpp::stop("The ensemble Kalman filter's estimator is gaussian (the default) or unbiased_gaussian, not '" + name + "'.");
+  ilike::stop("The ensemble Kalman filter's estimator is gaussian (the default) or unbiased_gaussian, not '" + name + "'.");
 }
 
 // (dev/algorithms/kalman.md QM-4) an ensemble Kalman filter's random
@@ -367,12 +365,12 @@ int enkf_random_numbers(const std::string &name, const std::string &scramble, co
   if (name == "independent")
     return 0;
   if (name != "rqmc")
-    Rcpp::stop(who + "'s random_numbers is independent (the default) or rqmc, not '" + name + "'.");
+    ilike::stop(who + "'s random_numbers is independent (the default) or rqmc, not '" + name + "'.");
   if (scramble == "owen")
     return RQMCPoints::owen;
   if (scramble == "shift")
     return RQMCPoints::shift;
-  Rcpp::stop("rqmc(scramble = …) is owen (the default) or shift, not '" + scramble + "'.");
+  ilike::stop("rqmc(scramble = …) is owen (the default) or shift, not '" + scramble + "'.");
 }
 
 // integrate u with smc(particles = N, …) (dev/plan.md 3.21, (c1))
@@ -380,7 +378,7 @@ RecipeValue get_integrate_smc_info(const RecipeValue &model_parameters, const Re
   BuiltinArguments a = bind_algorithmic_likelihood(current_likelihood, model_parameters);
   const std::string anneal = a.string("anneal");
   if ((anneal != "outside") && (anneal != "inside"))
-    stop("integrate … with smc(…, anneal = …): anneal is inside or outside.");
+    ilike::stop("integrate … with smc(…, anneal = …): anneal is inside or outside.");
   return RecipeValue::list({size_t(a.integer("particles")), a.logical("parallel"), size_t(a.integer("grain_size")),
                             a.logical("keep"), RecipeValue(anneal)});
 }
@@ -391,10 +389,10 @@ RecipeValue get_laplace_info(const RecipeValue &model_parameters, const RecipeVa
   BuiltinArguments a = bind_algorithmic_likelihood(current_likelihood, model_parameters);
   const std::string sparse = a.string("sparse");
   if ((sparse != "auto") && (sparse != "true") && (sparse != "false"))
-    stop("integrate … with laplace(…, sparse = …): sparse is auto, true or false.");
+    ilike::stop("integrate … with laplace(…, sparse = …): sparse is auto, true or false.");
   const std::string hessian = a.string("hessian");
   if ((hessian != "exact") && (hessian != "differences"))
-    stop("integrate … with laplace(…, hessian = …): hessian is exact or differences.");
+    ilike::stop("integrate … with laplace(…, hessian = …): hessian is exact or differences.");
   return RecipeValue::list({a.real("tolerance"), double(a.integer("max_iterations")), RecipeValue(sparse), RecipeValue(hessian),
                             double(current_likelihood.contains("rank_one_factor") ? current_likelihood["rank_one_factor"].as_double() : -1.0),
                             RecipeValue(current_likelihood.contains("constraint") ? current_likelihood["constraint"].as_string() : std::string("none"))});
@@ -404,11 +402,11 @@ RecipeValue get_is_info(const RecipeValue &model_parameters, const RecipeValue &
   BuiltinArguments a = bind_algorithmic_likelihood(current_likelihood, model_parameters);
   const std::string anneal = a.string("anneal");
   if ((anneal != "outside") && (anneal != "inside"))
-    stop("integrate … with is(…, anneal = …): anneal is inside or outside.");
+    ilike::stop("integrate … with is(…, anneal = …): anneal is inside or outside.");
   // (P7 stage 3) smoothing = pareto | none
   const std::string smoothing = a.string("smoothing");
   if ((smoothing != "pareto") && (smoothing != "none"))
-    stop("integrate … with is(…, smoothing = …): smoothing is pareto or none.");
+    ilike::stop("integrate … with is(…, smoothing = …): smoothing is pareto or none.");
   // (R2c) as = P: the points are P's rows ("" without)
   return RecipeValue::list({size_t(a.integer("points")), a.logical("parallel"), size_t(a.integer("grain_size")),
                             a.logical("keep"), RecipeValue(anneal), RecipeValue(a.string("as")),
@@ -498,7 +496,7 @@ std::vector<size_t> get_enk_likelihood_indices(const RecipeValue &model,
 
 RecipeValue get_ssm_info(const RecipeValue &model, const RecipeValue &model_parameters, const Data *data) {
   if (!model.contains("method"))
-    stop("Method not found in model.");
+    ilike::stop("Method not found in model.");
   RecipeValue method_info = model["method"];
   for (size_t i = 0; i < method_info.size(); ++i) {
     RecipeValue current_method = method_info[i];
@@ -514,11 +512,11 @@ RecipeValue get_ssm_info(const RecipeValue &model, const RecipeValue &model_para
         const std::string f = size["function"].as_string();
         const arma::mat *value = data->find_vector(name);
         if (value == NULL)
-          stop("ssm(…): the last index is the size of " + name + ", which is not in the data.");
+          ilike::stop("ssm(…): the last index is the size of " + name + ", which is not in the data.");
         const double n = (f == "nrow") ? double(value->n_rows) : ((f == "ncol") ? double(value->n_cols) : double(value->n_elem));
         last_index = long(n + size["offset"].as_double());
         if (last_index < a.integer("first_index"))
-          stop("ssm(…): the last index, " + f + "(" + name + ") " + ((size["offset"].as_double() < 0) ? "- " : "+ ") +
+          ilike::stop("ssm(…): the last index, " + f + "(" + name + ") " + ((size["offset"].as_double() < 0) ? "- " : "+ ") +
                std::to_string(long(std::fabs(size["offset"].as_double()))) + " = " + std::to_string(last_index) +
                ", is before the first index.");
       }
@@ -528,7 +526,7 @@ RecipeValue get_ssm_info(const RecipeValue &model, const RecipeValue &model_para
                                 a.real("time_step"), size_t(a.integer("predictions_per_update"))});
     }
   }
-  stop("SSM not found in model.");
+  ilike::stop("SSM not found in model.");
 }
 
 bool is_linear_gaussian_data_model(const RecipeValue &current_factor) {
@@ -548,7 +546,7 @@ RecipeValue get_one_line_linear_gaussian(const RecipeValue &current_factor,
                                   size_t number_of_variables,
                                   const RecipeValue &model_parameters) {
   if (!(current_factor[block_name]).is_list())
-    stop(block_name + ": invalid specification.");
+    ilike::stop(block_name + ": invalid specification.");
   BuiltinRole role = (number_of_variables == 2) ? BuiltinRole::LinearGaussianDataModel
                                                 : BuiltinRole::LinearGaussianTransitionModel;
   BuiltinArguments a = bind_builtin(current_factor[block_name], role, model_parameters);
@@ -571,14 +569,14 @@ LinearGaussianSpec get_linear_gaussian_data_model(const RecipeValue &current_fac
     spec.covariance = (info[3]).as_matrix();
   } else {
     if (!current_factor.contains("linear_gaussian_data_matrix"))
-      stop("linear_gaussian_data must contain both matrix and covariance.");
+      ilike::stop("linear_gaussian_data must contain both matrix and covariance.");
     if (!current_factor.contains("type"))
-      stop("linear_gaussian_data must contain a type.");
+      ilike::stop("linear_gaussian_data must contain a type.");
     if (!current_factor.contains("linear_gaussian_data_variable"))
-      stop("linear_gaussian_data must contain linear_gaussian_data_variable.");
+      ilike::stop("linear_gaussian_data must contain linear_gaussian_data_variable.");
     if (!current_factor.contains(
             "linear_gaussian_data_state_variable"))
-      stop("linear_gaussian_data must contain "
+      ilike::stop("linear_gaussian_data must contain "
            "linear_gaussian_data_state_variable.");
     RecipeValue matrix_value = current_factor["linear_gaussian_data_matrix"];
     RecipeValue covariance_value = current_factor["linear_gaussian_data_covariance"];
@@ -594,7 +592,7 @@ LinearGaussianSpec get_linear_gaussian_data_model(const RecipeValue &current_fac
       spec.matrix_function = (matrix_value).function_pointer<GetMatrixPtr>();
       spec.covariance_function = (covariance_value).function_pointer<GetMatrixPtr>();
     } else {
-      stop("linear_gaussian_data specificiation is invalid.");
+      ilike::stop("linear_gaussian_data specificiation is invalid.");
     }
   }
   spec.state_variables = split(spec.state_variable_string, ';');
@@ -615,15 +613,15 @@ get_linear_gaussian_transition_model(const RecipeValue &current_factor,
     spec.covariance = (info[3]).as_matrix();
   } else {
     if (!current_factor.contains("linear_gaussian_transition_matrix"))
-      stop("linear_gaussian must contain both matrix and covariance.");
+      ilike::stop("linear_gaussian must contain both matrix and covariance.");
     if (!current_factor.contains("type"))
-      stop("linear_gaussian must contain a type.");
+      ilike::stop("linear_gaussian must contain a type.");
     if (current_factor.contains(
             "linear_gaussian_transition_variable"))
       spec.variable =
           (current_factor["linear_gaussian_transition_variable"]).function_pointer<StringPtr>()();
     else if (variable_required)
-      stop("linear_gaussian must contain linear_gaussian_transition_variable.");
+      ilike::stop("linear_gaussian must contain linear_gaussian_transition_variable.");
     RecipeValue matrix_value = current_factor["linear_gaussian_transition_matrix"];
     RecipeValue covariance_value =
         current_factor["linear_gaussian_transition_covariance"];
@@ -636,7 +634,7 @@ get_linear_gaussian_transition_model(const RecipeValue &current_factor,
       spec.matrix_function = (matrix_value).function_pointer<GetMatrixPtr>();
       spec.covariance_function = (covariance_value).function_pointer<GetMatrixPtr>();
     } else {
-      stop("linear_gaussian specificiation is invalid.");
+      ilike::stop("linear_gaussian specificiation is invalid.");
     }
   }
   spec.state_variable_string = spec.variable;

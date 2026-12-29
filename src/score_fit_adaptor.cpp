@@ -1,4 +1,5 @@
 #include "score_fit_adaptor.h"
+#include "hooks.h"
 #include "covariance_tools.h"
 #include "move_output.h"
 #include "particles.h"
@@ -76,7 +77,7 @@ HierarchicalMetricKernel* ScoreFitAdaptor::kernel() const
   // ((C590) any kernel holding the metric: hmc, nuts, langevin)
   HierarchicalMetricKernel* kernel = dynamic_cast<HierarchicalMetricKernel*>(this->proposal);
   if ((kernel == NULL) || !kernel->get_hierarchical())
-    Rcpp::stop("score_fit learns the metric of hmc, nuts or langevin with metric = hierarchical(...).");
+    ilike::stop("score_fit learns the metric of hmc, nuts or langevin with metric = hierarchical(...).");
   return kernel;
 }
 
@@ -310,7 +311,7 @@ void ScoreFitSMCAdaptor::smc_adapt(SMCOutput* current_state)
 {
   Particles &generation = current_state->back();
   if (generation.is_flat())
-    Rcpp::stop("smc_adapt = score_fit(…): the generation is kept compactly (as numbers), and the fit needs its particles' scores; "
+    ilike::stop("smc_adapt = score_fit(…): the generation is kept compactly (as numbers), and the fit needs its particles' scores; "
                "it is not available with waste-free chains or compact generations yet.");
   const size_t n = generation.particles.size();
   if (n == 0)
@@ -345,6 +346,6 @@ void ScoreFitSMCAdaptor::smc_adapt(SMCOutput* current_state)
 
 void ScoreFitSMCAdaptor::ensemble_adapt(EnsembleKalmanOutput* current_state)
 {
-  Rcpp::stop("smc_adapt = score_fit(…) is for SMC samplers, not ensemble Kalman methods.");
+  ilike::stop("smc_adapt = score_fit(…) is for SMC samplers, not ensemble Kalman methods.");
 }
 }

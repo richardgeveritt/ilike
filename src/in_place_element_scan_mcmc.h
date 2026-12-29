@@ -2,6 +2,7 @@
 #define INPLACEELEMENTSCANMCMC_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 using namespace Rcpp;
 
 #include <memory>
@@ -89,7 +90,7 @@ struct CoupledElementDraws
       return this->records.back();
     }
     if (this->position >= this->records.size())
-      Rcpp::stop("unbiased MCMC: the two chains' scans visited different elements.");
+      ilike::stop("unbiased MCMC: the two chains' scans visited different elements.");
     return this->records[this->position++];
   }
 };

@@ -1,4 +1,5 @@
 #include "ensemble_factors.h"
+#include "hooks.h"
 #include "transform.h"
 #include "ensemble_kalman_output.h"
 #include "ensemble_factor_variables.h"
@@ -438,13 +439,13 @@ LikelihoodEstimator* EnsembleKalmanOutput::get_likelihood_estimator() const
 arma::mat EnsembleKalmanOutput::get_gradient_of_log(const std::string &variable,
                                                     const Parameters &x)
 {
-  Rcpp::stop("EnsembleKalmanOutput::get_gradient_of_log - not yet implemented.");
+  ilike::stop("EnsembleKalmanOutput::get_gradient_of_log - not yet implemented.");
 }
 
 arma::mat EnsembleKalmanOutput::subsample_get_gradient_of_log(const std::string &variable,
                                                               const Parameters &x)
 {
-  Rcpp::stop("EnsembleKalmanOutput::subsample_get_gradient_of_log - not yet implemented.");
+  ilike::stop("EnsembleKalmanOutput::subsample_get_gradient_of_log - not yet implemented.");
 }
 
 void EnsembleKalmanOutput::set_time()
@@ -565,7 +566,7 @@ static void states_of(Ensemble &ensemble, const arma::mat &packed, const std::ve
   {
     arma::rowvec state = ensemble.compact ? arma::rowvec(packed.row(i)) : ensemble.members[i]->back().get_rowvec(names);
     if (state.n_elem != S)
-      Rcpp::stop("EnsembleKalmanOutput: a member's state does not have the filter's size (internal error).");
+      ilike::stop("EnsembleKalmanOutput: a member's state does not have the filter's size (internal error).");
     std::copy(state.begin(), state.end(), values + i*S);
   }
 }
@@ -628,7 +629,7 @@ void EnsembleKalmanOutput::compact_values(double *values) const
   std::vector<double> record;
   this->fill_record(record);
   if ((record.size() != size) && (record[1] != 0.0))
-    Rcpp::stop("EnsembleKalmanOutput::compact_values: the ensemble does not have the filter's number of members (internal error).");
+    ilike::stop("EnsembleKalmanOutput::compact_values: the ensemble does not have the filter's number of members (internal error).");
   std::fill(values, values + size, 0.0);
   std::copy(record.begin(), record.end(), values);
   values[0] = double(size);

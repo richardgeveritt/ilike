@@ -1,4 +1,5 @@
 #include "block_poisson.h"
+#include "hooks.h"
 #include "unnormalised_normaliser_estimator_output.h"
 #include "unnormalised_normaliser_estimator.h"
 #include "ilike_hdf5_utils.h"
@@ -61,7 +62,7 @@ void UnnormalisedNormaliserEstimatorOutput::make_copy(const UnnormalisedNormalis
 
 void UnnormalisedNormaliserEstimatorOutput::simulate()
 {
-  Rcpp::stop("The estimate of a normalising constant needs the parameters.");
+  ilike::stop("The estimate of a normalising constant needs the parameters.");
 }
 
 // the auxiliary variables, M draws of the field at these parameters
@@ -143,7 +144,7 @@ double UnnormalisedNormaliserEstimatorOutput::block_poisson_log_estimate(const P
 {
   const UnnormalisedNormaliserEstimator &e = *this->estimator;
   if (!e.tempering_variable.empty())
-    Rcpp::stop("debias = block_poisson(…) under data tempering is not available yet.");
+    ilike::stop("debias = block_poisson(…) under data tempering is not available yet.");
   const size_t L = e.block_poisson_blocks;
   const double m = e.block_poisson_mean, a = e.block_poisson_lower;
   // u: fresh seeds, or the current particle's with one block's replaced
@@ -223,7 +224,7 @@ double UnnormalisedNormaliserEstimatorOutput::current_log_estimate(const Paramet
   if (this->estimator->taylor && this->estimator->taylor_joint && (this->estimator->replicates > 1))
   {
     if (!this->estimator->tempering_variable.empty())
-      Rcpp::stop("debias = taylor(…, joint = true) under data tempering is not available: the replicates enter one at a time (use joint = false).");
+      ilike::stop("debias = taylor(…, joint = true) under data tempering is not available: the replicates enter one at a time (use joint = false).");
     if (std::isnan(this->replicate_log_estimates[0]))
     {
       this->replicate_log_estimates[0] = this->estimator->taylor_log_estimate(parameters, this->estimator->replicates, &this->replicate_signs[0]);
@@ -279,17 +280,17 @@ void UnnormalisedNormaliserEstimatorOutput::evaluate_smcadaptive_part_given_smcf
 
 void UnnormalisedNormaliserEstimatorOutput::subsample_simulate(const Parameters &parameters)
 {
-  Rcpp::stop("Subsampling is not available for the estimate of a normalising constant.");
+  ilike::stop("Subsampling is not available for the estimate of a normalising constant.");
 }
 
 void UnnormalisedNormaliserEstimatorOutput::subsample_evaluate_smcfixed_part(const Parameters &parameters)
 {
-  Rcpp::stop("Subsampling is not available for the estimate of a normalising constant.");
+  ilike::stop("Subsampling is not available for the estimate of a normalising constant.");
 }
 
 void UnnormalisedNormaliserEstimatorOutput::subsample_evaluate_smcadaptive_part_given_smcfixed(const Parameters &parameters)
 {
-  Rcpp::stop("Subsampling is not available for the estimate of a normalising constant.");
+  ilike::stop("Subsampling is not available for the estimate of a normalising constant.");
 }
 
 LikelihoodEstimator* UnnormalisedNormaliserEstimatorOutput::get_likelihood_estimator() const
@@ -299,7 +300,7 @@ LikelihoodEstimator* UnnormalisedNormaliserEstimatorOutput::get_likelihood_estim
 
 arma::mat UnnormalisedNormaliserEstimatorOutput::get_gradient_of_log(const std::string &variable, const Parameters &x)
 {
-  Rcpp::stop("Gradients are not available for the estimate of a normalising constant (normaliser = sav(...)), so gradient-based "
+  ilike::stop("Gradients are not available for the estimate of a normalising constant (normaliser = sav(...)), so gradient-based "
              "proposals cannot be used for the parameters it depends on.");
 }
 

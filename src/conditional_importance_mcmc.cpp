@@ -1,4 +1,5 @@
 #include <typeinfo>
+#include "hooks.h"
 #include "conditional_importance_mcmc.h"
 #include "particle.h"
 #include "index.h"
@@ -168,7 +169,7 @@ void ConditionalImportanceMCMC::adaptive_move_in_place(RandomNumberGenerator &rn
 Particle ConditionalImportanceMCMC::subsample_move(RandomNumberGenerator &rng,
                                                    const Particle &particle) const
 {
-  Rcpp::stop("conditional_is with subsampling is not available.");
+  ilike::stop("conditional_is with subsampling is not available.");
 }
 
 // (unbiased MCMC, unbiased-mcmc.md UM-15)

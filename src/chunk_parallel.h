@@ -2,6 +2,7 @@
 #define CHUNK_PARALLEL_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 #include <RcppParallel.h>
 #include <exception>
 #include <functional>
@@ -22,7 +23,7 @@ namespace ilike
 // thread, and not while worker threads are running (a parallel region):
 // check_interrupt() does nothing elsewhere. The main thread is recorded when
 // the package is loaded (ilike_record_main_thread, an Rcpp init hook). An
-// interrupt unwinds the C++ stack (Rcpp's InterruptedException).
+// interrupt unwinds the C++ stack (in R, by Rcpp's InterruptedException).
 inline std::thread::id& ilike_main_thread()
 {
   static std::thread::id id;
@@ -39,7 +40,7 @@ inline void check_interrupt()
 {
   if ((std::this_thread::get_id() == ilike_main_thread()) && (ilike_parallel_depth() == 0))
   {
-    Rcpp::checkUserInterrupt();
+    check_user_interrupt();
   }
 }
 
@@ -169,7 +170,7 @@ inline void run_chunk_groups(size_t first,
     for (size_t g = 0; g < groups; ++g)
     {
       if (!messages[g].empty())
-        Rcpp::stop(messages[g]);
+        ilike::stop(messages[g]);
     }
     if (after_wave)
       after_wave(wave_end);

@@ -1,4 +1,5 @@
 #include "adaptation_criterion.h"
+#include "hooks.h"
 #include "mcmc_adaptor.h"
 
 namespace ilike
@@ -56,7 +57,7 @@ AdaptationCriterion* AdaptationCriterion::from_recipe(const RecipeValue &node)
     output->tolerance = node["tolerance"].as_double();
     output->window = node["window"].as_size_t();
     if (output->window < 1)
-      Rcpp::stop(criterion + ": the window is at least 1.");
+      ilike::stop(criterion + ": the window is at least 1.");
     if (node.contains("watch"))
       output->watch = node["watch"].as_strings();
     if (node.contains("change"))
@@ -70,7 +71,7 @@ AdaptationCriterion* AdaptationCriterion::from_recipe(const RecipeValue &node)
       output->items.push_back(std::unique_ptr<AdaptationCriterion>(from_recipe(items[k])));
   }
   else
-    Rcpp::stop("Unknown criterion to stop adapting: " + criterion + ".");
+    ilike::stop("Unknown criterion to stop adapting: " + criterion + ".");
   return output.release();
 }
 
@@ -97,7 +98,7 @@ bool AdaptationCriterion::met(const MCMCAdaptor &adaptor, double acceptance_prob
     {
       double target;
       if (!adaptor.acceptance_target(target))
-        Rcpp::stop("until = acceptance(…): the adaptor of " + adaptor.state_label() +
+        ilike::stop("until = acceptance(…): the adaptor of " + adaptor.state_label() +
                    " has no target acceptance rate (am and rb_am do not; use stable(…) or iterations(…)).");
       this->acceptances.push_back(std::isnan(acceptance_probability) ? 0.0 : acceptance_probability);
       while (this->acceptances.size() > this->window)
@@ -123,7 +124,7 @@ bool AdaptationCriterion::met(const MCMCAdaptor &adaptor, double acceptance_prob
           std::string available;
           for (const std::string &a : adaptor.watchable())
             available = available + (available.empty() ? "" : ", ") + a;
-          Rcpp::stop("until = stable(…): the adaptor of " + adaptor.state_label() + " cannot watch " + name +
+          ilike::stop("until = stable(…): the adaptor of " + adaptor.state_label() + " cannot watch " + name +
                      " (it can watch: " + available + ").");
         }
         now.insert(now.end(), values.begin(), values.end());
@@ -133,7 +134,7 @@ bool AdaptationCriterion::met(const MCMCAdaptor &adaptor, double acceptance_prob
       // would count as stable and the adaptation would stop as soon as the
       // window was full
       if (now.empty())
-        Rcpp::stop("until = stable(…): the adaptor of " + adaptor.state_label() + " has nothing that stable(…) can watch, so it cannot "
+        ilike::stop("until = stable(…): the adaptor of " + adaptor.state_label() + " has nothing that stable(…) can watch, so it cannot "
                    "tell when the adaptation has settled: use until = iterations(n).");
       if (!this->history.empty() && (this->history.back().size() != now.size()))
         this->history.clear();

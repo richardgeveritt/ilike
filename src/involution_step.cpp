@@ -1,4 +1,5 @@
 #include <cmath>
+#include "hooks.h"
 #include "zero_target.h"
 #include <algorithm>
 #include "involution_step.h"
@@ -89,7 +90,7 @@ Parameters BirthDeathFunctions::draw(RandomNumberGenerator &rng, const Parameter
     {
       const arma::mat* b = static_cast<const Parameters&>(born).find_vector(v);
       if ((b == NULL) || (b->n_elem != 1))
-        Rcpp::stop("birth_death: the new entry of " + v + " was not drawn as one value.");
+        ilike::stop("birth_death: the new entry of " + v + " was not drawn as one value.");
       u[born_name(v)] = *b;
     }
   }
@@ -152,7 +153,7 @@ size_t UserInvolutionFunctions::number_of_routes(const Parameters &xi) const
     return 0;
   const double R = this->routes_function(xi, *this->data);
   if (!(R >= 1.0) || (R != std::floor(R)))
-    Rcpp::stop("rj(…, routes = cpp::…): the number of routes is a whole number of at least 1 (it gave " + std::to_string(R) + ").");
+    ilike::stop("rj(…, routes = cpp::…): the number of routes is a whole number of at least 1 (it gave " + std::to_string(R) + ").");
   return size_t(R);
 }
 
@@ -175,7 +176,7 @@ bool BirthDeathFunctions::possible(double k, double k_new) const
 
 static void no_gradients()
 {
-  Rcpp::stop("The bridges of a jump (annealed reversible jump's kernel, or sequence = models(…)'s transitions) are moved by moves that use gradients, "
+  ilike::stop("The bridges of a jump (annealed reversible jump's kernel, or sequence = models(…)'s transitions) are moved by moves that use gradients, "
              "which through a map written in C++ need its Jacobian: give rj(…, gradient = autodiff) or gradient = derivatives(map = cpp::…, log_auxiliary = cpp::…), "
              "or use moves without gradients.");
 }
@@ -243,11 +244,11 @@ arma::mat BirthDeathFunctions::log_density_gradient(const std::string &variable,
   // entries and the position, so its gradient is not the generated one (of
   // an entry reading neither)
   if (this->at_end)
-    Rcpp::stop("birth_death(…, at = end): moves that use gradients are not available yet (the new entries' density reads the earlier entries).");
+    ilike::stop("birth_death(…, at = end): moves that use gradients are not available yet (the new entries' density reads the earlier entries).");
   if (std::find(this->variables.begin(), this->variables.end(), variable) != this->variables.end())
     return zeros_like(xi, variable);
   if (this->gradient_function == NULL)
-    Rcpp::stop("birth_death(…) with bridges (the move's, or sequence = models(…)'s transitions): moves that use gradients move the bridges, "
+    ilike::stop("birth_death(…) with bridges (the move's, or sequence = models(…)'s transitions): moves that use gradients move the bridges, "
                "and the density of the new entries cannot be differentiated.");
   Parameters one = xi.deep_copy();
   one[this->indicator] = arma::mat(1, 1, arma::fill::value(1.0));
@@ -288,7 +289,7 @@ arma::mat UserInvolutionFunctions::pull_back(const std::string &variable, const 
     if (g != NULL)
     {
       if (g->n_elem != v->second.first->n_elem)
-        Rcpp::stop("rj(…): the map returns " + v->first + " with " + std::to_string(v->second.first->n_elem) +
+        ilike::stop("rj(…): the map returns " + v->first + " with " + std::to_string(v->second.first->n_elem) +
                    " elements, but the variable has " + std::to_string(g->n_elem) + ".");
       returned[v->first] = *g;
     }
@@ -296,7 +297,7 @@ arma::mat UserInvolutionFunctions::pull_back(const std::string &variable, const 
   arma::mat gradient = this->vjp(variable, returned, xi, *this->data);
   const arma::mat &x = static_cast<const Parameters&>(xi)[variable];
   if (gradient.n_elem != x.n_elem)
-    Rcpp::stop("rj(…, gradient = …): the gradient through the map with respect to " + variable + " has " +
+    ilike::stop("rj(…, gradient = …): the gradient through the map with respect to " + variable + " has " +
                std::to_string(gradient.n_elem) + " elements, but " + variable + " has " + std::to_string(x.n_elem) + ".");
   gradient.reshape(x.n_rows, x.n_cols);
   if (static_cast<const Parameters&>(image).find_vector(variable) == NULL)
@@ -355,7 +356,7 @@ RatioStep* InvolutionStep::duplicate() const
 
 double InvolutionStep::draw(RandomNumberGenerator &rng, const Parameters &from, const Parameters &to) const
 {
-  Rcpp::stop("InvolutionStep::draw: an involution move's step changes the state (draw_state).");
+  ilike::stop("InvolutionStep::draw: an involution move's step changes the state (draw_state).");
 }
 
 double InvolutionStep::first_direction_probability(const Particle &from, const Particle &to) const
@@ -401,7 +402,7 @@ double InvolutionStep::draw_state(RandomNumberGenerator &rng, const Index* index
   for (const std::string &name : auxiliary_names)
   {
     if (contains(existing, name))
-      Rcpp::stop(move_name + ": the auxiliary variable " + name + " has the name of a variable of the model.");
+      ilike::stop(move_name + ": the auxiliary variable " + name + " has the name of a variable of the model.");
     xi[name] = static_cast<const Parameters&>(u)[name];
   }
   const double log_q = this->functions->log_density(xi);
@@ -414,7 +415,7 @@ double InvolutionStep::draw_state(RandomNumberGenerator &rng, const Index* index
   {
     const arma::mat* value = static_cast<const Parameters&>(image).find_vector(name);
     if (value == NULL)
-      Rcpp::stop(move_name + ": the map does not return " + name + ".");
+      ilike::stop(move_name + ": the map does not return " + name + ".");
     out.parameters.overwrite_variable(name, *value);
   }
   // (C4930) the estimates of the move's factors at the new state. The proposed
@@ -458,13 +459,13 @@ double InvolutionStep::draw_state(RandomNumberGenerator &rng, const Index* index
       else
         same = (again != NULL) && (largest_difference(*again, before) <= 1e-8);
       if (!same)
-        Rcpp::stop(wrong + name + ".");
+        ilike::stop(wrong + name + ".");
     }
     for (const std::string &name : auxiliary_names)
     {
       const arma::mat* again = static_cast<const Parameters&>(back).find_vector(name);
       if ((again == NULL) || (largest_difference(*again, static_cast<const Parameters&>(xi)[name]) > 1e-8))
-        Rcpp::stop(wrong + "the auxiliary variable " + name + ".");
+        ilike::stop(wrong + "the auxiliary variable " + name + ".");
     }
   }
   const double log_q_reverse = this->functions->log_density(xi_image);
@@ -529,14 +530,14 @@ double InvolutionStep::draw_state(RandomNumberGenerator &rng, const Index* index
     if (std::find(index->begin(), index->end(), f) != index->end())
       own.push_back(f);
   if (this->shared_streams && !own.empty())
-    Rcpp::stop(who + ": streams = shared is for jumps without bridges.");
+    ilike::stop(who + ": streams = shared is for jumps without bridges.");
   if (!own.empty())
   {
     // (fresh, even where the proposal carried an output over: a carried
     // stream would tie the reverse jump's auxiliary variables to the state)
     VectorFactorVariables* outputs = dynamic_cast<VectorFactorVariables*>(out.factor_variables.get());
     if (outputs == NULL)
-      Rcpp::stop(who + ": the model's factors are needed as a list of outputs.");
+      ilike::stop(who + ": the model's factors are needed as a list of outputs.");
     for (size_t f : own)
       outputs->replace_with_new_output(f, out.parameters);
     const double L_fresh = out.evaluate_likelihoods(index);
@@ -560,7 +561,7 @@ double InvolutionStep::draw_state(RandomNumberGenerator &rng, const Index* index
       path_state[std::string(jump_prefix) + v->first] = *v->second.first;
   const SMCPath* engine = up ? this->annealing.path.get() : this->annealing.reverse_path.get();
   if (engine == NULL)
-    Rcpp::stop("rj(…, bridges = K): the path's SMC was not built.");
+    ilike::stop("rj(…, bridges = K): the path's SMC was not built.");
   // (C373) the smaller model's particle, whose estimates the mapped-back
   // factor draws again; on a jump down, its fresh estimates kept for the end
   const Particle &other = up ? current : out;
@@ -594,7 +595,7 @@ double InvolutionStep::draw_state(RandomNumberGenerator &rng, const Index* index
     {
       const arma::mat* value = static_cast<const Parameters&>(end_image).find_vector(name);
       if (value == NULL)
-        Rcpp::stop(move_name + ": the map does not return " + name + ".");
+        ilike::stop(move_name + ": the map does not return " + name + ".");
       out.parameters.overwrite_variable(name, *value);
     }
   }

@@ -1,4 +1,5 @@
 #include "custom_guided_no_params_proposal_kernel.h"
+#include "hooks.h"
 #include "likelihood_estimator_output.h"
 #include "likelihood_estimator.h"
 
@@ -94,7 +95,7 @@ double CustomGuidedNoParamsProposalKernel::specific_evaluate_kernel(const Partic
   }
   else
   {
-    Rcpp::stop("CustomGuidedNoParamsProposalKernel::specific_evaluate_kernel - data not specified.");
+    ilike::stop("CustomGuidedNoParamsProposalKernel::specific_evaluate_kernel - data not specified.");
   }
 }
 
@@ -116,7 +117,7 @@ Parameters CustomGuidedNoParamsProposalKernel::simulate(RandomNumberGenerator &r
   }
   else
   {
-    Rcpp::stop("CustomGuidedNoParamsProposalKernel::specific_evaluate_kernel - data not specified.");
+    ilike::stop("CustomGuidedNoParamsProposalKernel::specific_evaluate_kernel - data not specified.");
   }
 }
 
@@ -132,21 +133,21 @@ Parameters CustomGuidedNoParamsProposalKernel::subsample_simulate(RandomNumberGe
                                                                   const Particle &particle) const
 {
   // no difference since size of data set does not impact on proposal
-  Rcpp::stop("CustomGuidedNoParamsProposalKernel::subsample_simulate - not implemented.");
+  ilike::stop("CustomGuidedNoParamsProposalKernel::subsample_simulate - not implemented.");
 }
 
 arma::mat CustomGuidedNoParamsProposalKernel::specific_gradient_of_log(const std::string &variable,
                                                                        const Particle &proposed_particle,
                                                                        const Particle &old_particle)
 {
-  Rcpp::stop("CustomGuidedNoParamsProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("CustomGuidedNoParamsProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 arma::mat CustomGuidedNoParamsProposalKernel::specific_subsample_gradient_of_log(const std::string &variable,
                                                                                  const Particle &proposed_particle,
                                                                                  const Particle &old_particle)
 {
-  Rcpp::stop("CustomGuidedNoParamsProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("CustomGuidedNoParamsProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 void CustomGuidedNoParamsProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

@@ -5,6 +5,7 @@
 // builtin_registry.cpp.
 
 #include <typeinfo>
+#include "hooks.h"
 #include <RcppArmadillo.h>
 #include <cctype>
 #include <cmath>
@@ -121,7 +122,7 @@ static SimultaneousPerturbation read_perturbation(const BuiltinArguments &a, con
   {
     perturbation.measurements = size_t(a.integer(prefix + "_measurements"));
     if (perturbation.measurements > 2)
-      Rcpp::stop(kernel + ": spsa(measurements = …) is 1 or 2.");
+      ilike::stop(kernel + ": spsa(measurements = …) is 1 or 2.");
   }
   if (a.given(prefix + "_directions"))
   {
@@ -135,7 +136,7 @@ static SimultaneousPerturbation read_perturbation(const BuiltinArguments &a, con
     else if (directions == "coordinates")
       perturbation.directions = SimultaneousPerturbation::Directions::coordinates;
     else
-      Rcpp::stop(kernel + ": zeroth_order(directions = ...) is rademacher, gaussian, sphere or coordinates.");
+      ilike::stop(kernel + ": zeroth_order(directions = ...) is rademacher, gaussian, sphere or coordinates.");
   }
   if (a.given(prefix + "_difference"))
   {
@@ -150,7 +151,7 @@ static SimultaneousPerturbation read_perturbation(const BuiltinArguments &a, con
     else if (difference == "one_point")
       perturbation.measurements = 1;
     else
-      Rcpp::stop(kernel + ": zeroth_order(difference = ...) is central, forward or one_point.");
+      ilike::stop(kernel + ": zeroth_order(difference = ...) is central, forward or one_point.");
   }
   return perturbation;
 }
@@ -162,10 +163,10 @@ static SimultaneousPerturbation read_gradient_perturbation(const BuiltinArgument
   // (Z2) factors = estimated by default (owner, 2026-12-13, Z-Q3)
   const std::string factors = a.given("spsa_factors") ? a.string("spsa_factors") : std::string("estimated");
   if ((factors != "estimated") && (factors != "all"))
-    Rcpp::stop(name + ": the gradient's factors = ... is estimated or all.");
+    ilike::stop(name + ": the gradient's factors = ... is estimated or all.");
   perturbation.estimated_only = perturbation.active() && (factors == "estimated");
   if (perturbation.active() && a.given("subsample"))
-    Rcpp::stop(name + ": gradient = spsa(…) and subsample = m are two estimates of the gradient: give one.");
+    ilike::stop(name + ": gradient = spsa(…) and subsample = m are two estimates of the gradient: give one.");
   return perturbation;
 }
 
@@ -267,10 +268,10 @@ static void check_fit(const BuiltinArguments &arguments, const MCMCAdaptorContex
     return;
   std::string label = context.block + ",ilike::" + arguments.builtin();
   if (is_one_of(proposal_type, {"componentwise_rw"}))
-    Rcpp::stop(label + ": the proposal ilike::componentwise_rw is adapted by ilike::componentwise_am.");
+    ilike::stop(label + ": the proposal ilike::componentwise_rw is adapted by ilike::componentwise_am.");
   if (is_one_of(proposal_type, {"pc_rw"}))
-    Rcpp::stop(label + ": the proposal ilike::pc_rw is adapted by ilike::pc_am or ilike::online_pc_am.");
-  Rcpp::stop(label + ": applies to " + fit.fits + ".");
+    ilike::stop(label + ": the proposal ilike::pc_rw is adapted by ilike::pc_am or ilike::online_pc_am.");
+  ilike::stop(label + ": applies to " + fit.fits + ".");
 }
 
 // target (if the method has one), kappa, C; the gain C (n+1)^(-kappa)
@@ -283,7 +284,7 @@ static void adaptor_settings(const BuiltinArguments &arguments, const MCMCAdapto
   kappa = arguments.real("kappa");
   constant = arguments.real("C");
   if (constant * std::pow(2.0, -kappa) >= 1.0)
-    Rcpp::stop(context.block + ": the gain C (n+1)^(-kappa) must be below 1 from the "
+    ilike::stop(context.block + ": the gain C (n+1)^(-kappa) must be below 1 from the "
                "first update (C 2^(-kappa) < 1).");
   // (C550) Venter's gain is the optimal one in the form 1/k: kappa 1 unless given
   if (arguments.given("venter_c") && !arguments.given("kappa"))
@@ -333,7 +334,7 @@ RecipeValue bound_builtin(const RecipeValue &node, const std::string &role_name,
     }
     return output;
   }
-  Rcpp::stop("bound_builtin: no role called " + role_name + ".");
+  ilike::stop("bound_builtin: no role called " + role_name + ".");
 }
 
 static std::function<MCMCAdaptor*(const BuiltinArguments&, const MCMCAdaptorContext&)>
@@ -359,11 +360,11 @@ gaussian_adaptor(GaussianAdaptationMethod method, AdaptorFit fit)
       if (random_walk_step && !stepped)
       {
         delete adaptor;
-        Rcpp::stop(context.block + ",ilike::" + arguments.builtin() + ": random_walk_step is for the proposals hmc, nuts and hug.");
+        ilike::stop(context.block + ",ilike::" + arguments.builtin() + ": random_walk_step is for the proposals hmc, nuts and hug.");
       }
       adaptor->set_random_walk_step(random_walk_step);
       if (stepped && !random_walk_step)
-        Rcpp::warning("adapt = " + arguments.builtin() + "() on " + context.proposal_type + "(" + stacked_display_name(arguments.variable("variable")) +
+        ilike::warning("adapt = " + arguments.builtin() + "() on " + context.proposal_type + "(" + stacked_display_name(arguments.variable("variable")) +
                       ", ...) learns the covariance only: the step given is used for the whole run. A step that suits the starting "
                       "covariance may be too small or too large for the learned one. To adapt the step too, use scaled_am(), or "
                       "dual_averaging(until = iterations(n), mass = dense).");
@@ -582,9 +583,9 @@ static std::vector<Builtin> make_registry()
       arma::mat cov = a.given("cov") ? a.matrix("cov") : arma::mat(1, 1, arma::fill::ones);
       std::string metric = a.string("metric");
       if ((metric != "global") && (metric != "hessian"))
-        Rcpp::stop("ilike::hop: metric is global or hessian.");
+        ilike::stop("ilike::hop: metric is global or hessian.");
       if ((metric == "hessian") && a.given("cov"))
-        Rcpp::stop("ilike::hop: with metric = hessian the covariance is Sigma(x), from the Hessian: give no cov.");
+        ilike::stop("ilike::hop: with metric = hessian the covariance is Sigma(x), from the Hessian: give no cov.");
       HopProposalKernel *kernel = new HopProposalKernel(a.variable("variable"), cov, a.real("lambda"), a.real("kappa"),
                                                         new DirectGradientEstimator());
       if (metric == "hessian")
@@ -623,7 +624,7 @@ static std::vector<Builtin> make_registry()
     b.roles = {R::MHProposal};
     b.proposal = [](const BuiltinArguments &a) -> ProposalKernel* {
       if (!a.given("mean") || !a.given("cov"))
-        Rcpp::stop("ilike::elliptical: give mean and cov, or give f a Gaussian prior known when compiling.");
+        ilike::stop("ilike::elliptical: give mean and cov, or give f a Gaussian prior known when compiling.");
       return new EllipticalPointProposalKernel(a.variable("variable"), a.vector("mean"), a.matrix("cov")); };
     table.push_back(b);
   }
@@ -647,7 +648,7 @@ static std::vector<Builtin> make_registry()
     b.proposal = [](const BuiltinArguments &a) -> ProposalKernel* {
       double rho = a.real("persistence");
       if (!(rho < 1.0))
-        Rcpp::stop("ilike::bouncy: persistence is in [0, 1) (with 1 the momentum is never refreshed and the sampler need not be ergodic).");
+        ilike::stop("ilike::bouncy: persistence is in [0, 1) (with 1 the momentum is never refreshed and the sampler need not be ergodic).");
       arma::mat mass = a.given("mass") ? a.matrix("mass") : arma::mat(1, 1, arma::fill::ones);
       DiscreteBouncyProposalKernel *kernel = new DiscreteBouncyProposalKernel(a.variable("variable"), mass, a.real("step"), rho);
       const std::string bounce = a.string("bounce");
@@ -659,7 +660,7 @@ static std::vector<Builtin> make_registry()
       else if (bounce == "normal")
         kernel->bounce = DiscreteBouncyProposalKernel::Bounce::normal;
       else
-        Rcpp::stop("ilike::bouncy: bounce is outer, inner or normal.");
+        ilike::stop("ilike::bouncy: bounce is outer, inner or normal.");
       return kernel; };
     table.push_back(b);
   }
@@ -719,7 +720,7 @@ static std::vector<Builtin> make_registry()
       b.proposal = [process](const BuiltinArguments &a) -> ProposalKernel* {
         const std::string bound = a.string("bound");
         if ((bound != "automatic") && (bound != "monotone"))
-          Rcpp::stop("ilike::" + process + ": bound is automatic or monotone.");
+          ilike::stop("ilike::" + process + ": bound is automatic or monotone.");
         const bool random_time = a.given("random_time");
         arma::mat mass = a.given("mass") ? a.matrix("mass") : arma::mat(1, 1, arma::fill::ones);
         PDMPProposalKernel *kernel = new PDMPProposalKernel(a.variable("variable"), mass,
@@ -731,7 +732,7 @@ static std::vector<Builtin> make_registry()
         if (process == "boomerang")
         {
           if (a.logical("skeleton"))
-            Rcpp::stop("ilike::boomerang: skeleton = true is not available (the path between events is not a straight line).");
+            ilike::stop("ilike::boomerang: skeleton = true is not available (the path between events is not a straight line).");
           if (a.given("mean"))
             kernel->set_reference_mean(a.vector("mean"));
         }
@@ -742,7 +743,7 @@ static std::vector<Builtin> make_registry()
         if (a.given("subsample"))
         {
           if (bound == "monotone")
-            Rcpp::stop("ilike::" + process + ": bound = monotone holds for the full data's rate, not for minibatch estimates: with subsample, "
+            ilike::stop("ilike::" + process + ": bound = monotone holds for the full data's rate, not for minibatch estimates: with subsample, "
                        "give bound = automatic or bound = user(…).");
           kernel->subsampled.subsample = size_t(a.integer("subsample"));
         }
@@ -755,7 +756,7 @@ static std::vector<Builtin> make_registry()
           else if (rotation == "symmetric")
             kernel->rotation = PDMPProposalKernel::Rotation::symmetric;
           else if (rotation != "none")
-            Rcpp::stop("ilike::zig_zag: rotation is none, cholesky or symmetric.");
+            ilike::stop("ilike::zig_zag: rotation is none, cholesky or symmetric.");
         }
         return kernel; };
       table.push_back(b);
@@ -794,12 +795,12 @@ static std::vector<Builtin> make_registry()
       const bool random_time = a.given("random_time");
       const std::string bound = a.string("bound"), refreshment = a.string("refreshment");
       if ((bound != "automatic") && (bound != "monotone"))
-        Rcpp::stop("ilike::local_bps: bound is automatic or monotone.");
+        ilike::stop("ilike::local_bps: bound is automatic or monotone.");
       if ((refreshment != "global") && (refreshment != "local"))
-        Rcpp::stop("ilike::local_bps: refreshment is global or local.");
+        ilike::stop("ilike::local_bps: refreshment is global or local.");
       arma::mat mass = a.given("mass") ? a.matrix("mass") : arma::mat(1, 1, arma::fill::ones);
       if ((mass.n_rows > 1) && !mass.is_diagmat())
-        Rcpp::stop("ilike::local_bps: mass is diagonal (a full covariance would couple every element, undoing the locality).");
+        ilike::stop("ilike::local_bps: mass is diagonal (a full covariance would couple every element, undoing the locality).");
       PDMPProposalKernel *kernel = new PDMPProposalKernel(a.variable("variable"), mass, PDMPProposalKernel::Process::local_bps,
                                                           random_time ? a.real("random_time") : a.real("time"), random_time, a.real("t_max"),
                                                           (bound == "monotone") ? PDMPProposalKernel::Bound::monotone : PDMPProposalKernel::Bound::automatic,
@@ -836,7 +837,7 @@ static std::vector<Builtin> make_registry()
     b.proposal = [](const BuiltinArguments &a) -> ProposalKernel* {
       const std::string integrator = a.string("integrator");
       if ((integrator != "badodab") && (integrator != "pad"))
-        Rcpp::stop("ilike::adaptive_langevin: integrator is badodab or pad.");
+        ilike::stop("ilike::adaptive_langevin: integrator is badodab or pad.");
       arma::mat mass = a.given("mass") ? a.matrix("mass") : arma::mat(1, 1, arma::fill::ones);
       ThermostatProposalKernel *kernel = new ThermostatProposalKernel(a.variable("variable"), mass, a.real("step"), a.real("sigma"), a.real("mu"),
                                           (integrator == "pad") ? ThermostatProposalKernel::Integrator::pad
@@ -875,7 +876,7 @@ static std::vector<Builtin> make_registry()
     b.proposal = [](const BuiltinArguments &a) -> ProposalKernel* {
       const std::string integrator = a.string("integrator");
       if ((integrator != "baoab") && (integrator != "euler"))
-        Rcpp::stop("ilike::sghmc: integrator is baoab or euler.");
+        ilike::stop("ilike::sghmc: integrator is baoab or euler.");
       arma::mat mass = a.given("mass") ? a.matrix("mass") : arma::mat(1, 1, arma::fill::ones);
       ThermostatProposalKernel *kernel = new ThermostatProposalKernel(a.variable("variable"), mass, a.real("step"), 1.0, 10.0,
                                           (integrator == "euler") ? ThermostatProposalKernel::Integrator::pad
@@ -958,7 +959,7 @@ static std::vector<Builtin> make_registry()
       b.proposal = [method, adam, newton](const BuiltinArguments &a) -> ProposalKernel* {
         const std::string name = "ilike::" + method;
         if (adam && ((a.real("beta1") >= 1.0) || (a.real("beta2") >= 1.0)))
-          Rcpp::stop("ilike::adam: beta1 and beta2 are below 1.");
+          ilike::stop("ilike::adam: beta1 and beta2 are below 1.");
         arma::mat mass = ((method == "sgd") && a.given("mass")) ? a.matrix("mass") : arma::mat(1, 1, arma::fill::ones);
         OptimiserProposalKernel::Method kind = adam ? OptimiserProposalKernel::Method::adam
                                                : (newton ? OptimiserProposalKernel::Method::newton : OptimiserProposalKernel::Method::sgd);
@@ -980,7 +981,7 @@ static std::vector<Builtin> make_registry()
           const bool model = a.logical("hessian_model");
           const bool stein = a.logical("hessian_stein");
           if (model && (hessian.active() || stein))
-            Rcpp::stop("ilike::newton: hessian is model, spsa(...) or stein(...): one of them.");
+            ilike::stop("ilike::newton: hessian is model, spsa(...) or stein(...): one of them.");
           // (Z5) stein() without mu: the gradient's own points, which must be
           // central differences along Gaussian directions
           bool stein_reuses = false;
@@ -988,31 +989,31 @@ static std::vector<Builtin> make_registry()
           {
             if (!gradient_perturbation.active() || (gradient_perturbation.directions != SimultaneousPerturbation::Directions::gaussian) ||
                 (gradient_perturbation.measurements != 2) || gradient_perturbation.forward)
-              Rcpp::stop("ilike::newton: hessian = stein() without mu reuses the gradient's points, so it needs gradient = zeroth_order(mu = ..., "
+              ilike::stop("ilike::newton: hessian = stein() without mu reuses the gradient's points, so it needs gradient = zeroth_order(mu = ..., "
                          "directions = gaussian, difference = central); otherwise give stein(mu = ...) its own perturbation.");
             hessian = gradient_perturbation;
             stein_reuses = true;
           }
           if (!model && !hessian.active())
-            Rcpp::stop("ilike::newton: give hessian = spsa(c = …) (an estimate from perturbations), hessian = stein(…) (the Gaussian Stein estimate) "
+            ilike::stop("ilike::newton: give hessian = spsa(c = …) (an estimate from perturbations), hessian = stein(…) (the Gaussian Stein estimate) "
                        "or hessian = model (the exact Hessian).");
           // (Z1) 2SPSA's Hessian divides by the gradient's +-1 perturbation
           if (!model && !stein && gradient_perturbation.active() &&
               ((gradient_perturbation.directions != SimultaneousPerturbation::Directions::rademacher) || gradient_perturbation.forward))
-            Rcpp::stop("ilike::newton: hessian = spsa(...) with a perturbed gradient is 2SPSA, which needs the gradient's central differences along "
+            ilike::stop("ilike::newton: hessian = spsa(...) with a perturbed gradient is 2SPSA, which needs the gradient's central differences along "
                        "+-1 directions (spsa(...), or zeroth_order(directions = rademacher, difference = central)); hessian = stein(...) takes any.");
           if (stein)
             kernel->set_stein(stein_reuses);
           if (model && a.given("subsample"))
-            Rcpp::stop("ilike::newton: hessian = model with subsample = m is not available (the Hessian would be of all the data, the gradient of a minibatch).");
+            ilike::stop("ilike::newton: hessian = model with subsample = m is not available (the Hessian would be of all the data, the gradient of a minibatch).");
           if (model && a.given("hessian_memory"))
-            Rcpp::stop("ilike::newton: hessian = model is exact, so it is not averaged: hessian_memory does not apply.");
+            ilike::stop("ilike::newton: hessian = model is exact, so it is not averaged: hessian_memory does not apply.");
           if ((a.integer("warmup") > 0) && !a.given("warmup_rate"))
-            Rcpp::stop("ilike::newton: warmup = n takes gradient steps, which need their own gain: give warmup_rate (stable for the largest curvature).");
+            ilike::stop("ilike::newton: warmup = n takes gradient steps, which need their own gain: give warmup_rate (stable for the largest curvature).");
           if (model && (a.given("hessian_initial") || (a.integer("warmup") > 0)))
-            Rcpp::stop("ilike::newton: hessian = model is exact from the first step: hessian_initial and warmup do not apply.");
+            ilike::stop("ilike::newton: hessian = model is exact from the first step: hessian_initial and warmup do not apply.");
           if (!stein && kernel->get_spsa().active() && (kernel->get_spsa().measurements == 1))
-            Rcpp::stop("ilike::newton: spsa(measurements = 1) is not available here (2SPSA's Hessian reuses the gradient's two measurements).");
+            ilike::stop("ilike::newton: spsa(measurements = 1) is not available here (2SPSA's Hessian reuses the gradient's two measurements).");
           const std::string map = a.string("hessian_map");
           OptimiserProposalKernel::HessianMap hessian_map;
           if (map == "sqrt")
@@ -1022,20 +1023,20 @@ static std::vector<Builtin> make_registry()
           else if (map == "diagonal")
             hessian_map = OptimiserProposalKernel::HessianMap::diagonal;
           else
-            Rcpp::stop("ilike::newton: hessian_map is sqrt, shift or diagonal.");
+            ilike::stop("ilike::newton: hessian_map is sqrt, shift or diagonal.");
           if ((hessian_map != OptimiserProposalKernel::HessianMap::sqrt) && (a.real("regularise") <= 0.0))
-            Rcpp::stop("ilike::newton: hessian_map = " + map + " needs regularise above 0.");
+            ilike::stop("ilike::newton: hessian_map = " + map + " needs regularise above 0.");
           // (E) line_search = true: exact Newton's method, its step from the line search
           if (a.logical("line_search"))
           {
             if (!model)
-              Rcpp::stop("ilike::newton: line_search = true needs hessian = model (a line search needs the exact objective, gradient and Hessian).");
+              ilike::stop("ilike::newton: line_search = true needs hessian = model (a line search needs the exact objective, gradient and Hessian).");
             if (a.given("rate") || a.given("decay") || a.given("offset"))
-              Rcpp::stop("ilike::newton: with line_search = true the line search sets the step: rate, decay and offset do not apply.");
+              ilike::stop("ilike::newton: with line_search = true the line search sets the step: rate, decay and offset do not apply.");
             if (a.given("block_step") || a.given("block_objective"))
-              Rcpp::stop("ilike::newton: with line_search = true no step lowers the objective: blocking does not apply.");
+              ilike::stop("ilike::newton: with line_search = true no step lowers the objective: blocking does not apply.");
             if (kernel->get_spsa().active())
-              Rcpp::stop("ilike::newton: line_search = true needs the exact gradient, not gradient = spsa(…).");
+              ilike::stop("ilike::newton: line_search = true needs the exact gradient, not gradient = spsa(…).");
             kernel->set_line_search(true);
           }
           kernel->set_hessian(hessian, model, hessian_map, a.real("regularise"),
@@ -1081,7 +1082,7 @@ static std::vector<Builtin> make_registry()
       arma::mat scale = a.given("scale") ? a.matrix("scale") : arma::mat(1, 1, arma::fill::ones);
       // (any square matrix: a negative one for an h that increases through its root)
       if (a.given("scale") && (!scale.is_square() || !scale.is_finite() || (arma::rank(scale) < scale.n_rows)))
-        Rcpp::stop(name + ": scale is a number other than 0, or a square matrix that has an inverse (with a singular one the steps would "
+        ilike::stop(name + ": scale is a number other than 0, or a square matrix that has an inverse (with a singular one the steps would "
                    "never reach some points).");
       OptimiserProposalKernel *kernel = new OptimiserProposalKernel(
           a.variable("variable"), jacobian.active() ? OptimiserProposalKernel::Method::newton : OptimiserProposalKernel::Method::sgd,
@@ -1089,13 +1090,13 @@ static std::vector<Builtin> make_registry()
       if (a.given("scale"))
         kernel->set_root_scale(scale);
       if (!jacobian.active() && (a.given("warmup") && (a.integer("warmup") > 0)))
-        Rcpp::stop(name + ": warmup goes with jacobian = spsa(…).");
+        ilike::stop(name + ": warmup goes with jacobian = spsa(…).");
       if (jacobian.active())
       {
         if (a.given("scale"))
-          Rcpp::stop(name + ": with jacobian = spsa(…) the step uses the Jacobian's estimate: scale does not apply.");
+          ilike::stop(name + ": with jacobian = spsa(…) the step uses the Jacobian's estimate: scale does not apply.");
         if ((a.integer("warmup") > 0) && !a.given("warmup_rate"))
-          Rcpp::stop(name + ": warmup = n takes Robbins-Monro steps, which need their own gain: give warmup_rate.");
+          ilike::stop(name + ": warmup = n takes Robbins-Monro steps, which need their own gain: give warmup_rate.");
         kernel->set_hessian(jacobian, false, OptimiserProposalKernel::HessianMap::jacobian, a.real("regularise"), 0.0,
                             size_t(a.integer("warmup")), a.given("warmup_rate") ? a.real("warmup_rate") : 0.0, arma::datum::inf);
       }
@@ -1293,12 +1294,12 @@ static std::vector<Builtin> make_registry()
     b.roles = {R::MHProposal, R::UnadjustedProposal};
     b.proposal = [](const BuiltinArguments &a) -> ProposalKernel* {
       if (a.given("steps") == a.given("length"))
-        Rcpp::stop("ilike::hmc: give the number of leapfrog steps (steps = L) or the trajectory length (length = …), one of them.");
+        ilike::stop("ilike::hmc: give the number of leapfrog steps (steps = L) or the trajectory length (length = …), one of them.");
       if (a.given("max_steps") && !a.given("length"))
-        Rcpp::stop("ilike::hmc: max_steps caps the number of leapfrog steps that length gives; with steps = L, give L itself.");
+        ilike::stop("ilike::hmc: max_steps caps the number of leapfrog steps that length gives; with steps = L, give L itself.");
       double jitter = a.real("jitter");
       if (!(jitter < 1.0))
-        Rcpp::stop("ilike::hmc: jitter is in [0, 1) (the step is drawn from [step (1 - jitter), step (1 + jitter)]).");
+        ilike::stop("ilike::hmc: jitter is in [0, 1) (the step is drawn from [step (1 - jitter), step (1 + jitter)]).");
       double step = a.real("step");
       double from_length = a.given("length") ? std::round(a.real("length")/step) : 0.0;
       if (a.given("max_steps"))
@@ -1310,9 +1311,9 @@ static std::vector<Builtin> make_registry()
       kernel->set_chances(size_t(a.integer("chances")));
       const std::string sampling = a.string("sampling");
       if ((sampling != "end") && (sampling != "multinomial"))
-        Rcpp::stop("ilike::hmc: sampling is end or multinomial.");
+        ilike::stop("ilike::hmc: sampling is end or multinomial.");
       if ((sampling == "multinomial") && (a.integer("chances") > 0))
-        Rcpp::stop("ilike::hmc: sampling = multinomial chooses a point of the trajectory, and is always accepted: it does not go with chances.");
+        ilike::stop("ilike::hmc: sampling = multinomial chooses a point of the trajectory, and is always accepted: it does not go with chances.");
       kernel->set_multinomial(sampling == "multinomial");
       kernel->set_spsa(read_gradient_perturbation(a, "ilike::hmc")); // (Z3)
       return kernel; };
@@ -1343,12 +1344,12 @@ static std::vector<Builtin> make_registry()
     b.roles = {R::MHProposal};
     b.proposal = [](const BuiltinArguments &a) -> ProposalKernel* {
       if (a.given("steps") == a.given("length"))
-        Rcpp::stop("ilike::hug: give the number of bounces (steps = B) or the integration time (length = T), one of them.");
+        ilike::stop("ilike::hug: give the number of bounces (steps = B) or the integration time (length = T), one of them.");
       if (a.given("max_steps") && !a.given("length"))
-        Rcpp::stop("ilike::hug: max_steps caps the number of bounces that length gives; with steps = B, give B itself.");
+        ilike::stop("ilike::hug: max_steps caps the number of bounces that length gives; with steps = B, give B itself.");
       double jitter = a.real("jitter");
       if (!(jitter < 1.0))
-        Rcpp::stop("ilike::hug: jitter is in [0, 1) (the step is drawn from [step (1 - jitter), step (1 + jitter)]).");
+        ilike::stop("ilike::hug: jitter is in [0, 1) (the step is drawn from [step (1 - jitter), step (1 + jitter)]).");
       double step = a.real("step");
       double from_length = a.given("length") ? std::round(a.real("length")/step) : 0.0;
       if (a.given("max_steps"))
@@ -1360,17 +1361,17 @@ static std::vector<Builtin> make_registry()
       kernel->set_bounce(true);
       std::string metric = a.string("metric");
       if ((metric != "global") && (metric != "hessian"))
-        Rcpp::stop("ilike::hug: metric is global or hessian.");
+        ilike::stop("ilike::hug: metric is global or hessian.");
       if (metric == "hessian")
       {
         if (a.given("mass"))
-          Rcpp::stop("ilike::hug: with metric = hessian the velocity's covariance is Sigma(x), from the Hessian: give no mass.");
+          ilike::stop("ilike::hug: with metric = hessian the velocity's covariance is Sigma(x), from the Hessian: give no mass.");
         kernel->set_hessian_metric(a.real("epsilon"));
       }
       if (a.integer("chances") > 0)
       {
         if (metric == "hessian")
-          Rcpp::stop("ilike::hug: chances with metric = hessian is not available.");
+          ilike::stop("ilike::hug: chances with metric = hessian is not available.");
         kernel->set_chances(size_t(a.integer("chances")));
       }
       return kernel; };
@@ -1393,7 +1394,7 @@ static std::vector<Builtin> make_registry()
       kernel->set_max_depth(size_t(a.integer("max_depth")));
       std::string variant = a.string("variant");
       if ((variant != "paper") && (variant != "stan"))
-        Rcpp::stop("ilike::nuts: variant is paper or stan.");
+        ilike::stop("ilike::nuts: variant is paper or stan.");
       kernel->set_stan_variant(variant == "stan");
       return kernel; };
     table.push_back(b);
@@ -1455,7 +1456,7 @@ static std::vector<Builtin> make_registry()
     // `hmc` (C208); this name only says so. It cannot be an alias: it has no
     // step size or number of steps to carry over.
     b.proposal = [](const BuiltinArguments &a) -> ProposalKernel* {
-      Rcpp::stop("MH proposal ilike::hamiltonian was never written; HMC is hmc(theta, step = ..., steps = ..., mass = ...).");
+      ilike::stop("MH proposal ilike::hamiltonian was never written; HMC is hmc(theta, step = ..., steps = ..., mass = ...).");
       return nullptr; };
     table.push_back(b);
   }
@@ -1540,7 +1541,7 @@ static std::vector<Builtin> make_registry()
     b.smc_adaptor = [](const BuiltinArguments &arguments, ProposalKernel *proposal) -> SMCAdaptor* {
       HierarchicalMetricKernel* holder = dynamic_cast<HierarchicalMetricKernel*>(proposal);
       if ((holder == NULL) || !holder->get_hierarchical())
-        Rcpp::stop("smc_adapt = score_fit(...) is for ilike::hmc, ilike::nuts and ilike::langevin with metric = hierarchical(...).");
+        ilike::stop("smc_adapt = score_fit(...) is for ilike::hmc, ilike::nuts and ilike::langevin with metric = hierarchical(...).");
       ScoreFitAdaptor* fit = new ScoreFitAdaptor(NULL, arguments.logical("upper"), arguments.logical("centre"), arguments.logical("clip"),
                                                  arguments.real("quantile"), arguments.real("n0"), arguments.real("rate"), arguments.real("step_floor"));
       fit->set_precondition(arguments.logical("precondition"));
@@ -1558,9 +1559,9 @@ static std::vector<Builtin> make_registry()
       }
       const std::string rule = arguments.string("step_rule");
       if ((rule != "scale") && (rule != "kesten"))
-        Rcpp::stop(context.block + ": score_fit's step_rule is scale or kesten.");
+        ilike::stop(context.block + ": score_fit's step_rule is scale or kesten.");
       if ((rule == "kesten") && !is_one_of(context.proposal_type, {"nuts"}))
-        Rcpp::stop(context.block + ": score_fit(step_rule = kesten) is for nuts (it reads the acceptance of the tree's last doubling).");
+        ilike::stop(context.block + ": score_fit(step_rule = kesten) is for nuts (it reads the acceptance of the tree's last doubling).");
       ScoreFitAdaptor* adaptor = new ScoreFitAdaptor((rule == "kesten") ? NULL : step, arguments.logical("upper"), arguments.logical("centre"),
                                                      arguments.logical("clip"), arguments.real("quantile"), arguments.real("n0"),
                                                      arguments.real("rate"), arguments.real("step_floor"));
@@ -1595,7 +1596,7 @@ static std::vector<Builtin> make_registry()
       check_fit(arguments, context, fit);
       const std::string centre = arguments.string("centre");
       if ((centre != "mean") && (centre != "start"))
-        Rcpp::stop("ilike::control_variate: centre is mean (learnt from the warm-up) or start (the chain's starting point).");
+        ilike::stop("ilike::control_variate: centre is mean (learnt from the warm-up) or start (the chain's starting point).");
       ControlVariateAdaptor* adaptor = new ControlVariateAdaptor();
       adaptor->set_centre_at_start(centre == "start");
       return adaptor; };
@@ -1621,7 +1622,7 @@ static std::vector<Builtin> make_registry()
       check_fit(arguments, context, fit);
       const std::string source = arguments.string("source");
       if ((source != "gradients") && (source != "draws"))
-        Rcpp::stop("ilike::precondition: source is gradients (the inverse slope of the gradient on the position) or draws (the draws' variances).");
+        ilike::stop("ilike::precondition: source is gradients (the inverse slope of the gradient on the position) or draws (the draws' variances).");
       return new PreconditionAdaptor(source == "gradients", arguments.real("epsilon"), arguments.logical("dense")); };
     table.push_back(b);
   }
@@ -1646,7 +1647,7 @@ static std::vector<Builtin> make_registry()
       double target = arguments.given("target") ? arguments.real("target") : 0.8;
       std::string mass = arguments.string("mass");
       if ((mass != "none") && (mass != "diagonal") && (mass != "dense"))
-        Rcpp::stop(context.block + ": dual_averaging's mass is none, diagonal or dense.");
+        ilike::stop(context.block + ": dual_averaging's mass is none, diagonal or dense.");
       return new DualAveragingAdaptor(target, arguments.real("gamma"), arguments.real("t0"), arguments.real("kappa"),
                                       arguments.logical("find_step"), mass); };
     table.push_back(b);
@@ -1727,11 +1728,11 @@ static std::vector<Builtin> make_registry()
     b.mcmc_adaptor = [](const BuiltinArguments &a, const MCMCAdaptorContext &context) -> MCMCAdaptor* {
       const double decay = a.real("decay");
       if ((decay <= 0.5) || (decay > 1.0))
-        Rcpp::stop(context.block + ", spsa: decay is in (0.5, 1], so that the adaptation diminishes (Robbins-Monro).");
+        ilike::stop(context.block + ", spsa: decay is in (0.5, 1], so that the adaptation diminishes (Robbins-Monro).");
       if ((a.integer("measurements") != 1) && (a.integer("measurements") != 2))
-        Rcpp::stop(context.block + ", spsa: measurements is 1 or 2.");
+        ilike::stop(context.block + ", spsa: measurements is 1 or 2.");
       if (a.string("criterion") != "jump")
-        Rcpp::stop(context.block + ", spsa: criterion is jump (the expected squared jump per unit of cost).");
+        ilike::stop(context.block + ", spsa: criterion is jump (the expected squared jump per unit of cost).");
       std::vector<std::string> settings;
       std::string list = a.string("settings");
       size_t start = 0;
@@ -1758,7 +1759,7 @@ static std::vector<Builtin> make_registry()
     // goes with a user's function, not with a built-in adaptor
     b.mcmc_adaptor = [](const BuiltinArguments &a, const MCMCAdaptorContext &context) -> MCMCAdaptor* {
       std::string prefix = context.block.substr(0, context.block.find("_adaptor"));
-      Rcpp::stop(context.block + ",ilike::averaged() goes with an adapt_" + prefix + "_proposal function; "
+      ilike::stop(context.block + ",ilike::averaged() goes with an adapt_" + prefix + "_proposal function; "
                  "for built-in adaptors, give \"averaged\" as an argument (e.g. ilike::scaled_am(theta,averaged)).");
       return nullptr; };
     table.push_back(b);
@@ -1789,7 +1790,7 @@ static std::vector<Builtin> make_registry()
       auto range = [&](const std::string &name) {
         arma::colvec r = a.vector(name);
         if ((r.n_elem != 2) || !(r[0] > 0.0) || !(r[0] <= r[1]))
-          Rcpp::stop("esjd: " + name + " = [lower, upper], with 0 < lower <= upper.");
+          ilike::stop("esjd: " + name + " = [lower, upper], with 0 < lower <= upper.");
         return r;
       };
       std::vector<std::string> names;
@@ -1806,21 +1807,21 @@ static std::vector<Builtin> make_registry()
       // changed nothing. (With no acceptance step, the jump would also favour
       // steps that are too large.)
       if (dynamic_cast<ThermostatProposalKernel*>(proposal) != NULL)
-        Rcpp::stop("esjd does not tune ilike::sghmc or ilike::adaptive_langevin: with no acceptance step, the largest jumps come from "
+        ilike::stop("esjd does not tune ilike::sghmc or ilike::adaptive_langevin: with no acceptance step, the largest jumps come from "
                    "steps that are too large. Use smc_adapt = gaussian() to set their mass from the particles.");
       if ((pcn == NULL) && a.given("beta"))
-        Rcpp::stop("esjd: beta = [lower, upper] tunes pcn.");
+        ilike::stop("esjd: beta = [lower, upper] tunes pcn.");
       if ((pcn_mala == NULL) && a.given("delta"))
-        Rcpp::stop("esjd: delta = [lower, upper] tunes pcn_mala.");
+        ilike::stop("esjd: delta = [lower, upper] tunes pcn_mala.");
       if ((hamiltonian != NULL) || (pcn != NULL) || (pcn_mala != NULL))
         if (a.given("fresh"))
-          Rcpp::stop("esjd: fresh = [lower, upper] tunes the correlation of a random walk's or langevin's move with fresh = s.inactive.");
+          ilike::stop("esjd: fresh = [lower, upper] tunes the correlation of a random walk's or langevin's move with fresh = s.inactive.");
       if (hamiltonian != NULL)
       {
         if (a.given("scale"))
-          Rcpp::stop("esjd: hmc and nuts are tuned by step (and steps for hmc), not scale.");
+          ilike::stop("esjd: hmc and nuts are tuned by step (and steps for hmc), not scale.");
         if (!a.given("step"))
-          Rcpp::stop("esjd: give the range of the step sizes, step = [lower, upper].");
+          ilike::stop("esjd: give the range of the step sizes, step = [lower, upper].");
         arma::colvec r = range("step");
         names = {"step", "steps"};
         lower = {r[0], 0.0};
@@ -1842,12 +1843,12 @@ static std::vector<Builtin> make_registry()
         // (C460) pcn_mala (a langevin, so before the langevin case): delta,
         // at most 2 (a = (2 - delta)/(2 + delta) >= 0)
         if (a.given("scale") || a.given("step") || a.given("steps"))
-          Rcpp::stop("esjd: pcn_mala is tuned by delta, delta = [lower, upper].");
+          ilike::stop("esjd: pcn_mala is tuned by delta, delta = [lower, upper].");
         if (!a.given("delta"))
-          Rcpp::stop("esjd: give the range of the first values of pcn_mala's delta, delta = [lower, upper].");
+          ilike::stop("esjd: give the range of the first values of pcn_mala's delta, delta = [lower, upper].");
         arma::colvec r = range("delta");
         if (r[1] > 2.0)
-          Rcpp::stop("esjd: delta = [lower, upper] with upper <= 2.");
+          ilike::stop("esjd: delta = [lower, upper] with upper <= 2.");
         names = {"delta"};
         lower = {r[0]};
         upper = {r[1]};
@@ -1860,12 +1861,12 @@ static std::vector<Builtin> make_registry()
         // from the reference); on the log scale, so values of rho near 1
         // (beta near 0) are reached as easily as small ones
         if (a.given("scale") || a.given("step") || a.given("steps"))
-          Rcpp::stop("esjd: pcn is tuned by beta = sqrt(1 - rho^2), beta = [lower, upper].");
+          ilike::stop("esjd: pcn is tuned by beta = sqrt(1 - rho^2), beta = [lower, upper].");
         if (!a.given("beta"))
-          Rcpp::stop("esjd: give the range of the first values of pcn's beta = sqrt(1 - rho^2), beta = [lower, upper].");
+          ilike::stop("esjd: give the range of the first values of pcn's beta = sqrt(1 - rho^2), beta = [lower, upper].");
         arma::colvec r = range("beta");
         if (r[1] > 1.0)
-          Rcpp::stop("esjd: beta = [lower, upper] with upper <= 1.");
+          ilike::stop("esjd: beta = [lower, upper] with upper <= 1.");
         names = {"beta"};
         lower = {r[0]};
         upper = {r[1]};
@@ -1880,9 +1881,9 @@ static std::vector<Builtin> make_registry()
                (dynamic_cast<LangevinProposalKernel*>(proposal) != NULL))
       {
         if (a.given("step") || a.given("steps"))
-          Rcpp::stop("esjd: random walks and langevin are tuned by scale (a multiplier of the step).");
+          ilike::stop("esjd: random walks and langevin are tuned by scale (a multiplier of the step).");
         if (!a.given("scale") && !a.given("fresh"))
-          Rcpp::stop("esjd: give the range of the first multipliers of the step, scale = [lower, upper].");
+          ilike::stop("esjd: give the range of the first multipliers of the step, scale = [lower, upper].");
         // (C460) fresh alone: the step's multiplier fixed at 1 (value 0 is
         // always the kernel's multiplier)
         arma::colvec r = a.given("scale") ? range("scale") : arma::colvec({1.0, 1.0});
@@ -1893,7 +1894,7 @@ static std::vector<Builtin> make_registry()
         maximum = {none};
       }
       else
-        Rcpp::stop("esjd is available for ilike::norm_rw, ilike::mvnorm_rw, ilike::componentwise_rw, ilike::pc_rw, ilike::langevin, ilike::hmc, ilike::nuts, "
+        ilike::stop("esjd is available for ilike::norm_rw, ilike::mvnorm_rw, ilike::componentwise_rw, ilike::pc_rw, ilike::langevin, ilike::hmc, ilike::nuts, "
                    "ilike::pcn and ilike::pcn_mala.");
       bool model_scale = false;
       if (a.given("fresh"))
@@ -1903,10 +1904,10 @@ static std::vector<Builtin> make_registry()
         // the model's scale: the points' inactive parts are the method's
         // output, so their movement counts, as the active part's
         if (!proposal->has_fresh_inactive())
-          Rcpp::stop("esjd: fresh = [lower, upper] tunes the correlation of a move with fresh = s.inactive.");
+          ilike::stop("esjd: fresh = [lower, upper] tunes the correlation of a move with fresh = s.inactive.");
         arma::colvec r = range("fresh");
         if (r[1] > 1.0)
-          Rcpp::stop("esjd: fresh = [lower, upper] with upper <= 1.");
+          ilike::stop("esjd: fresh = [lower, upper] with upper <= 1.");
         names.push_back("fresh");
         lower.push_back(r[0]);
         upper.push_back(r[1]);
@@ -1918,14 +1919,14 @@ static std::vector<Builtin> make_registry()
       }
       std::string metric = a.string("metric");
       if ((metric != "diagonal") && (metric != "full"))
-        Rcpp::stop("esjd: metric is \"diagonal\" or \"full\".");
+        ilike::stop("esjd: metric is \"diagonal\" or \"full\".");
       ESJDAdaptor* adaptor = new ESJDAdaptor(variable, names, lower, upper, integer, a.real("a"), a.real("perturb"), metric == "full", cost);
       adaptor->set_maximum(maximum);
       if (model_scale)
         adaptor->measure_on_model_scale();
       std::string initial = a.string("initial");
       if ((initial != "uniform") && (initial != "log_uniform"))
-        Rcpp::stop("esjd: initial is \"uniform\" or \"log_uniform\".");
+        ilike::stop("esjd: initial is \"uniform\" or \"log_uniform\".");
       if (initial == "log_uniform")
       {
         // (beta, delta and fresh only: a random walk's scale and hmc's step
@@ -1957,13 +1958,13 @@ static std::vector<Builtin> make_registry()
     b.smc_adaptor = [](const BuiltinArguments &a, ProposalKernel *proposal) -> SMCAdaptor* {
       HMCProposalKernel* hamiltonian = dynamic_cast<HMCProposalKernel*>(proposal);
       if (hamiltonian == NULL)
-        Rcpp::stop("pretune is available for ilike::hmc (in metropolis_hastings).");
+        ilike::stop("pretune is available for ilike::hmc (in metropolis_hastings).");
       // (C498) its regression of the energy error on the step is leapfrog's
       if (hamiltonian->get_bounce())
-        Rcpp::stop("pretune is available for ilike::hmc, not ilike::hug: its rule for the step is made for leapfrog steps; tune hug's step with esjd(step = [lower, upper]).");
+        ilike::stop("pretune is available for ilike::hmc, not ilike::hug: its rule for the step is made for leapfrog steps; tune hug's step with esjd(step = [lower, upper]).");
       std::string metric = a.string("metric");
       if ((metric != "diagonal") && (metric != "full"))
-        Rcpp::stop("pretune: metric is \"diagonal\" or \"full\".");
+        ilike::stop("pretune: metric is \"diagonal\" or \"full\".");
       double max_step = a.given("max_step") ? a.real("max_step") : 2.0*hamiltonian->step_size();
       return new PretuneAdaptor(a.variable("variable"), max_step, size_t(a.integer("max_steps")), a.real("target"),
                                 metric == "full", a.real("raise_share"), a.real("raise_above"), a.real("lower_share"),
@@ -1984,9 +1985,9 @@ static std::vector<Builtin> make_registry()
     b.smc_adaptor = [](const BuiltinArguments &a, ProposalKernel *proposal) -> SMCAdaptor* {
       std::string variable = a.variable("variable");
       if (proposal->uses_local_metric()) // (C504)
-        Rcpp::stop("smc_adaptor,ilike::low_rank: the proposal's metric is local (metric = hessian or hierarchical), so it has no covariance to set.");
+        ilike::stop("smc_adaptor,ilike::low_rank: the proposal's metric is local (metric = hessian or hierarchical), so it has no covariance to set.");
       if (proposal->get_gaussian_proposal_info(variable) == NULL)
-        Rcpp::stop("smc_adaptor,ilike::low_rank: the proposal has no covariance to set for " + variable + " (langevin, hmc, mvnorm_rw).");
+        ilike::stop("smc_adaptor,ilike::low_rank: the proposal has no covariance to set for " + variable + " (langevin, hmc, mvnorm_rw).");
       return new LowRankSMCAdaptor(find_building_subspace(a.variable("subspace")), variable, a.given("sd") ? a.real("sd") : -1.0);
     };
     table.push_back(b);
@@ -2009,18 +2010,18 @@ static std::vector<Builtin> make_registry()
       // has langevin's; but gaussian(c) sets its scale, which it does use)
       if (proposal->uses_local_metric() && !(a.given("c") && (dynamic_cast<LangevinProposalKernel*>(proposal) != NULL) &&
                                              (dynamic_cast<HopProposalKernel*>(proposal) == NULL)))
-        Rcpp::stop(std::string("smc_adaptor,ilike::gaussian: the proposal's metric is local (metric = hessian, hierarchical or expanded_mean), so it has no covariance "
+        ilike::stop(std::string("smc_adaptor,ilike::gaussian: the proposal's metric is local (metric = hessian, hierarchical or expanded_mean), so it has no covariance "
                                "to set from the particles") + ((dynamic_cast<LangevinProposalKernel*>(proposal) != NULL) &&
                                                               (dynamic_cast<HopProposalKernel*>(proposal) == NULL) ? "; gaussian(c) sets its scale, to c^2/d." : "."));
       // (C500) hop's scale is lambda^2, which does not follow c^2/d
       if (a.given("c") && (dynamic_cast<HopProposalKernel*>(proposal) != NULL))
-        Rcpp::stop("smc_adaptor,ilike::gaussian: c sets a random walk's scale; hop's lambda is tuned with esjd(scale = [lower, upper]) (gaussian() sets its cov).");
+        ilike::stop("smc_adaptor,ilike::gaussian: c sets a random walk's scale; hop's lambda is tuned with esjd(scale = [lower, upper]) (gaussian() sets its cov).");
       // (C460) pcn_mala keeps its reference covariance: langevin's, which
       // gaussian() would set, is not used
       if (dynamic_cast<PCNLangevinProposalKernel*>(proposal) != NULL)
-        Rcpp::stop("smc_adaptor,ilike::gaussian: pcn_mala's covariance is its reference Gaussian's; tune its delta with esjd(delta = [lower, upper]).");
+        ilike::stop("smc_adaptor,ilike::gaussian: pcn_mala's covariance is its reference Gaussian's; tune its delta with esjd(delta = [lower, upper]).");
       if (proposal->get_gaussian_proposal_info(variable) == NULL)
-        Rcpp::stop("smc_adaptor,ilike::gaussian: the proposal has no Gaussian covariance "
+        ilike::stop("smc_adaptor,ilike::gaussian: the proposal has no Gaussian covariance "
                    "for " + variable + " (available for ilike::norm_rw, ilike::mvnorm_rw, "
                    "ilike::componentwise_rw, ilike::pc_rw, ilike::mirror, ilike::langevin, "
                    "ilike::barker, ilike::hmc, ilike::nuts, ilike::hug, ilike::hop, and the independent proposals ilike::norm and ilike::mvnorm).");
@@ -2030,9 +2031,9 @@ static std::vector<Builtin> make_registry()
       {
         if ((proposal == NULL) || (typeid(*proposal) != typeid(HMCProposalKernel)) ||
             dynamic_cast<HMCProposalKernel*>(proposal)->get_bounce())
-          Rcpp::stop("smc_adaptor,ilike::gaussian: step_scale sets the step of ilike::hmc and ilike::nuts only; for other proposals use c.");
+          ilike::stop("smc_adaptor,ilike::gaussian: step_scale sets the step of ilike::hmc and ilike::nuts only; for other proposals use c.");
         if (a.given("c"))
-          Rcpp::stop("smc_adaptor,ilike::gaussian: give c or step_scale, not both (for hmc and nuts, step_scale gives the step step_scale d^(-1/4)).");
+          ilike::stop("smc_adaptor,ilike::gaussian: give c or step_scale, not both (for hmc and nuts, step_scale gives the step step_scale d^(-1/4)).");
         step_scale = a.real("step_scale");
       }
       return new GaussianSMCAdaptor(variable, constant, step_scale); };
@@ -2086,7 +2087,7 @@ static std::vector<Builtin> make_registry()
     // SEMCMCTermination::terminate() ignores its threshold and stops only at
     // the maximum number of iterations, so refuse it until the rule is written.
     b.mcmc_termination = [](const BuiltinArguments &a) -> MCMCTermination* {
-      Rcpp::stop("MCMC termination ilike::se is not written yet: use ilike::iterations.");
+      ilike::stop("MCMC termination ilike::se is not written yet: use ilike::iterations.");
       return nullptr; };
     table.push_back(b);
   }
@@ -2129,7 +2130,7 @@ static std::vector<Builtin> make_registry()
     b.roles = {R::AdaptiveResampling, R::AdaptiveTarget};
     b.smc_criterion = [](const BuiltinArguments &a, size_t number_of_particles) -> SMCCriterion* {
       if (number_of_particles < 25)
-        Rcpp::stop("khat(...) needs at least 25 particles: k-hat is fitted to the largest fifth of the weights, "
+        ilike::stop("khat(...) needs at least 25 particles: k-hat is fitted to the largest fifth of the weights, "
                    "and needs at least 5 of them (" + std::to_string(number_of_particles) + " particles given).");
       return new KhatSMCCriterion(a.real("threshold"), a.role() == R::AdaptiveTarget); };
     table.push_back(b);
@@ -2145,7 +2146,7 @@ static std::vector<Builtin> make_registry()
     b.smc_criterion = [](const BuiltinArguments &a, size_t number_of_particles) -> SMCCriterion* {
       const double U = a.real("particles");
       if ((U < 1.0) || (U > double(number_of_particles)) || (U != std::floor(U)))
-        Rcpp::stop("unique(U): U is a whole number of particles from 1 to the number of particles (" +
+        ilike::stop("unique(U): U is a whole number of particles from 1 to the number of particles (" +
                    std::to_string(number_of_particles) + ").");
       return new UniqueSMCCriterion(U); };
     table.push_back(b);
@@ -2745,7 +2746,7 @@ static std::vector<Builtin> make_registry()
         case R::LinearGaussianDataModel: case R::LinearGaussianTransitionModel: case R::Lookahead: case R::Twisting: case R::SDEScheme: case R::ODESolver: break;
       }
       if (!ok)
-        Rcpp::stop("Registry: ilike::" + b.name + " lists " + role_block(role) + " but has no constructor for it.");
+        ilike::stop("Registry: ilike::" + b.name + " lists " + role_block(role) + " but has no constructor for it.");
     }
 
   return table;

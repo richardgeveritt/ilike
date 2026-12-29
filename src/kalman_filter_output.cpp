@@ -1,4 +1,5 @@
 #include "kalman_filter_output.h"
+#include "hooks.h"
 #include "utils.h"
 #include "kalman_filter.h"
 #include "filesystem.h"
@@ -328,13 +329,13 @@ size_t KalmanFilterOutput::predicted_size() const
 arma::mat KalmanFilterOutput::get_gradient_of_log(const std::string &variable,
                                                   const Parameters &x)
 {
-  Rcpp::stop("KalmanFilterOutput::get_gradient_of_log - not yet implemented.");
+  ilike::stop("KalmanFilterOutput::get_gradient_of_log - not yet implemented.");
 }
 
 arma::mat KalmanFilterOutput::subsample_get_gradient_of_log(const std::string &variable,
                                                             const Parameters &x)
 {
-  Rcpp::stop("KalmanFilterOutput::subsample_get_gradient_of_log - not yet implemented.");
+  ilike::stop("KalmanFilterOutput::subsample_get_gradient_of_log - not yet implemented.");
 }
 
 void KalmanFilterOutput::print(std::ostream &os) const

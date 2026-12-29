@@ -1,4 +1,5 @@
 #include "accept_step.h"
+#include "hooks.h"
 #include "factor_variables.h"
 #include <cmath>
 #include <typeinfo>
@@ -179,9 +180,9 @@ Particle MetropolisMCMC::subsample_move(RandomNumberGenerator &rng,
                                         const Particle &particle) const
 {
   if ((this->factory != NULL) || this->acceptance.is_portkey())
-    Rcpp::stop("A move with bernoulli_factory factors or accept = portkey(…) cannot be run on subsamples.");
+    ilike::stop("A move with bernoulli_factory factors or accept = portkey(…) cannot be run on subsamples.");
   if (this->stages != NULL)
-    Rcpp::stop("A move with screen = […] cannot be run on subsamples.");
+    ilike::stop("A move with screen = […] cannot be run on subsamples.");
   // (C2300) as move: the other factors' values are carried over, and the
   // denominator is over this move's own factors (B6)
   Particle proposed_particle = this->proposal->subsample_move(rng, particle, this->get_new_outputs_index(this->index.get()));

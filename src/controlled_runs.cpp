@@ -1,4 +1,5 @@
 #include "controlled_runs.h"
+#include "hooks.h"
 #include "quadratic_policy.h"
 #include "smc_output.h"
 #include "chunk_parallel.h"
@@ -57,7 +58,7 @@ void ControlledRuns::fit(QuadraticPolicy &policy, const std::vector<ControlledSt
   const size_t steps = policy.number_of_steps();
   const size_t d = policy.dimension();
   if (records.size() != steps)
-    Rcpp::stop("twisting: the run gave " + std::to_string(records.size()) + " steps for a policy of " + std::to_string(steps) +
+    ilike::stop("twisting: the run gave " + std::to_string(records.size()) + " steps for a policy of " + std::to_string(steps) +
                " (internal error).");
   std::vector<arma::mat> A(steps, arma::mat(d, d, arma::fill::zeros));
   std::vector<arma::colvec> b(steps, arma::colvec(d, arma::fill::zeros));
@@ -272,7 +273,7 @@ void ControlledRuns::warn_too_few(size_t steps) const
     message = message + "A log-quadratic policy in " + std::to_string(dv) + " variables has d(d + 1)/2 + d + 1 = " +
       std::to_string(this->too_few_coefficients) + " coefficients: use at least that many particles, or controlled(..., diagonal = true), "
       "whose policy has 2d + 1 = " + std::to_string(2*dv + 1) + ".";
-  Rcpp::warning(message);
+  ilike::warning(message);
 }
 
 }

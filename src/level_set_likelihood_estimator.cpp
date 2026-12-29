@@ -1,4 +1,5 @@
 #include "level_set_likelihood_estimator.h"
+#include "hooks.h"
 
 namespace ilike
 {
@@ -157,17 +158,17 @@ void LevelSetLikelihoodEstimatorOutput::evaluate_smcadaptive_part_given_smcfixed
 
 void LevelSetLikelihoodEstimatorOutput::subsample_simulate(const Parameters &parameters)
 {
-  Rcpp::stop("level_set: subsampling is not available.");
+  ilike::stop("level_set: subsampling is not available.");
 }
 
 void LevelSetLikelihoodEstimatorOutput::subsample_evaluate_smcfixed_part(const Parameters &parameters)
 {
-  Rcpp::stop("level_set: subsampling is not available.");
+  ilike::stop("level_set: subsampling is not available.");
 }
 
 void LevelSetLikelihoodEstimatorOutput::subsample_evaluate_smcadaptive_part_given_smcfixed(const Parameters &parameters)
 {
-  Rcpp::stop("level_set: subsampling is not available.");
+  ilike::stop("level_set: subsampling is not available.");
 }
 
 LikelihoodEstimator* LevelSetLikelihoodEstimatorOutput::get_likelihood_estimator() const
@@ -177,7 +178,7 @@ LikelihoodEstimator* LevelSetLikelihoodEstimatorOutput::get_likelihood_estimator
 
 arma::mat LevelSetLikelihoodEstimatorOutput::get_gradient_of_log(const std::string &variable, const Parameters &x)
 {
-  Rcpp::stop("sequence = level_set(…): the level-set target (an indicator) has no gradient; use moves without gradients "
+  ilike::stop("sequence = level_set(…): the level-set target (an indicator) has no gradient; use moves without gradients "
              "(random walks, independence proposals) in a level-set SMC.");
 }
 

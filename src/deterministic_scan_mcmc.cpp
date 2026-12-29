@@ -1,4 +1,5 @@
 #include <typeinfo>
+#include "hooks.h"
 #include "deterministic_scan_mcmc.h"
 #include "deterministic_scan_standard_mcmc_output.h"
 
@@ -105,7 +106,7 @@ void DeterministicScanMCMC::set_order(const std::vector<size_t> &order_in)
 {
   for (size_t position : order_in)
     if (position >= this->moves.size())
-      Rcpp::stop("DeterministicScanMCMC::set_order: a position outside the list of moves.");
+      ilike::stop("DeterministicScanMCMC::set_order: a position outside the list of moves.");
   this->order = order_in;
 }
 

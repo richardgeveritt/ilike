@@ -1,4 +1,5 @@
 #include <cmath>
+#include "hooks.h"
 #include "multifidelity_likelihood_estimator_output.h"
 #include "multifidelity_likelihood_estimator.h"
 #include "distributions.h"
@@ -63,7 +64,7 @@ void MultifidelityLikelihoodEstimatorOutput::draw_uniform()
   RandomNumberGenerator* rng = this->estimator->get_rng_pointer();
   size_t* seed = this->estimator->get_seed_pointer();
   if ((rng == NULL) || (seed == NULL))
-    Rcpp::stop("multifidelity: no random number generator (internal error).");
+    ilike::stop("multifidelity: no random number generator (internal error).");
   RandomNumberGenerator stream(*rng);
   stream.seed(*seed);
   *seed = *seed + 1;
@@ -136,17 +137,17 @@ void MultifidelityLikelihoodEstimatorOutput::evaluate_smcadaptive_part_given_smc
 
 void MultifidelityLikelihoodEstimatorOutput::subsample_simulate(const Parameters &parameters)
 {
-  Rcpp::stop("multifidelity(…): not available with subsampling.");
+  ilike::stop("multifidelity(…): not available with subsampling.");
 }
 
 void MultifidelityLikelihoodEstimatorOutput::subsample_evaluate_smcfixed_part(const Parameters &parameters)
 {
-  Rcpp::stop("multifidelity(…): not available with subsampling.");
+  ilike::stop("multifidelity(…): not available with subsampling.");
 }
 
 void MultifidelityLikelihoodEstimatorOutput::subsample_evaluate_smcadaptive_part_given_smcfixed(const Parameters &parameters)
 {
-  Rcpp::stop("multifidelity(…): not available with subsampling.");
+  ilike::stop("multifidelity(…): not available with subsampling.");
 }
 
 LikelihoodEstimator* MultifidelityLikelihoodEstimatorOutput::get_likelihood_estimator() const
@@ -156,13 +157,13 @@ LikelihoodEstimator* MultifidelityLikelihoodEstimatorOutput::get_likelihood_esti
 
 arma::mat MultifidelityLikelihoodEstimatorOutput::get_gradient_of_log(const std::string &variable, const Parameters &x)
 {
-  Rcpp::stop("multifidelity(…): its estimate has no gradient (use moves without gradients).");
+  ilike::stop("multifidelity(…): its estimate has no gradient (use moves without gradients).");
   return arma::mat();
 }
 
 arma::mat MultifidelityLikelihoodEstimatorOutput::subsample_get_gradient_of_log(const std::string &variable, const Parameters &x)
 {
-  Rcpp::stop("multifidelity(…): its estimate has no gradient (use moves without gradients).");
+  ilike::stop("multifidelity(…): its estimate has no gradient (use moves without gradients).");
   return arma::mat();
 }
 

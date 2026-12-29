@@ -1,4 +1,5 @@
 #include "annealed_likelihood_estimator.h"
+#include "hooks.h"
 #include "annealed_likelihood_estimator_output.h"
 
 namespace ilike
@@ -155,7 +156,7 @@ bool AnnealedLikelihoodEstimator::supports_flat_generations() const
 
 double AnnealedLikelihoodEstimator::draw_missing(RandomNumberGenerator &rng, Parameters &parameters, bool weighted)
 {
-  Rcpp::stop("A path of ssm(inner, path = ...) has no value, and the factor is annealed (raised to the sequence's power): a first path "
+  ilike::stop("A path of ssm(inner, path = ...) has no value, and the factor is annealed (raised to the sequence's power): a first path "
              "can only be drawn for the factor itself. Leave the factor out of the annealing (factors = [...] in the sequence), or use "
              "pf(inner, particles = N), which needs no path; in MCMC, give the path in initial_values.");
 }

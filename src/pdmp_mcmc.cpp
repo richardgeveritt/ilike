@@ -1,4 +1,5 @@
 #include <sstream>
+#include "hooks.h"
 #include <cmath>
 #include <functional>
 #include "pdmp_mcmc.h"
@@ -206,7 +207,7 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
   const Index* new_outputs = this->get_new_outputs_index(index);
   const PDMPProposalKernel* kernel = dynamic_cast<const PDMPProposalKernel*>(this->proposal.get());
   if (kernel == NULL)
-    Rcpp::stop("zig_zag or bps: the move's kernel is missing.");
+    ilike::stop("zig_zag or bps: the move's kernel is missing.");
   if (kernel->process == PDMPProposalKernel::Process::local_bps)
     return this->run_local_bps(rng, particle, row, horizon, counts); // (C541)
   const PDMPProposalKernel::Process process = kernel->process;
@@ -305,11 +306,11 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
   if (bounded)
   {
     if (zig_zag && !diagonal)
-      Rcpp::stop(label + ": a rotation (rotation = cholesky or symmetric) is not available for a variable with a bounded support "
+      ilike::stop(label + ": a rotation (rotation = cholesky or symmetric) is not available for a variable with a bounded support "
                  "(the support's faces are not the rotated coordinates' planes).");
     for (arma::uword i = 0; i < n; ++i)
       if ((x(i) < lower) || (x(i) > upper))
-        Rcpp::stop(label + ": " + kernel->get_variable() + " starts outside its support [" + std::to_string(lower) + ", " +
+        ilike::stop(label + ": " + kernel->get_variable() + " starts outside its support [" + std::to_string(lower) + ", " +
                    std::to_string(upper) + "].");
   }
   // the flow from the current state: the position and the standardised
@@ -380,7 +381,7 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
     {
       if (allow_infinite)
         return g;
-      Rcpp::stop(label + ": the gradient of the target is not finite at a point of the path (the samplers need a target with a finite "
+      ilike::stop(label + ": the gradient of the target is not finite at a point of the path (the samplers need a target with a finite "
                  "gradient inside its support; a support bounded by x's prior is reflected at its faces).");
     }
     cached_x = y_in;
@@ -741,7 +742,7 @@ Particle PDMPMCMC::run_process(RandomNumberGenerator &rng, const Particle &parti
   std::shared_ptr<Particle> point;
   const double log_pi = kernel->log_density_at(particle, current, expand(x), index, new_outputs, point);
   if ((point == NULL) || !std::isfinite(log_pi))
-    Rcpp::stop(label + ": the target is not finite where the process ended (the samplers need a target that is positive everywhere).");
+    ilike::stop(label + ": the target is not finite where the process ended (the samplers need a target that is positive everywhere).");
   Particle next = *point;
   next.set_acceptance(kernel, true);
   if (masked)
@@ -795,16 +796,16 @@ Particle PDMPMCMC::run_local_bps(RandomNumberGenerator &rng, const Particle &par
   arma::colvec x = current.get_colvec(variable);
   const arma::uword n = x.n_elem;
   if (transformed && (particle.parameters.get_colvec(variable).n_elem != n))
-    Rcpp::stop(label + ": a transform that changes the variable's size (simplex, cov, corr) couples its elements; "
+    ilike::stop(label + ": a transform that changes the variable's size (simplex, cov, corr) couples its elements; "
                        "local_bps takes elementwise transforms only (log, logit, lower, upper).");
   if (transformed && transform->limits_read(variable))
-    Rcpp::stop(label + ": the limits of one of its variables read another, which couples their elements on the transformed scale; "
+    ilike::stop(label + ": the limits of one of its variables read another, which couples their elements on the transformed scale; "
                        "use bps or zig_zag, or transform = none.");
   const arma::uword n_rows = current[variable].n_rows;
   kernel->check_size(n);
   VectorFactorVariables* factor_variables = dynamic_cast<VectorFactorVariables*>(particle.factor_variables.get());
   if ((factor_variables == NULL) || (index == NULL))
-    Rcpp::stop(label + ": the move needs the model's factors.");
+    ilike::stop(label + ": the move needs the model's factors.");
 
   // the factor graph
   struct Factor
@@ -895,7 +896,7 @@ Particle PDMPMCMC::run_local_bps(RandomNumberGenerator &rng, const Particle &par
   if (bounded)
     for (arma::uword i = 0; i < n; ++i)
       if ((x(i) < lower) || (x(i) > upper))
-        Rcpp::stop(label + ": " + variable + " starts outside its support [" + std::to_string(lower) + ", " + std::to_string(upper) + "].");
+        ilike::stop(label + ": " + variable + " starts outside its support [" + std::to_string(lower) + ", " + std::to_string(upper) + "].");
   std::vector<size_t> face_version(n, 0);
   arma::colvec face_time(n, arma::fill::value(arma::datum::inf));
   // (C546) an element at or past its face time is on the face exactly: x + v t
@@ -939,16 +940,16 @@ Particle PDMPMCMC::run_local_bps(RandomNumberGenerator &rng, const Particle &par
         // map of g less that of zero, which is the Jacobian's part)
         arma::mat mapped = g, zero(n, 1, arma::fill::zeros);
         if (!transform->gradient_to_transformed(variable, at, mapped) || !transform->gradient_to_transformed(variable, at, zero))
-          Rcpp::stop(label + ": this transform is not available (the built-in elementwise transforms are).");
+          ilike::stop(label + ": this transform is not available (the built-in elementwise transforms are).");
         g = arma::vectorise(mapped) - arma::vectorise(zero);
       }
     }
     evaluations = evaluations + 1;
     if (g.n_elem != n)
-      Rcpp::stop(label + ": a factor's gradient has " + std::to_string(g.n_elem) + " elements, " + variable + " " + std::to_string(n) + ".");
+      ilike::stop(label + ": a factor's gradient has " + std::to_string(g.n_elem) + " elements, " + variable + " " + std::to_string(n) + ".");
     const arma::colvec on = g.elem(factor.elements);
     if (!on.is_finite() && !allow_infinite)
-      Rcpp::stop(label + ": the gradient of a factor of the target is not finite at a point of the path.");
+      ilike::stop(label + ": the gradient of a factor of the target is not finite at a point of the path.");
     return on;
   };
   auto factor_rate = [&](const Factor &factor, double s, bool allow_infinite = false) -> double {
@@ -1150,7 +1151,7 @@ Particle PDMPMCMC::run_local_bps(RandomNumberGenerator &rng, const Particle &par
   std::shared_ptr<Particle> end_point;
   const double log_pi = kernel->log_density_at(particle, current, x, index, new_outputs, end_point);
   if ((end_point == NULL) || !std::isfinite(log_pi))
-    Rcpp::stop(label + ": the target is not finite where the process ended.");
+    ilike::stop(label + ": the target is not finite where the process ended.");
   Particle next = *end_point;
   next.set_acceptance(kernel, true);
   keep_move_state(next, this->key, z);
@@ -1240,7 +1241,7 @@ void PDMPMCMC::diagnostic_move_in_place(RandomNumberGenerator &rng, Particle &pa
 
 Particle PDMPMCMC::subsample_move(RandomNumberGenerator &rng, const Particle &particle) const
 {
-  Rcpp::stop("zig_zag and bps with subsampling are not available yet.");
+  ilike::stop("zig_zag and bps with subsampling are not available yet.");
 }
 
 }

@@ -2,6 +2,7 @@
 #define MULTIINDEXPARAMETERS_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 #include <RcppCommon.h>
 
 #include <iostream>
@@ -207,14 +208,14 @@ inline arma::mat MultiIndexParameters::operator[](const std::vector<std::string>
       if (found != this->vector_parameters.end())
         concatenated_matrix = found->second;
       else
-        Rcpp::stop("MultiIndexParameters::operator[]: variable not found in MultiIndexParameters.");
+        ilike::stop("MultiIndexParameters::operator[]: variable not found in MultiIndexParameters.");
     }
     else
     {
       if (found != this->vector_parameters.end())
         concatenated_matrix = join_cols(concatenated_matrix,found->second);
       else
-        Rcpp::stop("MultiIndexParameters::operator[]: variable not found in MultiIndexParameters.");
+        ilike::stop("MultiIndexParameters::operator[]: variable not found in MultiIndexParameters.");
     }
   }
   
@@ -233,7 +234,7 @@ inline boost::spirit::hold_any MultiIndexParameters::operator()(const std::strin
   if (found != this->any_parameters.end())
     return(found->second);
   else
-    Rcpp::stop("MultiIndexParameters::operator(): variable not found in MultiIndexParameters.");
+    ilike::stop("MultiIndexParameters::operator(): variable not found in MultiIndexParameters.");
 }
 
 inline MultiIndexParameters MultiIndexParameters::merge(const MultiIndexParameters &another) const

@@ -1,4 +1,5 @@
 #include <functional>
+#include "hooks.h"
 #include <limits>
 #include <cmath>
 #include "vector_factors.h"
@@ -324,7 +325,7 @@ void ParticleFilter::evaluate_smc(SMCOutput* current_state)
 {
   if (!this->sequencer_limit_is_fixed)
   {
-    Rcpp::stop("ParticleFilter::evaluate - need to read in a parameter to determine last measurement index.");
+    ilike::stop("ParticleFilter::evaluate - need to read in a parameter to determine last measurement index.");
   }
   else
   {
@@ -417,7 +418,7 @@ void ParticleFilter::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* cur
 {
   // set sequencer to have values from conditioned_on_parameters
   if (!this->sequencer_limit_is_fixed)
-    Rcpp::stop("ParticleFilter::evaluate_smcadaptive_part_given_smcfixed_smc - need fixed sequencer limit if we are not conditioning on parameters.");
+    ilike::stop("ParticleFilter::evaluate_smcadaptive_part_given_smcfixed_smc - need fixed sequencer limit if we are not conditioning on parameters.");
   
   // If first step, then weight then check termination. What to do about find desired criterion and find next target? See below - make it different in first iteration?
   
@@ -593,7 +594,7 @@ void ParticleFilter::evaluate_smc(SMCOutput* current_state,
 {
   if (!this->sequencer_limit_is_fixed)
   {
-    Rcpp::stop("ParticleFilter::evaluate - need to read in a parameter to determine last measurement index.");
+    ilike::stop("ParticleFilter::evaluate - need to read in a parameter to determine last measurement index.");
   }
   else
   {
@@ -881,7 +882,7 @@ void ParticleFilter::set_exact_values()
   {
     const arma::mat* y = row.find_vector(v);
     if (y == NULL)
-      Rcpp::stop("an sde with exact observations: the data have no " + v + ".");
+      ilike::stop("an sde with exact observations: the data have no " + v + ".");
     this->exact_values[v] = *y;
   }
   this->transition_proposal->set_observed_values(&this->exact_values);
@@ -895,15 +896,15 @@ void ParticleFilter::set_exact_observations(const std::vector<std::string> &obse
   // (the look-ahead and twisting are set after this; a look-ahead of the
   // user's refuses exact observations itself, twisting supports them)
   if (this->has_lookahead())
-    Rcpp::stop("an sde with exact observations ([y, u] ~ sde(…)): lookahead is not available with it (twisting = controlled(…) is).");
+    ilike::stop("an sde with exact observations ([y, u] ~ sde(…)): lookahead is not available with it (twisting = controlled(…) is).");
   if (this->sorted_resampling())
-    Rcpp::stop("an sde with exact observations: not available with " + this->sorted_resampling_name() + ".");
+    ilike::stop("an sde with exact observations: not available with " + this->sorted_resampling_name() + ".");
   if (this->follows_caller_target)
-    Rcpp::stop("an sde with exact observations: not available in SMC^2's data tempering.");
+    ilike::stop("an sde with exact observations: not available in SMC^2's data tempering.");
   if (this->predictions_per_update != 1)
-    Rcpp::stop("an sde with exact observations: one prediction per update is needed (use bridges = B for steps between observations).");
+    ilike::stop("an sde with exact observations: one prediction per update is needed (use bridges = B for steps between observations).");
   if (dynamic_cast<SDEKernel*>(this->transition_proposal.get()) == NULL)
-    Rcpp::stop("an sde with exact observations: its own transition proposal is needed (no transition_proposal = …).");
+    ilike::stop("an sde with exact observations: its own transition proposal is needed (no transition_proposal = …).");
   this->exact_observed = observed_in;
   static_cast<SDEKernel*>(this->transition_proposal.get())->set_exact_observations(true);
   // the weights hold f / q, the marginal density of the data: the
@@ -918,7 +919,7 @@ const SDEKernel* ParticleFilter::exact_model_kernel() const
   const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
   const SDEKernel* sde = (hmm == NULL) ? NULL : dynamic_cast<const SDEKernel*>(hmm->get_transition_kernel());
   if (sde == NULL)
-    Rcpp::stop("an sde with exact observations: the transition model is not the sde (internal error).");
+    ilike::stop("an sde with exact observations: the transition model is not the sde (internal error).");
   return sde;
 }
 
@@ -933,7 +934,7 @@ Data ParticleFilter::observed_values_at(size_t time_index) const
   {
     const arma::mat* y = row.find_vector(v);
     if (y == NULL)
-      Rcpp::stop("an sde with exact observations: the data have no " + v + ".");
+      ilike::stop("an sde with exact observations: the data have no " + v + ".");
     values[v] = *y;
   }
   return values;
@@ -1132,7 +1133,7 @@ void ParticleFilter::set_number_of_particles(size_t number_of_particles_in)
   this->setup_default_ancestor_variables();
   SequentialSMCWorker* worker = dynamic_cast<SequentialSMCWorker*>(this->the_worker.get());
   if (worker == NULL)
-    Rcpp::stop("SMC^2: the exchange step needs the filter's sequential worker.");
+    ilike::stop("SMC^2: the exchange step needs the filter's sequential worker.");
   worker->resize_for_particles();
   if (this->resampling_criterion)
     this->resampling_criterion->scale_desired_criterion(ratio);
@@ -1184,7 +1185,7 @@ double ParticleFilter::trial_value(SMCOutput *current_state, size_t k, double r)
       this->set_time_step(this->first_index + committed);
       return value + share_of((r > 0.0) ? r : 1.0, this->next_ratio(current_state));
     default:
-      Rcpp::stop(caller_trial_too_far_message());
+      ilike::stop(caller_trial_too_far_message());
   }
   return value;
 }
@@ -1329,23 +1330,23 @@ void ParticleFilter::restore_following(SMCOutput *current_state, const Parameter
                                        size_t committed)
 {
   if (!this->follows_caller_target)
-    Rcpp::stop("continue_SMC: a particle filter is continued only when the SMC's data sequence takes in its observations.");
+    ilike::stop("continue_SMC: a particle filter is continued only when the SMC's data sequence takes in its observations.");
   if ((committed == 0) || (committed > this->observations()))
-    Rcpp::stop("continue_SMC: the stored run took in " + std::to_string(committed) + " of the filter's observations, and the filter now has " +
+    ilike::stop("continue_SMC: the stored run took in " + std::to_string(committed) + " of the filter's observations, and the filter now has " +
                std::to_string(this->observations()) + ".");
   if (current_state->number_of_stored_generations() != 1)
-    Rcpp::stop("continue_SMC: a filter's output to restore has " + std::to_string(current_state->number_of_stored_generations()) +
+    ilike::stop("continue_SMC: a filter's output to restore has " + std::to_string(current_state->number_of_stored_generations()) +
                " generations, not one (internal error).");
   Particles &generation = current_state->back();
   const size_t N = generation.size();
   if ((points.n_cols != N) || (log_weights.n_elem != N))
-    Rcpp::stop("continue_SMC: the stored filter has " + std::to_string(points.n_cols) + " particles, and the filter now has " +
+    ilike::stop("continue_SMC: the stored filter has " + std::to_string(points.n_cols) + " particles, and the filter now has " +
                std::to_string(N) + ".");
   size_t d = 0;
   for (auto s : this->vector_variable_sizes)
     d += s;
   if (points.n_rows != d)
-    Rcpp::stop("continue_SMC: the stored filter's points have " + std::to_string(points.n_rows) + " numbers each, and the filter's state has " +
+    ilike::stop("continue_SMC: the stored filter's points have " + std::to_string(points.n_rows) + " numbers each, and the filter's state has " +
                std::to_string(d) + ".");
   this->transition_proposal->prepare_for_parameters(conditioned_on_parameters);
   for (size_t i = 0; i < N; ++i)
@@ -1357,7 +1358,7 @@ void ParticleFilter::restore_following(SMCOutput *current_state, const Parameter
       arma::mat &value = state[this->vector_variables[v]];
       const size_t size = this->vector_variable_sizes[v];
       if (value.n_elem != size)
-        Rcpp::stop("continue_SMC: the filter's variable " + this->vector_variables[v] + " has " + std::to_string(value.n_elem) +
+        ilike::stop("continue_SMC: the filter's variable " + this->vector_variables[v] + " has " + std::to_string(value.n_elem) +
                    " numbers, and the stored run wrote " + std::to_string(size) + ".");
       // (column by column, as get_rowvec wrote it)
       value = arma::reshape(points.col(i).subvec(offset, offset + size - 1), value.n_rows, value.n_cols);
@@ -1421,11 +1422,11 @@ void ParticleFilter::set_crank_nicolson(double sd)
 {
   this->refuse_with_lookahead("pf(..., correlated = crank_nicolson(...)), which needs the bootstrap filter");
   if (this->follows_caller_target)
-    Rcpp::stop("pf(..., correlated = crank_nicolson(...)) is for MCMC moves on the parameters: not available when the caller's sequence takes in the filter's observations one at a time (SMC^2).");
+    ilike::stop("pf(..., correlated = crank_nicolson(...)) is for MCMC moves on the parameters: not available when the caller's sequence takes in the filter's observations one at a time (SMC^2).");
   if (!this->defers_simulation())
-    Rcpp::stop("pf(..., correlated = crank_nicolson(...)) needs the bootstrap filter (particles moved by the transition model, with no proposal of their own).");
+    ilike::stop("pf(..., correlated = crank_nicolson(...)) needs the bootstrap filter (particles moved by the transition model, with no proposal of their own).");
   if (this->random_numbers != 0)
-    Rcpp::stop("pf(..., random_numbers = rqmc) gives new quasi-random points to each run: it cannot also carry its random numbers "
+    ilike::stop("pf(..., random_numbers = rqmc) gives new quasi-random points to each run: it cannot also carry its random numbers "
                "from one estimate to the next (correlated = crank_nicolson(...)).");
   this->crank_nicolson_sd = sd;
 }
@@ -1445,12 +1446,12 @@ void ParticleFilter::set_random_numbers(int scramble)
   // (kalman.md QM-3: carrying the points' shifts between estimates was
   // tried and gained little over uncorrelated points; refused, owner 2026-12-16)
   if (this->crank_nicolson_sd > 0.0)
-    Rcpp::stop("pf(..., random_numbers = rqmc) gives new quasi-random points to each run: it cannot also carry its random numbers "
+    ilike::stop("pf(..., random_numbers = rqmc) gives new quasi-random points to each run: it cannot also carry its random numbers "
                "from one estimate to the next (correlated = crank_nicolson(...)).");
   if (this->follows_caller_target)
-    Rcpp::stop("pf(..., random_numbers = rqmc): not available when the caller's sequence takes in the filter's observations one at a time (SMC^2).");
+    ilike::stop("pf(..., random_numbers = rqmc): not available when the caller's sequence takes in the filter's observations one at a time (SMC^2).");
   if (!this->defers_simulation())
-    Rcpp::stop("random_numbers = rqmc in a particle filter needs the bootstrap filter (particles moved by the transition model, with no proposal of their own).");
+    ilike::stop("random_numbers = rqmc in a particle filter needs the bootstrap filter (particles moved by the transition model, with no proposal of their own).");
   this->random_numbers = scramble;
   this->rqmc_points.scramble = scramble;
 }
@@ -1500,7 +1501,7 @@ struct SlotNormals
   {
     installed_normal_source = NULL;
     if (this->unused() != this->unused_copy())
-      Rcpp::stop(this->setting + " needs every draw of the particles to be a built-in Gaussian (a norm or mvnorm prior "
+      ilike::stop(this->setting + " needs every draw of the particles to be a built-in Gaussian (a norm or mvnorm prior "
                  "on the state, linear_gaussian or nonlinear_gaussian transitions): this model draws random numbers otherwise.");
   }
   ~SlotNormals() { installed_normal_source = NULL; }
@@ -1693,11 +1694,11 @@ void ParticleFilter::check_conditional_run(const std::string &who) const
 {
   this->refuse_with_lookahead(who + " (a run conditional on a path)");
   if (this->sorted_resampling())
-    Rcpp::stop(who + ": a filter with " + this->sorted_resampling_name() + " cannot be run conditionally on a path.");
+    ilike::stop(who + ": a filter with " + this->sorted_resampling_name() + " cannot be run conditionally on a path.");
   if (this->follows_caller_target)
-    Rcpp::stop(who + ": a filter following its caller's data tempering (SMC^2) cannot be run conditionally on a path.");
+    ilike::stop(who + ": a filter following its caller's data tempering (SMC^2) cannot be run conditionally on a path.");
   if (this->predictions_per_update != 1)
-    Rcpp::stop(who + ": a filter with more than one prediction per update keeps no state at the intermediate times, so it "
+    ilike::stop(who + ": a filter with more than one prediction per update keeps no state at the intermediate times, so it "
                "cannot be run conditionally on a path (predictions_per_update = 1 is needed).");
 }
 
@@ -1712,7 +1713,7 @@ double ParticleFilter::log_backward_density(const Particle &next, const Particle
   if (this->has_lookahead())
     this->refuse_with_lookahead("backward sampling and averaging over the filter's paths (their weights would need the look-ahead removed)");
   if (!this->has_backward_density())
-    Rcpp::stop("Backward sampling needs the density of the transition model (evaluate_log_transition_model, or a built-in transition).");
+    ilike::stop("Backward sampling needs the density of the transition model (evaluate_log_transition_model, or a built-in transition).");
   const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
   double result = hmm->get_transition_kernel()->evaluate_kernel(next, current);
   // (C406) with measurements reading the previous state, the term linking
@@ -1739,10 +1740,10 @@ void ParticleFilter::set_lagged(const std::vector<size_t> &factors, const std::v
 {
   HMMFactors* hmm = dynamic_cast<HMMFactors*>(this->factors.get());
   if (hmm == NULL)
-    Rcpp::stop("internal: set_lagged on a filter without a state-space model's factors.");
+    ilike::stop("internal: set_lagged on a filter without a state-space model's factors.");
   for (size_t f : factors)
     if (std::find(this->measurement_factors.begin(), this->measurement_factors.end(), f) == this->measurement_factors.end())
-      Rcpp::stop("internal: a measurement reading the previous state (factor " + std::to_string(f + 1) + ") is not a measurement.");
+      ilike::stop("internal: a measurement reading the previous state (factor " + std::to_string(f + 1) + ") is not a measurement.");
   hmm->set_lagged(factors, states, prefix);
 }
 
@@ -1764,7 +1765,7 @@ void ParticleFilter::set_generation_context(size_t g)
 double ParticleFilter::complete_data_log_density(const Parameters &conditioned_on_parameters, const std::vector<Parameters> &states)
 {
   if (states.size() != this->number_of_times())
-    Rcpp::stop("The path of the state-space model has " + std::to_string(states.size()) + " times, the model " +
+    ilike::stop("The path of the state-space model has " + std::to_string(states.size()) + " times, the model " +
                std::to_string(this->number_of_times()) + ".");
   if (this->initialised == false)
   {
@@ -1772,9 +1773,9 @@ double ParticleFilter::complete_data_log_density(const Parameters &conditioned_o
     this->initialised = true;
   }
   if (!this->has_backward_density())
-    Rcpp::stop("The complete-data density of a state-space model needs the density of its transition model (evaluate_log_transition_model, or a built-in transition).");
+    ilike::stop("The complete-data density of a state-space model needs the density of its transition model (evaluate_log_transition_model, or a built-in transition).");
   if (this->prior_factors.empty())
-    Rcpp::stop("The complete-data density of a state-space model needs the density of the state's prior at the first time "
+    ilike::stop("The complete-data density of a state-space model needs the density of the state's prior at the first time "
                "(its prior is given only as a simulator).");
   const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
   VectorIndex priors(this->prior_factors);
@@ -1806,7 +1807,7 @@ FiniteStateLayout ParticleFilter::finite_state_layout(const Parameters &conditio
   FiniteStateLayout layout;
   const std::vector<std::string> names = this->state_variables(conditioned_on_parameters);
   if (names.empty())
-    Rcpp::stop(who + ": the inner file's state was not found (does the outer model have a variable of the same name?).");
+    ilike::stop(who + ": the inner file's state was not found (does the outer model have a variable of the same name?).");
   const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
   const ProposalKernel* transition = hmm->get_transition_kernel();
   // (FS16) declared by the lowering: as declared (the transition evaluated
@@ -1815,7 +1816,7 @@ FiniteStateLayout ParticleFilter::finite_state_layout(const Parameters &conditio
   {
     for (const std::string &v : names)
       if (std::find(this->finite_state_names.begin(), this->finite_state_names.end(), v) == this->finite_state_names.end())
-        Rcpp::stop(who + ": " + v + " is a variable of the state but not of the declared finite state (internal error).");
+        ilike::stop(who + ": " + v + " is a variable of the state but not of the declared finite state (internal error).");
     layout.variables = this->finite_state_names;
     layout.lengths = this->finite_state_lengths;
     layout.sizes = this->finite_state_sizes;
@@ -1824,7 +1825,7 @@ FiniteStateLayout ParticleFilter::finite_state_layout(const Parameters &conditio
       for (size_t d = 0; d < layout.lengths[v]; ++d)
         layout.K = layout.K*layout.sizes[v];
     if ((states_given > 0) && (states_given != layout.K))
-      Rcpp::stop(who + ": states = " + std::to_string(states_given) + ", but the state has " + std::to_string(layout.K) + " joint values.");
+      ilike::stop(who + ": states = " + std::to_string(states_given) + ", but the state has " + std::to_string(layout.K) + " joint values.");
     return layout;
   }
   this->set_generation_context(0);
@@ -1842,12 +1843,12 @@ FiniteStateLayout ParticleFilter::finite_state_layout(const Parameters &conditio
       bool valid = true;
       const size_t from_matrix = categorical->transition_matrix(ones, &valid).n_rows;
       if ((states_given > 0) && (states_given != from_matrix))
-        Rcpp::stop(who + ": states = " + std::to_string(states_given) + ", but the transition's matrix is " +
+        ilike::stop(who + ": states = " + std::to_string(states_given) + ", but the transition's matrix is " +
                    std::to_string(from_matrix) + " x " + std::to_string(from_matrix) + ".");
       K = from_matrix;
     }
     if (K == 0)
-      Rcpp::stop(who + ": the number of values of " + names[0] + " is not known: write the transition as categorical(matrix = P)" +
+      ilike::stop(who + ": the number of values of " + names[0] + " is not known: write the transition as categorical(matrix = P)" +
                  std::string((who.rfind("forward", 0) == 0) ? ", or give forward(inner, states = K)." : "."));
     layout.sizes.push_back(K);
     layout.lengths.push_back(1);
@@ -1859,23 +1860,23 @@ FiniteStateLayout ParticleFilter::finite_state_layout(const Parameters &conditio
   const std::string requirement = who + ": a state of several variables (" + std::to_string(names.size()) + " here) takes one "
                                   "transition statement per variable, each categorical(matrix = P).";
   if (composite == NULL)
-    Rcpp::stop(requirement);
+    ilike::stop(requirement);
   const std::vector<std::string> &variables = composite->get_variables();
   std::vector<const ProposalKernel*> kernels;
   for (size_t k = 0; k < composite->number_of_kernels(); ++k)
     kernels.push_back(composite->get_kernel(k));
   if ((variables.size() != names.size()) || (kernels.size() != variables.size()))
-    Rcpp::stop(requirement);
+    ilike::stop(requirement);
   for (const std::string &v : names)
     if (std::find(variables.begin(), variables.end(), v) == variables.end())
-      Rcpp::stop(requirement + " " + v + " has none.");
+      ilike::stop(requirement + " " + v + " has none.");
   layout.variables = variables;
   layout.K = 1;
   for (size_t k = 0; k < kernels.size(); ++k)
   {
     const CategoricalTransitionKernel* categorical = dynamic_cast<const CategoricalTransitionKernel*>(kernels[k]);
     if (categorical == NULL)
-      Rcpp::stop(requirement + " The transition of " + variables[k] + " is not.");
+      ilike::stop(requirement + " The transition of " + variables[k] + " is not.");
     bool valid = true;
     const size_t size = categorical->transition_matrix(ones, &valid).n_rows;
     layout.sizes.push_back(size);
@@ -1883,7 +1884,7 @@ FiniteStateLayout ParticleFilter::finite_state_layout(const Parameters &conditio
     layout.K = layout.K*size;
   }
   if ((states_given > 0) && (states_given != layout.K))
-    Rcpp::stop(who + ": states = " + std::to_string(states_given) + ", but the state's variables have " + std::to_string(layout.K) +
+    ilike::stop(who + ": states = " + std::to_string(states_given) + ", but the state's variables have " + std::to_string(layout.K) +
                " joint values.");
   return layout;
 }
@@ -2000,22 +2001,22 @@ std::vector<size_t> ParticleFilter::finite_state_observed_steps() const
 void ParticleFilter::check_finite_state(const std::string &who) const
 {
   if (this->has_lookahead())
-    Rcpp::stop(who + ": the forward algorithm sums over every value of the state exactly, so it takes no look-ahead or "
+    ilike::stop(who + ": the forward algorithm sums over every value of the state exactly, so it takes no look-ahead or "
                "twisting (they are settings of a particle filter).");
   if (this->sorted_resampling())
-    Rcpp::stop(who + ": " + this->sorted_resampling_name() + " is a setting of a particle filter; the forward algorithm has no random numbers.");
+    ilike::stop(who + ": " + this->sorted_resampling_name() + " is a setting of a particle filter; the forward algorithm has no random numbers.");
   if (this->follows_caller_target)
-    Rcpp::stop(who + ": taking the observations in one at a time (an outer sequence = data(…)) is not available with the forward algorithm yet.");
+    ilike::stop(who + ": taking the observations in one at a time (an outer sequence = data(…)) is not available with the forward algorithm yet.");
   if (!this->exact_observed.empty())
-    Rcpp::stop(who + ": a state observed exactly is not available with the forward algorithm.");
+    ilike::stop(who + ": a state observed exactly is not available with the forward algorithm.");
   const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
   if (hmm == NULL)
-    Rcpp::stop(who + ": the inner file is not a state-space model.");
+    ilike::stop(who + ": the inner file is not a state-space model.");
   if (!this->has_backward_density())
-    Rcpp::stop(who + ": the forward algorithm needs the probabilities of the transition: write it as "
+    ilike::stop(who + ": the forward algorithm needs the probabilities of the transition: write it as "
                "categorical(matrix = P), or give density(…, log = …).");
   if (this->prior_factors.empty())
-    Rcpp::stop(who + ": the forward algorithm needs the probabilities of the state's first value (its prior is given only "
+    ilike::stop(who + ": the forward algorithm needs the probabilities of the state's first value (its prior is given only "
                "as a simulator): write it as x ~ categorical(p).");
 }
 
@@ -2105,7 +2106,7 @@ double ParticleFilter::finite_state_log_likelihood(const Parameters &conditioned
       if (!valid)
         return -arma::datum::inf; // (an entry outside [0, 1]: a parameter outside the model's range)
       if (P.n_rows != K)
-        Rcpp::stop(who + ": the transition's matrix is " + std::to_string(P.n_rows) + " x " + std::to_string(P.n_cols) +
+        ilike::stop(who + ": the transition's matrix is " + std::to_string(P.n_rows) + " x " + std::to_string(P.n_cols) +
                    " at time " + std::to_string(t + 1) + ", but " + std::to_string(K) + " x " + std::to_string(K) + " at the first.");
       // (FS13) a generation's m transitions as one step
       if (this->finite_state_collapsed())
@@ -2195,14 +2196,14 @@ arma::mat ParticleFilter::finite_state_gradient(const std::string &variable, con
     std::string list;
     for (size_t k = 0; k < differenced.size(); ++k)
       list += (k == 0 ? "" : (k + 1 == differenced.size() ? " and " : ", ")) + differenced[k];
-    Rcpp::stop("the gradient of " + who + " in " + variable + " is not available: in its inner model, " + list + " " +
+    ilike::stop("the gradient of " + who + " in " + variable + " is not available: in its inner model, " + list + " " +
                (differenced.size() > 1 ? "have" : "has") + " no exact gradient (give a transition's matrix as numbers, an "
                "expression of the parameters or a C++ template; a measurement written in C++ with gradient = autodiff), "
                "or use moves without gradients on " + variable + ".");
   }
   const FiniteStateLayout layout = this->finite_state_layout(conditioned_on_parameters, states_given, who);
   if (std::find(layout.variables.begin(), layout.variables.end(), variable) != layout.variables.end())
-    Rcpp::stop(who + ": " + variable + " takes the values 1 to K, so the likelihood has no gradient in it.");
+    ilike::stop(who + ": " + variable + " takes the values 1 to K, so the likelihood has no gradient in it.");
   const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
   const ProposalKernel* transition = hmm->get_transition_kernel();
   const CategoricalTransitionKernel* categorical = (layout.variables.size() == 1) ? dynamic_cast<const CategoricalTransitionKernel*>(transition) : NULL;
@@ -2363,13 +2364,13 @@ arma::mat ParticleFilter::finite_state_hessian(const std::string &variable1, con
   {
     const std::vector<std::string> differenced = this->complete_data_differenced_blocks(v, conditioned_on_parameters);
     if (!differenced.empty())
-      Rcpp::stop("the second derivatives of " + who + " in " + v + " are not available: in its inner model, " + differenced[0] +
+      ilike::stop("the second derivatives of " + who + " in " + v + " are not available: in its inner model, " + differenced[0] +
                  " has no exact gradient.");
   }
   const FiniteStateLayout layout = this->finite_state_layout(conditioned_on_parameters, states_given, who);
   for (const std::string &v : layout.variables)
     if ((variable1 == v) || (variable2 == v))
-      Rcpp::stop(who + ": " + v + " takes the values 1 to K, so the likelihood has no derivatives in it.");
+      ilike::stop(who + ": " + v + " takes the values 1 to K, so the likelihood has no derivatives in it.");
   const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
   const std::string requirement = "the second derivatives of " + who + " need the transition written as categorical(matrix = P) (one "
                                   "per variable for several), with P as numbers, an expression of the parameters or a C++ template on "
@@ -2388,19 +2389,19 @@ arma::mat ParticleFilter::finite_state_hessian(const std::string &variable1, con
     custom = NULL;
     categorical = dynamic_cast<const CategoricalTransitionKernel*>(hmm->get_transition_kernel());
     if ((categorical == NULL) || !categorical->has_parameter_hessian())
-      Rcpp::stop(requirement);
+      ilike::stop(requirement);
   }
   else
   {
     custom = NULL;
     const CompositeProposalKernel* composite = dynamic_cast<const CompositeProposalKernel*>(hmm->get_transition_kernel());
     if (composite == NULL)
-      Rcpp::stop(requirement);
+      ilike::stop(requirement);
     for (size_t k = 0; k < composite->number_of_kernels(); ++k)
     {
       const CategoricalTransitionKernel* part = dynamic_cast<const CategoricalTransitionKernel*>(composite->get_kernel(k));
       if ((part == NULL) || !part->has_parameter_hessian())
-        Rcpp::stop(requirement);
+        ilike::stop(requirement);
       parts.push_back(part);
     }
   }
@@ -2470,7 +2471,7 @@ arma::mat ParticleFilter::finite_state_hessian(const std::string &variable1, con
               if (const HMMFactorVariables* hmm_variables = dynamic_cast<const HMMFactorVariables*>(pair.factor_variables.get()))
                 output = hmm_variables->get_output(f);
               if (output == NULL)
-                Rcpp::stop("internal: " + who + "'s blocks have no output for factor " + std::to_string(f + 1) + ".");
+                ilike::stop("internal: " + who + "'s blocks have no output for factor " + std::to_string(f + 1) + ".");
               expected += power*weight*output->get_second_gradient_of_log(variable1, variable2, hmm->with_previous(current[j], previous[i]));
             }
           }
@@ -2498,7 +2499,7 @@ arma::mat ParticleFilter::finite_state_hessian(const std::string &variable1, con
           else if (const VectorFactorVariables* vector_variables = dynamic_cast<const VectorFactorVariables*>(particle.factor_variables.get()))
             output = vector_variables->get_output(f);
           if (output == NULL)
-            Rcpp::stop("internal: " + who + "'s blocks have no output for factor " + std::to_string(f + 1) + ".");
+            ilike::stop("internal: " + who + "'s blocks have no output for factor " + std::to_string(f + 1) + ".");
           expected += block_power*weight*output->get_second_gradient_of_log(variable1, variable2, current[j]);
         }
       }
@@ -2730,7 +2731,7 @@ void ParticleFilter::finite_state_smooth(const Parameters &conditioned_on_parame
   const std::vector<size_t> observed = this->finite_state_observed_steps();
   const size_t steps = this->finite_state_steps().size();
   if (!std::isfinite(out.log_likelihood) || (filtering.size() != steps))
-    Rcpp::stop(who + ": no path of the state has positive probability at these parameters (the likelihood is " +
+    ilike::stop(who + ": no path of the state has positive probability at these parameters (the likelihood is " +
                std::to_string(out.log_likelihood) + ").");
   // (FS12) with steps between the observations, the pairwise distributions
   // of consecutive observation times a, b sum over the states between them:
@@ -2798,7 +2799,7 @@ arma::colvec ParticleFilter::finite_state_draw_path(RandomNumberGenerator &rng, 
   const double log_likelihood = this->finite_state_log_likelihood(conditioned_on_parameters, states_given, &filtering, &transitions, who);
   const std::vector<size_t> observed = this->finite_state_observed_steps();
   if (!std::isfinite(log_likelihood) || (filtering.size() != this->finite_state_steps().size()))
-    Rcpp::stop(who + ": no path of the state has positive probability at these parameters (the likelihood is " +
+    ilike::stop(who + ": no path of the state has positive probability at these parameters (the likelihood is " +
                std::to_string(log_likelihood) + "), so none can be drawn.");
   const arma::colvec path = backward_sample_finite_state(rng, filtering, transitions);
   // (FS9) the observation times' values of a path over every step
@@ -2839,7 +2840,7 @@ arma::mat ParticleFilter::complete_data_gradient(const std::string &variable, co
                                                  const std::vector<Parameters> &states)
 {
   if (states.size() != this->number_of_times())
-    Rcpp::stop("The path of the state-space model has " + std::to_string(states.size()) + " times, the model " +
+    ilike::stop("The path of the state-space model has " + std::to_string(states.size()) + " times, the model " +
                std::to_string(this->number_of_times()) + ".");
   if (this->initialised == false)
   {
@@ -2847,7 +2848,7 @@ arma::mat ParticleFilter::complete_data_gradient(const std::string &variable, co
     this->initialised = true;
   }
   if (!this->has_backward_density())
-    Rcpp::stop("The complete-data density of a state-space model needs the density of its transition model (evaluate_log_transition_model, or a built-in transition).");
+    ilike::stop("The complete-data density of a state-space model needs the density of its transition model (evaluate_log_transition_model, or a built-in transition).");
   const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
   const ProposalKernel* transition = hmm->get_transition_kernel();
   const arma::mat theta = conditioned_on_parameters[variable];
@@ -2933,7 +2934,7 @@ std::vector<std::string> ParticleFilter::state_variables(const Parameters &condi
 {
   const ParameterParticleSimulator* simulator = dynamic_cast<const ParameterParticleSimulator*>(this->particle_simulator.get());
   if (simulator == NULL)
-    Rcpp::stop("The state of the state-space model could not be found.");
+    ilike::stop("The state of the state-space model could not be found.");
   RandomNumberGenerator local;
   local.seed(1);
   Parameters draw = simulator->simulate_parameters(local, conditioned_on_parameters);
@@ -2954,7 +2955,7 @@ void ParticleFilter::stored_run_terms(const Parameters &at, const SMCOutput &run
     this->initialised = true;
   }
   if (!this->has_backward_density())
-    Rcpp::stop("Averaging over the paths of a state-space model needs the density of its transition model.");
+    ilike::stop("Averaging over the paths of a state-space model needs the density of its transition model.");
   const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
   VectorIndex priors(this->prior_factors);
   // (C406) the measurements reading the previous state belong to the terms
@@ -3001,7 +3002,7 @@ void ParticleFilter::set_series(const std::vector<std::string> &series)
 {
   HMMFactors* hmm = dynamic_cast<HMMFactors*>(this->factors.get());
   if (hmm == NULL)
-    Rcpp::stop("internal: set_series on a filter without a state-space model's factors.");
+    ilike::stop("internal: set_series on a filter without a state-space model's factors.");
   hmm->set_series(series);
 }
 
@@ -3009,7 +3010,7 @@ void ParticleFilter::set_whole(const std::vector<std::string> &whole)
 {
   HMMFactors* hmm = dynamic_cast<HMMFactors*>(this->factors.get());
   if (hmm == NULL)
-    Rcpp::stop("internal: set_whole on a filter without a state-space model's factors.");
+    ilike::stop("internal: set_whole on a filter without a state-space model's factors.");
   hmm->set_whole(whole);
 }
 
@@ -3019,7 +3020,7 @@ void ParticleFilter::add_transform(DataTransform* transform)
   if (hmm == NULL)
   {
     delete transform;
-    Rcpp::stop("internal: add_transform on a filter without a state-space model's factors.");
+    ilike::stop("internal: add_transform on a filter without a state-space model's factors.");
   }
   hmm->add_transform(transform);
 }
@@ -3030,17 +3031,17 @@ void ParticleFilter::set_lookahead(LikelihoodEstimator* lookahead_in)
 {
   std::unique_ptr<LikelihoodEstimator> owned(lookahead_in);
   if (this->sorted_resampling())
-    Rcpp::stop("lookahead: not available with " + this->sorted_resampling_name() + ", which needs the bootstrap filter.");
+    ilike::stop("lookahead: not available with " + this->sorted_resampling_name() + ", which needs the bootstrap filter.");
   if (this->follows_caller_target)
-    Rcpp::stop("lookahead: not available in a filter whose caller's sequence takes in its observations one at a time (SMC^2).");
+    ilike::stop("lookahead: not available in a filter whose caller's sequence takes in its observations one at a time (SMC^2).");
   if (!this->reference.empty())
-    Rcpp::stop("lookahead: not available in a run conditional on a path.");
+    ilike::stop("lookahead: not available in a run conditional on a path.");
   if (this->lookahead_predictive_mean)
-    Rcpp::stop("lookahead is given twice.");
+    ilike::stop("lookahead is given twice.");
   if (this->bridges > 1)
-    Rcpp::stop("lookahead: not available with bridges (it looks to the next observation, not to the next bridge step).");
+    ilike::stop("lookahead: not available with bridges (it looks to the next observation, not to the next bridge step).");
   if (!this->exact_observed.empty())
-    Rcpp::stop("lookahead: not available with an sde that observes variables exactly ([y, u] ~ sde(…)); twisting = controlled(…) is.");
+    ilike::stop("lookahead: not available with an sde that observes variables exactly ([y, u] ~ sde(…)); twisting = controlled(…) is.");
   this->lookahead = std::move(owned);
   this->lookahead_output.reset();
   this->lookahead_data.reset();
@@ -3050,9 +3051,9 @@ void ParticleFilter::set_lookahead(LikelihoodEstimator* lookahead_in)
 void ParticleFilter::refuse_with_lookahead(const std::string &what) const
 {
   if (this->has_lookahead())
-    Rcpp::stop("lookahead (the auxiliary particle filter) is not available with " + what + ".");
+    ilike::stop("lookahead (the auxiliary particle filter) is not available with " + what + ".");
   if (this->bridges > 1)
-    Rcpp::stop("bridges = " + std::to_string(this->bridges) + " is not available with " + what + ".");
+    ilike::stop("bridges = " + std::to_string(this->bridges) + " is not available with " + what + ".");
 }
 
 // (SD2) bridges = B: B filter steps per observation interval (each one
@@ -3061,20 +3062,20 @@ void ParticleFilter::refuse_with_lookahead(const std::string &what) const
 void ParticleFilter::set_bridges(size_t bridges_in)
 {
   if (bridges_in < 1)
-    Rcpp::stop("bridges is at least 1.");
+    ilike::stop("bridges is at least 1.");
   if (bridges_in == 1)
     return;
   if (this->has_lookahead())
-    Rcpp::stop("bridges: not available with a look-ahead (it looks to the next observation, not to the next bridge step); "
+    ilike::stop("bridges: not available with a look-ahead (it looks to the next observation, not to the next bridge step); "
                "twisting = controlled(…) gives one for every step.");
   if (this->sorted_resampling())
-    Rcpp::stop("bridges: not available with " + this->sorted_resampling_name() + ".");
+    ilike::stop("bridges: not available with " + this->sorted_resampling_name() + ".");
   if (this->follows_caller_target)
-    Rcpp::stop("bridges: not available in a filter whose caller's sequence takes in its observations one at a time (SMC^2).");
+    ilike::stop("bridges: not available in a filter whose caller's sequence takes in its observations one at a time (SMC^2).");
   if (!this->reference.empty())
-    Rcpp::stop("bridges: not available in a run conditional on a path.");
+    ilike::stop("bridges: not available in a run conditional on a path.");
   if (this->policy != nullptr)
-    Rcpp::stop("bridges are set before twisting (internal error).");
+    ilike::stop("bridges are set before twisting (internal error).");
   this->bridges = bridges_in;
 }
 
@@ -3093,7 +3094,7 @@ void ParticleFilter::add_lookahead(SMCOutput* current_state, arma::colvec &incre
   {
     const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
     if (hmm == NULL)
-      Rcpp::stop("lookahead: the filter's factors are not those of a state-space model.");
+      ilike::stop("lookahead: the filter's factors are not those of a state-space model.");
     if (this->policy != nullptr)
     {
       // (TW3) H_t(x_t) = K_{t+1}(psi_{t+1})(x_t), from the transition model's
@@ -3126,7 +3127,7 @@ void ParticleFilter::add_lookahead(SMCOutput* current_state, arma::colvec &incre
       {
         // (FN1b) the moments in the step's coordinates, those of the policy
         if (!transition->coordinate_moments(current[i]->back(), variables, m, S))
-          Rcpp::stop("twisting needs a Gaussian transition model (linear_gaussian, nonlinear_gaussian, or an sde with scheme = lie_trotter() or euler_maruyama(); without a transform).");
+          ilike::stop("twisting needs a Gaussian transition model (linear_gaussian, nonlinear_gaussian, or an sde with scheme = lie_trotter() or euler_maruyama(); without a transform).");
         here(i) = this->policy->log_integral(k + 1, m, S);
       }
     }
@@ -3161,7 +3162,7 @@ void ParticleFilter::add_lookahead(SMCOutput* current_state, arma::colvec &incre
   {
     const Particles &previous = *(current_state->end()-2);
     if (this->lookahead_previous.n_elem != previous.size())
-      Rcpp::stop("lookahead: the previous generation's look-ahead values are missing (internal error).");
+      ilike::stop("lookahead: the previous generation's look-ahead values are missing (internal error).");
     for (size_t i = 0; i < N; ++i)
       incremental(i) = incremental(i) - this->lookahead_previous(previous.ancestor_variables[i]);
   }
@@ -3174,23 +3175,23 @@ void ParticleFilter::add_lookahead(SMCOutput* current_state, arma::colvec &incre
 void ParticleFilter::set_predictive_mean_lookahead()
 {
   if (this->lookahead != nullptr)
-    Rcpp::stop("lookahead is given twice.");
+    ilike::stop("lookahead is given twice.");
   if (this->sorted_resampling())
-    Rcpp::stop("lookahead: not available with " + this->sorted_resampling_name() + ", which needs the bootstrap filter.");
+    ilike::stop("lookahead: not available with " + this->sorted_resampling_name() + ", which needs the bootstrap filter.");
   if (this->follows_caller_target)
-    Rcpp::stop("lookahead: not available in a filter whose caller's sequence takes in its observations one at a time (SMC^2).");
+    ilike::stop("lookahead: not available in a filter whose caller's sequence takes in its observations one at a time (SMC^2).");
   if (this->bridges > 1)
-    Rcpp::stop("lookahead = predictive_mean(): not available with bridges (it looks to the next observation, not to the next bridge step).");
+    ilike::stop("lookahead = predictive_mean(): not available with bridges (it looks to the next observation, not to the next bridge step).");
   if (!this->exact_observed.empty())
-    Rcpp::stop("lookahead = predictive_mean(): not available with an sde that observes variables exactly ([y, u] ~ sde(…)); twisting = controlled(…) is.");
+    ilike::stop("lookahead = predictive_mean(): not available with an sde that observes variables exactly ([y, u] ~ sde(…)); twisting = controlled(…) is.");
   if (this->predictions_per_update != 1)
-    Rcpp::stop("lookahead = predictive_mean(): the filter makes several predictions per update (predictions_per_update), "
+    ilike::stop("lookahead = predictive_mean(): the filter makes several predictions per update (predictions_per_update), "
                "and the predicted mean is that of one transition; write the look-ahead as a function (lookahead = cpp::f).");
   const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
   if ((hmm == NULL) || (hmm->get_transition_kernel() == NULL))
-    Rcpp::stop("lookahead = predictive_mean() needs a state-space model with a transition model.");
+    ilike::stop("lookahead = predictive_mean() needs a state-space model with a transition model.");
   if (hmm->has_lagged())
-    Rcpp::stop("lookahead = predictive_mean(): a measurement reads the previous state, so it cannot be evaluated at a predicted state alone; "
+    ilike::stop("lookahead = predictive_mean(): a measurement reads the previous state, so it cannot be evaluated at a predicted state alone; "
                "write the look-ahead as a function (lookahead = cpp::f).");
   this->lookahead_predictive_mean = true;
   this->lookahead_previous.reset();
@@ -3205,7 +3206,7 @@ double ParticleFilter::predictive_mean_lookahead(const Particle &particle, const
   arma::colvec mean;
   arma::mat covariance;
   if (!hmm->get_transition_kernel()->gaussian_moments(particle, variables, mean, covariance))
-    Rcpp::stop("lookahead = predictive_mean() needs a Gaussian transition model (linear_gaussian or nonlinear_gaussian, "
+    ilike::stop("lookahead = predictive_mean() needs a Gaussian transition model (linear_gaussian or nonlinear_gaussian, "
                "without a transform); write the look-ahead as a function (lookahead = cpp::f).");
   Parameters predicted;
   arma::uword start = 0;
@@ -3214,7 +3215,7 @@ double ParticleFilter::predictive_mean_lookahead(const Particle &particle, const
     arma::mat shape = static_cast<const Parameters&>(particle.parameters)[v];
     arma::uword n = shape.n_elem;
     if (start + n > mean.n_elem)
-      Rcpp::stop("lookahead = predictive_mean(): the transition's mean does not match the state (internal error).");
+      ilike::stop("lookahead = predictive_mean(): the transition's mean does not match the state (internal error).");
     predicted[v] = arma::reshape(mean.subvec(start, start + n - 1), shape.n_rows, shape.n_cols);
     start += n;
   }
@@ -3235,13 +3236,13 @@ std::shared_ptr<QuadraticPolicy> ParticleFilter::zero_policy() const
   arma::colvec m;
   arma::mat S;
   if ((initial == NULL) || !initial->gaussian_moments(Particle(), variables, m, S))
-    Rcpp::stop("twisting needs a Gaussian prior on the state (x ~ norm(...) or x ~ mvnorm(...)), with no proposal of its own.");
+    ilike::stop("twisting needs a Gaussian prior on the state (x ~ norm(...) or x ~ mvnorm(...)), with no proposal of its own.");
   if (!this->exact_observed.empty())
   {
     // (SD3b) the sde's whole state: the observed variables' sizes from the
     // first data, the latent ones' from their prior
     if (this->exact_model_kernel()->get_variables().size() == this->exact_observed.size())
-      Rcpp::stop("twisting: the sde observes its whole state exactly, so there is nothing to twist.");
+      ilike::stop("twisting: the sde observes its whole state exactly, so there is nothing to twist.");
     const Data first = this->observed_values_at(this->first_index);
     size_t d = m.n_elem;
     for (const std::string &v : this->exact_observed)
@@ -3249,7 +3250,7 @@ std::shared_ptr<QuadraticPolicy> ParticleFilter::zero_policy() const
     return std::make_shared<QuadraticPolicy>(this->exact_model_kernel()->get_variables(), "", 0, this->number_of_generations(), d);
   }
   if (variables.size() != 1)
-    Rcpp::stop("twisting: the state has several variables with priors of their own; one state variable (a vector if needed) is supported for now.");
+    ilike::stop("twisting: the state has several variables with priors of their own; one state variable (a vector if needed) is supported for now.");
   // (SD2) one step per generation, indexed by the filter's fine step (it
   // sets the policy's current step), not by the index variable
   return std::make_shared<QuadraticPolicy>(variables, "", 0, this->number_of_generations(), m.n_elem);
@@ -3260,29 +3261,29 @@ void ParticleFilter::set_policy(std::shared_ptr<QuadraticPolicy> policy_in)
   // (SD3b) with exact observations the policy is over the sde's whole
   // state (observed and latent), the prior over the latent variables
   if (!this->exact_observed.empty() && (this->exact_model_kernel()->get_variables().size() == this->exact_observed.size()))
-    Rcpp::stop("twisting: the sde observes its whole state exactly, so there is nothing to twist.");
+    ilike::stop("twisting: the sde observes its whole state exactly, so there is nothing to twist.");
   if ((this->lookahead != nullptr) || this->lookahead_predictive_mean)
-    Rcpp::stop("twisting: not available with a look-ahead of its own (the policy gives the look-ahead).");
+    ilike::stop("twisting: not available with a look-ahead of its own (the policy gives the look-ahead).");
   if (this->sorted_resampling())
-    Rcpp::stop("twisting: not available with " + this->sorted_resampling_name() + ", which needs the bootstrap filter.");
+    ilike::stop("twisting: not available with " + this->sorted_resampling_name() + ", which needs the bootstrap filter.");
   if (this->follows_caller_target)
-    Rcpp::stop("twisting: not available in a filter whose caller's sequence takes in its observations one at a time (SMC^2).");
+    ilike::stop("twisting: not available in a filter whose caller's sequence takes in its observations one at a time (SMC^2).");
   if (!this->reference.empty())
-    Rcpp::stop("twisting: not available in a run conditional on a path.");
+    ilike::stop("twisting: not available in a run conditional on a path.");
   if (this->predictions_per_update != 1)
-    Rcpp::stop("twisting: one prediction per update is needed (a policy for each prediction between updates is not written yet).");
+    ilike::stop("twisting: one prediction per update is needed (a policy for each prediction between updates is not written yet).");
   const HMMFactors* hmm = dynamic_cast<const HMMFactors*>(this->factors.get());
   if ((hmm == NULL) || (hmm->get_transition_kernel() == NULL))
-    Rcpp::stop("twisting needs a state-space model with a transition model.");
+    ilike::stop("twisting needs a state-space model with a transition model.");
   if (hmm->has_lagged())
-    Rcpp::stop("twisting: a measurement reads the previous state; not supported with twisting.");
+    ilike::stop("twisting: a measurement reads the previous state; not supported with twisting.");
   // the state's prior, before twisting, and the transition's variables
   const ParameterParticleSimulator* simulator = dynamic_cast<const ParameterParticleSimulator*>(this->particle_simulator.get());
   const GaussianIndependentProposalKernel* initial = (simulator == NULL) ? NULL :
     dynamic_cast<const GaussianIndependentProposalKernel*>(simulator->get_proposal());
   std::vector<std::string> variables;
   if ((initial == NULL) || !initial->gaussian_moments(Particle(), variables, this->initial_mean, this->initial_covariance))
-    Rcpp::stop("twisting needs a Gaussian prior on the state (x ~ norm(...) or x ~ mvnorm(...)), with no proposal of its own.");
+    ilike::stop("twisting needs a Gaussian prior on the state (x ~ norm(...) or x ~ mvnorm(...)), with no proposal of its own.");
   if (!this->exact_observed.empty())
   {
     std::vector<std::string> latent;
@@ -3290,14 +3291,14 @@ void ParticleFilter::set_policy(std::shared_ptr<QuadraticPolicy> policy_in)
       if (std::find(this->exact_observed.begin(), this->exact_observed.end(), v) == this->exact_observed.end())
         latent.push_back(v);
     if (variables != latent)
-      Rcpp::stop("twisting with exact observations: the latent variables' priors are not in the sde's order (or not all Gaussian).");
+      ilike::stop("twisting with exact observations: the latent variables' priors are not in the sde's order (or not all Gaussian).");
     if (this->exact_model_kernel()->get_variables() != policy_in->get_variables())
-      Rcpp::stop("twisting: the policy's variables are not the sde's.");
+      ilike::stop("twisting: the policy's variables are not the sde's.");
   }
   else if (variables != policy_in->get_variables())
-    Rcpp::stop("twisting: the policy's variables are not the state's.");
+    ilike::stop("twisting: the policy's variables are not the state's.");
   if (policy_in->number_of_steps() != this->number_of_generations())
-    Rcpp::stop("twisting: the policy has " + std::to_string(policy_in->number_of_steps()) + " steps, the filter " +
+    ilike::stop("twisting: the policy has " + std::to_string(policy_in->number_of_steps()) + " steps, the filter " +
                std::to_string(this->number_of_generations()) + " generations.");
   this->policy = policy_in;
   // the transition proposal: the transition model twisted by the policy
@@ -3326,7 +3327,7 @@ void ParticleFilter::twist_initial_proposal()
   GaussianIndependentProposalKernel* initial = (simulator == NULL) ? NULL :
     const_cast<GaussianIndependentProposalKernel*>(dynamic_cast<const GaussianIndependentProposalKernel*>(simulator->get_proposal()));
   if (initial == NULL)
-    Rcpp::stop("twisting: the initial proposal is not the state's Gaussian prior (internal error).");
+    ilike::stop("twisting: the initial proposal is not the state's Gaussian prior (internal error).");
   arma::colvec mean;
   arma::mat covariance;
   if (!this->exact_observed.empty())
@@ -3340,7 +3341,7 @@ void ParticleFilter::twist_initial_proposal()
       if (!first.find_vector(v))
         latent.push_back(v);
     if (latent.size() != 1)
-      Rcpp::stop("twisting with exact observations: one latent variable (a vector if needed) is supported for now.");
+      ilike::stop("twisting with exact observations: one latent variable (a vector if needed) is supported for now.");
     like[latent[0]] = arma::mat(this->initial_mean.n_elem, 1, arma::fill::zeros);
     arma::uvec fixed, free;
     this->exact_model_kernel()->observed_split(like, fixed, free);
@@ -3383,15 +3384,15 @@ std::vector<ControlledStep> ParticleFilter::records_of(const std::vector<std::ve
                                                        const SMCOutput* run, bool direct)
 {
   if (this->policy == nullptr)
-    Rcpp::stop("controlled_records: the filter is not twisted (internal error).");
+    ilike::stop("controlled_records: the filter is not twisted (internal error).");
   if (!direct && (run == NULL))
-    Rcpp::stop("controlled_records: incremental refinement needs a run's weights (internal error).");
+    ilike::stop("controlled_records: incremental refinement needs a run's weights (internal error).");
   const HMMFactors* hmm = static_cast<const HMMFactors*>(this->factors.get());
   const ProposalKernel* transition = hmm->get_transition_kernel();
   const size_t steps = this->policy->number_of_steps();
   const size_t d = this->policy->dimension();
   if (generations.size() != steps)
-    Rcpp::stop("controlled_records: the run kept " + std::to_string(generations.size()) + " generations of " +
+    ilike::stop("controlled_records: the run kept " + std::to_string(generations.size()) + " generations of " +
                std::to_string(steps) + " (internal error).");
   std::vector<size_t> own;
   for (size_t f : this->measurement_factors)
@@ -3437,7 +3438,7 @@ std::vector<ControlledStep> ParticleFilter::records_of(const std::vector<std::ve
       if (k + 1 < steps)
       {
         if (!transition->coordinate_moments(particle, variables, m, S))
-          Rcpp::stop("twisting needs a Gaussian transition model (linear_gaussian, nonlinear_gaussian, or an sde with scheme = lie_trotter() or euler_maruyama(); without a transform).");
+          ilike::stop("twisting needs a Gaussian transition model (linear_gaussian, nonlinear_gaussian, or an sde with scheme = lie_trotter() or euler_maruyama(); without a transform).");
         record.next_mean[i] = m;
         record.next_covariance[i] = S;
       }
@@ -3448,7 +3449,7 @@ std::vector<ControlledStep> ParticleFilter::records_of(const std::vector<std::ve
     {
       const Particle &previous = *generations[k - 1][0];
       if (!transition->coordinate_moments(previous, variables, m, S))
-        Rcpp::stop("twisting needs a Gaussian transition model (internal error).");
+        ilike::stop("twisting needs a Gaussian transition model (internal error).");
       record.check_covariance = S;
     }
   }
@@ -3504,7 +3505,7 @@ std::vector<ControlledStep> ParticleFilter::records_of(const std::vector<std::ve
 void ParticleFilter::fit_policy(const SMCOutput &run)
 {
   if (this->policy == nullptr)
-    Rcpp::stop("fit_policy: the filter is not twisted (internal error).");
+    ilike::stop("fit_policy: the filter is not twisted (internal error).");
   this->controlled_runs.fit(*this->policy, this->controlled_records(run, this->controlled_runs.get_settings().direct));
 }
 
@@ -3513,9 +3514,9 @@ void ParticleFilter::fit_policy(const SMCOutput &run)
 void ParticleFilter::set_controlled(const ControlledSettings &settings, size_t particles)
 {
   if (this->policy == nullptr)
-    Rcpp::stop("twisting: the filter is not built for twisting (internal error).");
+    ilike::stop("twisting: the filter is not built for twisting (internal error).");
   if ((settings.start == ControlledSettings::Start::coarse) && (this->bridges == 1))
-    Rcpp::stop("controlled(start = \"coarse\"): the coarse start is for a filter with bridges (bridges = B, B > 1); "
+    ilike::stop("controlled(start = \"coarse\"): the coarse start is for a filter with bridges (bridges = B, B > 1); "
                "it fits the first policy on points from the filter without them.");
   this->controlled = true;
   this->controlled_runs = ControlledRuns(settings, particles);
@@ -3592,10 +3593,10 @@ void ParticleFilter::controlled_after_iterations()
 void ParticleFilter::controlled_start(QuadraticPolicy &policy, const Parameters* conditioned_on_parameters)
 {
   if (&policy != this->policy.get())
-    Rcpp::stop("controlled_start: not the filter's policy (internal error).");
+    ilike::stop("controlled_start: not the filter's policy (internal error).");
   const size_t B = this->bridges;
   if (B == 1)
-    Rcpp::stop("controlled(start = \"coarse\") needs bridges (internal error).");
+    ilike::stop("controlled(start = \"coarse\") needs bridges (internal error).");
   // (1) the filter without bridges, with a policy of its own
   std::unique_ptr<ParticleFilter> coarse(new ParticleFilter(*this));
   coarse->bridges = 1;
@@ -3614,7 +3615,7 @@ void ParticleFilter::controlled_start(QuadraticPolicy &policy, const Parameters*
   const size_t G = this->number_of_generations();
   const size_t K = run->number_of_stored_generations();
   if ((K - 1)*B + 1 != G)
-    Rcpp::stop("controlled_start: the coarse run has " + std::to_string(K) + " generations (internal error).");
+    ilike::stop("controlled_start: the coarse run has " + std::to_string(K) + " generations (internal error).");
   // the schedule variables of generation g (a copy each, as a particle holds them)
   auto schedule = [&](size_t g) { this->set_generation_context(g); return this->sequencer.schedule_parameters.deep_copy(); };
   std::vector<std::vector<Particle>> points(G);

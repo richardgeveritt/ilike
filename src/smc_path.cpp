@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include "smc_path.h"
 #include "smc_mcmc_move.h"
 #include "smc_output.h"
@@ -67,7 +68,7 @@ void SMCPath::set_base(IndependentProposalKernel* base_in)
 Parameters SMCPath::draw_base(RandomNumberGenerator &rng, const Parameters &given) const
 {
   if (this->base == NULL)
-    Rcpp::stop("unnormalised(…) { … }: the base measure's simulator was not built.");
+    ilike::stop("unnormalised(…) { … }: the base measure's simulator was not built.");
   Parameters drawn = this->base->independent_simulate(rng, given);
   Parameters output;
   for (const std::string &v : this->variables)
@@ -120,7 +121,7 @@ void SMCPath::link_kernel(const std::vector<const MCMC*> &moves)
 double SMCPath::log_evidence(RandomNumberGenerator &rng, const Parameters &at) const
 {
   if (this->smc == NULL)
-    Rcpp::stop("normalise = …: this distribution's inner SMC was not built.");
+    ilike::stop("normalise = …: this distribution's inner SMC was not built.");
   Lease lease(this);
   RandomNumberGenerator local_rng(rng);
   size_t local_seed = size_t(rng());
@@ -159,7 +160,7 @@ double SMCPath::run_from(RandomNumberGenerator &rng, std::vector<Parameters> &po
                          const std::vector<size_t> &redrawn, const Particle* jump_templates) const
 {
   if (this->smc == NULL)
-    Rcpp::stop("engine = smc(…): this distribution's inner SMC was not built.");
+    ilike::stop("engine = smc(…): this distribution's inner SMC was not built.");
   Lease lease(this);
   SMCMCMCMove* run_smc = lease.smc;
   run_smc->set_caller_tuning(tuning);
@@ -220,7 +221,7 @@ double SMCPath::run_from(RandomNumberGenerator &rng, std::vector<Parameters> &po
   if (end_particle != NULL)
   {
     if (last.is_flat() || (last.size() == 0))
-      Rcpp::stop("annealed: the path's last generation was kept flat, without its point's estimates.");
+      ilike::stop("annealed: the path's last generation was kept flat, without its point's estimates.");
     *end_particle = last[0]->back();
   }
   return log_ratio;
@@ -279,7 +280,7 @@ arma::mat SMCPath::conditional_state(RandomNumberGenerator &rng, const Parameter
                                      CoupledCategoricalDraws* coupled) const
 {
   if (this->smc == NULL)
-    Rcpp::stop("conditional_smc(" + variable + ", …): the move's sampler was not built.");
+    ilike::stop("conditional_smc(" + variable + ", …): the move's sampler was not built.");
   Lease lease(this);
   SMCMCMCMove* run_smc = lease.smc;
   run_smc->set_caller_tuning(tuning);
@@ -304,7 +305,7 @@ arma::mat SMCPath::conditional_state(RandomNumberGenerator &rng, const Parameter
     if ((chain_value->n_elem != 1) || ((*chain_value)(0) != last))
     {
       run_smc->set_caller_tuning(NULL);
-      Rcpp::stop("conditional_smc(" + variable + ", …, sequence = parameter(" + sequenced + ", …)): the sequence ends at " +
+      ilike::stop("conditional_smc(" + variable + ", …, sequence = parameter(" + sequenced + ", …)): the sequence ends at " +
                  std::to_string(last) + ", but the chain's value of " + sequenced + " is not that: the last target must be " +
                  variable + "'s full conditional in the model, so give " + sequenced + " that value (initial_values).");
     }
@@ -332,7 +333,7 @@ arma::mat SMCPath::conditional_state(RandomNumberGenerator &rng, const Parameter
 void SMCPath::draw(RandomNumberGenerator &rng, Parameters &state, const Parameters &at, size_t sweeps) const
 {
   if (this->draw_mcmc == NULL)
-    Rcpp::stop("simulate = sweeps(m): this distribution's MCMC kernel was not built.");
+    ilike::stop("simulate = sweeps(m): this distribution's MCMC kernel was not built.");
   Parameters point;
   for (const std::string &v : this->variables)
     point[v] = state[v];

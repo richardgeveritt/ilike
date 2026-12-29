@@ -1,4 +1,5 @@
 #include <cmath>
+#include "hooks.h"
 #include "element_distribution_factor.h"
 #include "distributions.h"
 
@@ -142,7 +143,7 @@ ElementDistributionFactor::Family ElementDistributionFactor::family_of(const std
     return Family::gamma;
   if (name == "unif")
     return Family::uniform;
-  Rcpp::stop(who + ": " + name + " is not a family it takes (norm, lnorm, gamma, unif).");
+  ilike::stop(who + ": " + name + " is not a family it takes (norm, lnorm, gamma, unif).");
 }
 
 ElementDistributionFactor::Element ElementDistributionFactor::fit(const std::string &variable, size_t row, size_t column,
@@ -152,19 +153,19 @@ ElementDistributionFactor::Element ElementDistributionFactor::fit(const std::str
   if ((row > 0) || (column > 0))
     name += "[" + std::to_string(row + 1) + (column > 0 ? ", " + std::to_string(column + 1) : std::string()) + "]";
   if (draws.size() < 2)
-    Rcpp::stop(who + ": too few draws of the prior to fit a distribution to " + name + ".");
+    ilike::stop(who + ": too few draws of the prior to fit a distribution to " + name + ".");
   bool positive = true, integers = true;
   for (double x : draws)
   {
     if (!std::isfinite(x))
-      Rcpp::stop(who + ": a draw of the prior of " + name + " is not finite, so no distribution can be fitted to it; give one.");
+      ilike::stop(who + ": a draw of the prior of " + name + " is not finite, so no distribution can be fitted to it; give one.");
     if (!(x > 0.0))
       positive = false;
     if (x != std::floor(x))
       integers = false;
   }
   if (integers)
-    Rcpp::stop(who + ": " + name + " takes whole-number values in draws of the prior (a discrete variable); "
+    ilike::stop(who + ": " + name + " takes whole-number values in draws of the prior (a discrete variable); "
                "divide-and-conquer SMC fits normal or lognormal distributions only, to continuous variables.");
   Element e;
   e.variable = variable;
@@ -182,7 +183,7 @@ ElementDistributionFactor::Element ElementDistributionFactor::fit(const std::str
   e.a = sum/n;
   const double variance = (sum2 - n*e.a*e.a)/(n - 1.0);
   if (!(variance > 0.0))
-    Rcpp::stop(who + ": " + name + " takes one value in every draw of the prior, so no distribution can be fitted to it.");
+    ilike::stop(who + ": " + name + " takes one value in every draw of the prior, so no distribution can be fitted to it.");
   e.b = std::sqrt(variance);
   return e;
 }

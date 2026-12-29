@@ -1,4 +1,5 @@
 #include "pro_factors.h"
+#include "hooks.h"
 #include "forecast_simulator.h"
 #include "data_simulator.h"
 #include "density_likelihood_estimator.h"
@@ -97,7 +98,7 @@ TargetSpecification target_specification(
     for (size_t j = 0; j < factors_affected_by_smc_sequence.size(); ++j) {
       if ((factors_affected_by_smc_sequence[j] < 0) ||
           (size_t(factors_affected_by_smc_sequence[j]) >= factors.size()))
-        stop("smc_sequence: the factors affected must be between 1 and " +
+        ilike::stop("smc_sequence: the factors affected must be between 1 and " +
              std::to_string(factors.size()) + ".");
     }
     for (size_t i = 0; i < factors.size(); ++i) {
@@ -247,7 +248,7 @@ static void refuse_exchange_with_annealed_constant(const RecipeValue &model, con
       const RecipeValue &fields = moves[j]["exchange"];
       for (size_t f = 0; f < fields.size(); ++f)
         if (fields[f]["variable"].as_string() == x)
-          stop("sequence = annealing(…) raises " + x + "_normaliser, the estimate of the normalising constant of " + x +
+          ilike::stop("sequence = annealing(…) raises " + x + "_normaliser, the estimate of the normalising constant of " + x +
                "'s distribution, to a power, and an exchange move changes the constant's parameters: the exchange step is for the "
                "constant itself, not for a power of it, so the moves would not leave the targets before the last invariant. Leave the "
                "distribution of " + x + " out of the annealing (factors = [...] without " + x + ", " + x + "_potential and " + x +
@@ -295,7 +296,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                                                      factors_affected_by_smc_sequence);
   if (dc_node != NULL) {
     if (target.data_tempering || target.level_set || !target.annealing)
-      stop("SMC with tree = …: each node's sequence is an annealing from its children to its target (no data tempering or level sets).");
+      ilike::stop("SMC with tree = …: each node's sequence is an annealing from its children to its target (no data tempering or level sets).");
     target.factors_listed = true;
     for (size_t i = 0; i < target.listed.size(); ++i)
       target.listed[i] = false;
@@ -352,10 +353,10 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
         factors[i].contains("unnormalised_normaliser");
       if (tempered_normaliser) {
         if (data_tempering.anneal || data_tempering.random_order)
-          stop("smc_sequence data tempering with normaliser = sav(…): the replicates are added whole and in the given order "
+          ilike::stop("smc_sequence data tempering with normaliser = sav(…): the replicates are added whole and in the given order "
                "(data(…, order = given, anneal = false)), since the estimate of a fraction of a normalising constant is not available.");
         if (!factors[i]["unnormalised_normaliser"].contains("replicates"))
-          stop("smc_sequence data tempering with normaliser = sav(…): the field has no replicates (x ~ ising(…, replicates = R)), "
+          ilike::stop("smc_sequence data tempering with normaliser = sav(…): the field has no replicates (x ~ ising(…, replicates = R)), "
                "so there is nothing to add one at a time.");
       }
       // (C3600) the exchange step estimates Z(b)/Z(b') to the power 1, so it is
@@ -363,7 +364,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
       if (factor_is_annealed && (factors[i]).is_list() && factors[i].contains("unnormalised_normaliser"))
         refuse_exchange_with_annealed_constant(model, factors[i]["unnormalised_normaliser"]["variable"].as_string());
       if (factor_plan.data_tempered && (factors[i]).is_list() && factors[i].contains("unnormalised_gradient"))
-        stop("smc_sequence data tempering with gradient = estimate(…): not written yet.");
+        ilike::stop("smc_sequence data tempering with gradient = estimate(…): not written yet.");
       // (GB4) and a prequential scoring rule's terms
       const bool tempered_forecast = factor_plan.data_tempered && (factors[i]).is_list() &&
         factors[i].contains("forecast_simulate");
@@ -376,7 +377,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
       if (factor_plan.data_tempered && !tempered_filter && !tempered_normaliser && !tempered_forecast && !tempered_rule &&
           !((factors[i]).is_list() && factors[i].contains("evaluate_log_likelihood") &&
             factors[i].contains("plate")))
-        stop("smc_sequence data tempering: factor " + std::to_string(i + 1) +
+        ilike::stop("smc_sequence data tempering: factor " + std::to_string(i + 1) +
              " is not written as model statements, so its data points cannot be taken in one at a time. "
              "List the factors to temper (data(..., factors = [...])), or read the sequence variable in the "
              "factor's own function with parameter(...).");
@@ -392,7 +393,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
         const bool coin_estimate = current_factor.contains("bernoulli_factory") &&
                                    current_factor["bernoulli_factory"].contains("points");
         if (current_factor.contains("bernoulli_factory") && !coin_estimate && !model.contains("ilike_bernoulli_factory_allowed"))
-          stop("factor " + std::to_string(i + 1) + " is a bernoulli_factory: its likelihood cannot be evaluated, only "
+          ilike::stop("factor " + std::to_string(i + 1) + " is a bernoulli_factory: its likelihood cannot be evaluated, only "
                "flipped as a coin, so it can be used only by MCMC() with moves that have accept = barker or accept = portkey(…).");
         if (current_factor.contains("prior")) {
           DistributionFactor *new_factor;
@@ -422,10 +423,10 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 likelihood_estimators.push_back(new_likelihood_estimator);
               }
             } else {
-              stop("Missing information for prior in model file.");
+              ilike::stop("Missing information for prior in model file.");
             }
           } else {
-            stop("Error in factors section of model file.");
+            ilike::stop("Error in factors section of model file.");
           }
         } else if (current_factor.contains("evaluate_log_prior")) {
           RecipeValue evaluate_log_prior_value = current_factor["evaluate_log_prior"];
@@ -580,7 +581,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
           // (DA5) surrogate s = fitted(lik, variables = [...]): a quadratic
           // fitted by the sampler to the values of lik (its "surrogate_for")
           if (!current_factor.contains("surrogate_for"))
-            stop("fitted(…): the factor it is fitted to was not given (internal error).");
+            ilike::stop("fitted(…): the factor it is fitted to was not given (internal error).");
           LikelihoodEstimator *new_likelihood_estimator = new FittedSurrogateEstimator(
               rng_in, seed_in, data_in, size_t(current_factor["surrogate_for"].as_double()) - 1,
               current_factor["fitted_surrogate"]["variables"].as_strings());
@@ -627,7 +628,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
           if (levels.size() != 2) {
             for (LikelihoodEstimator* level : levels)
               delete level;
-            stop("multifidelity(low = …, high = …): each level is one factor.");
+            ilike::stop("multifidelity(low = …, high = …): each level is one factor.");
           }
           MultifidelityLikelihoodEstimator *mf_estimator = new MultifidelityLikelihoodEstimator(
               rng_in, seed_in, data_in, levels[0], levels[1], mf["eta1"].as_double(), mf["eta2"].as_double(),
@@ -638,11 +639,11 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
             SMC* low_run = dynamic_cast<SMC*>(levels[0]);
             SMC* high_run = dynamic_cast<SMC*>(levels[1]);
             if ((low_run == NULL) || (high_run == NULL))
-              stop("multifidelity(…, common_seeds = true): both levels must be estimated by simulation (sbi with an ABC method).");
+              ilike::stop("multifidelity(…, common_seeds = true): both levels must be estimated by simulation (sbi with an ABC method).");
             if (low_run->runs_in_parallel() || high_run->runs_in_parallel())
-              stop("multifidelity(…, common_seeds = true): not available with parallel simulations of the points.");
+              ilike::stop("multifidelity(…, common_seeds = true): not available with parallel simulations of the points.");
             if (low_run->get_number_of_particles() != high_run->get_number_of_particles())
-              stop("multifidelity(…, common_seeds = true): the two levels must simulate the same number of points.");
+              ilike::stop("multifidelity(…, common_seeds = true): the two levels must simulate the same number of points.");
             low_run->use_per_point_streams();
             high_run->use_per_point_streams();
             mf_estimator->set_common_seeds(true);
@@ -676,7 +677,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 (simulate_data_model_value).function_pointer<SimulateModelPtr>();
           } else if (!current_factor.contains("sbi_engine") && !current_factor.contains("forecast_simulate") &&
                      !current_factor.contains("simulate_given_data")) {
-            stop(
+            ilike::stop(
                 "sbi_likelihood factor must also contain simulate_data_model.");
           }
           // (L6) the estimator's model simulator, a new one for each estimator
@@ -749,7 +750,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 (data_variable_value).function_pointer<StringPtr>()();
             data_variables_in = split(augmented_data_variable_names, ';');
           } else {
-            stop("sbi_likelihood factor must also contain data_variable.");
+            ilike::stop("sbi_likelihood factor must also contain data_variable.");
           }
 
           LikelihoodEstimator *new_likelihood_estimator;
@@ -997,7 +998,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
 
               if ((epsilon < 0.0) ||
                   ((epsilon == 0.0) && (estimator_type_in > 2))) {
-                stop("Negative epsilon, or zero epsilon with estimator_type "
+                ilike::stop("Negative epsilon, or zero epsilon with estimator_type "
                      "not equal to 1 or 2, not allowed in IEnKI-ABC.");
               }
 
@@ -1062,7 +1063,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                             grain_size);
                   }
                 } else {
-                  stop("Adaptive approach to choosing epsilon not yet "
+                  ilike::stop("Adaptive approach to choosing epsilon not yet "
                        "implemented in EnKI-ABC.");
                 }
               } else {
@@ -1094,7 +1095,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                             grain_size);
                   }
                 } else {
-                  stop("Adaptive approach to choosing epsilon not yet "
+                  ilike::stop("Adaptive approach to choosing epsilon not yet "
                        "implemented in EnKI-ABC.");
                 }
               }
@@ -1144,7 +1145,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
             } else if (iequals(type, "wasserstein_abc") || iequals(type, "mmd_abc")) {
               // (GB7) ABC on a discrepancy between whole data sets
               if (current_factor.contains("summary_statistics"))
-                stop(type + ": the discrepancy compares whole data sets, so it takes no summaries.");
+                ilike::stop(type + ": the discrepancy compares whole data sets, so it takes no summaries.");
               DiscrepancySpec spec;
               RecipeValue info = get_discrepancy_abc_info(model_parameters, current_sbi, type, spec);
               size_t number_of_points = info[0];
@@ -1179,7 +1180,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               // (GB5) pro(…): m simulations at each copy, the rate pro's times the rule's
               if (pro_copies > 0) {
                 if (parallel)
-                  stop("pro(…): a scoring rule's simulations of the mixture are not drawn in parallel yet.");
+                  ilike::stop("pro(…): a scoring rule's simulations of the mixture are not drawn in parallel yet.");
                 number_of_points *= pro_copies;
                 rate *= current_factor["pro_rate"].as_double();
               }
@@ -1223,10 +1224,10 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                                          (seed_in != NULL) ? *seed_in : 0);
             } else {
               Rcout << "SBI type " << type;
-              stop("SBI type unknown.");
+              ilike::stop("SBI type unknown.");
             }
           } else {
-            stop("Missing information for SBI in model file.");
+            ilike::stop("Missing information for SBI in model file.");
           }
 
           // (mcmc-kernels.md BA-3) bernoulli_factory(sbi(…)): the estimator
@@ -1298,9 +1299,9 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
           if (current_factor.contains("bernoulli_factory")) {
             const std::string label = "factor " + std::to_string(i + 1);
             if (factor_is_annealed)
-              stop(label + ": a bernoulli_factory factor cannot be annealed.");
+              ilike::stop(label + ": a bernoulli_factory factor cannot be annealed.");
             if (get_building_coins() == NULL)
-              stop(label + ": a bernoulli_factory factor can be used only by MCMC().");
+              ilike::stop(label + ": a bernoulli_factory factor can be used only by MCMC().");
             std::shared_ptr<LikelihoodEstimator> inner(new_likelihood_estimator);
             (*get_building_coins())[i] = std::make_shared<EstimatorCoin>(inner, label);
             new_likelihood_estimator = new ExactLikelihoodEstimator(rng_in, seed_in, data_in,
@@ -1340,7 +1341,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 lg.matrix_function,
                 lg.covariance_function);
           } else {
-            stop("linear_gaussian_data specificiation is invalid.");
+            ilike::stop("linear_gaussian_data specificiation is invalid.");
           }
 
           attach_gaussian_vjps(proposal, current_factor); // (C375)
@@ -1366,17 +1367,17 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                        "nonlinear_gaussian_data_covariance")) {
           if (!current_factor.contains(
                   "nonlinear_gaussian_data_function")) {
-            stop("nonlinear_gaussian_data must contain both function and "
+            ilike::stop("nonlinear_gaussian_data must contain both function and "
                  "covariance.");
           }
 
           if (!current_factor.contains("type")) {
-            stop("nonlinear_gaussian_data must contain a type.");
+            ilike::stop("nonlinear_gaussian_data must contain a type.");
           }
 
           if (!current_factor.contains(
                   "nonlinear_gaussian_data_variable")) {
-            stop("nonlinear_gaussian_data must contain "
+            ilike::stop("nonlinear_gaussian_data must contain "
                  "nonlinear_gaussian_data_variable.");
           }
 
@@ -1408,7 +1409,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                     (nonlinear_gaussian_data_function_value).function_pointer<TransformPtr>()),
                 (nonlinear_gaussian_data_covariance_value).function_pointer<GetMatrixPtr>());
           } else {
-            stop("nonlinear_gaussian_data specificiation is invalid.");
+            ilike::stop("nonlinear_gaussian_data specificiation is invalid.");
           }
 
           attach_gaussian_vjps(proposal, current_factor); // (C375)
@@ -1436,15 +1437,15 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
             RecipeValue llhd_details = current_factor["algorithmic_likelihood"];
 
             if (!llhd_details.contains("type")) {
-              stop("algorithmic_likelihood must contain a type.");
+              ilike::stop("algorithmic_likelihood must contain a type.");
             }
 
             if (!llhd_details.contains("model")) {
-              stop("algorithmic_likelihood must contain a model.");
+              ilike::stop("algorithmic_likelihood must contain a model.");
             }
 
             if (!llhd_details.contains("parameters")) {
-              stop("algorithmic_likelihood must contain parameters.");
+              ilike::stop("algorithmic_likelihood must contain parameters.");
             }
 
             // (AS4) the power is on the inner likelihood, not on this estimate
@@ -1468,7 +1469,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               double steady_state = kf_params[1];
 
               if (llhd_model.contains("bridges"))
-                stop("kf(...): bridges, in the algorithm section of the imported file, is a setting of the particle filter only.");
+                ilike::stop("kf(...): bridges, in the algorithm section of the imported file, is a setting of the particle filter only.");
               KalmanFilter *inner_kf = get_kalman_filter(
                   data_in, llhd_model, inner_constants,
                   algorithm_parameters, iterations_to_store, false, "");
@@ -1480,7 +1481,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 if (factor_plan.data_tempered)
                 {
                   delete inner_kf;
-                  stop("kf: steady_state is not available when the caller's sequence takes in the filter's observations one at a time (SMC^2).");
+                  ilike::stop("kf: steady_state is not available when the caller's sequence takes in the filter's observations one at a time (SMC^2).");
                 }
                 inner_kf->set_steady_state_tolerance(steady_state);
               }
@@ -1509,7 +1510,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               EnsembleShifter *shifter = make_builtin_enk_shifter(shifter_name);
 
               if (llhd_model.contains("bridges"))
-                stop("enkf(...): bridges, in the algorithm section of the imported file, is a setting of the particle filter only.");
+                ilike::stop("enkf(...): bridges, in the algorithm section of the imported file, is a setting of the particle filter only.");
               EnsembleKalmanFilter *inner_enkf = get_ensemble_kalman_filter(
                   rng_in, data_in, llhd_model, inner_constants,
                   algorithm_parameters, number_of_ensemble_members, shifter,
@@ -1530,12 +1531,12 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               if (exchange_below >= 0.0)
               {
                 if (!factor_plan.data_tempered)
-                  stop("enkf(..., increase = exchange(...)) is for SMC^2: an outer SMC whose sequence = data(...) takes in the "
+                  ilike::stop("enkf(..., increase = exchange(...)) is for SMC^2: an outer SMC whose sequence = data(...) takes in the "
                        "filter's observations (in MCMC it would change the target of a running chain).");
                 double exchange_multiply = enkf_params[6];
                 size_t exchange_max = enkf_params[7];
                 if (exchange_multiply <= 1.0)
-                  stop("exchange(..., multiply = m): m must be more than 1.");
+                  ilike::stop("exchange(..., multiply = m): m must be more than 1.");
                 inner_enkf->set_exchange(exchange_below, exchange_multiply, exchange_max);
               }
               // (dev/plan.md 3.22 U9 R3b) correlated estimates
@@ -1544,13 +1545,13 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 if (factor_plan.data_tempered)
                 {
                   delete inner_enkf;
-                  stop("enkf(..., correlated = true) is for MCMC moves on the parameters: not available when the caller's sequence takes in the filter's observations one at a time (SMC^2).");
+                  ilike::stop("enkf(..., correlated = true) is for MCMC moves on the parameters: not available when the caller's sequence takes in the filter's observations one at a time (SMC^2).");
                 }
                 double crank_nicolson_sd = enkf_params[10];
                 if (crank_nicolson_sd >= 1.0)
                 {
                   delete inner_enkf;
-                  stop("enkf(..., correlated = crank_nicolson(sd = s)): s is between 0 and 1 (each normal becomes sqrt(1 - s^2) times itself plus s times a new one).");
+                  ilike::stop("enkf(..., correlated = crank_nicolson(sd = s)): s is between 0 and 1 (each normal becomes sqrt(1 - s^2) times itself plus s times a new one).");
                 }
                 inner_enkf->set_correlated(true, size_t(enkf_params[9]), crank_nicolson_sd);
               }
@@ -1566,7 +1567,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 if (!refused.empty())
                 {
                   delete inner_enkf;
-                  stop("enkf(…, path = " + path + "): not available with " + refused + " yet.");
+                  ilike::stop("enkf(…, path = " + path + "): not available with " + refused + " yet.");
                 }
                 size_t lag = llhd_details["parameters"].contains("lag") ? size_t(llhd_details["parameters"]["lag"].as_double()) : 0;
                 inner_enkf->set_smoother(split_path_names(path), lag);
@@ -1585,7 +1586,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               if ((random_numbers != 0) && factor_plan.data_tempered)
               {
                 delete inner_enkf;
-                stop("enkf(..., random_numbers = rqmc) is for MCMC or importance sampling on the parameters: not available yet when the "
+                ilike::stop("enkf(..., random_numbers = rqmc) is for MCMC or importance sampling on the parameters: not available yet when the "
                      "caller's sequence takes in the filter's observations one at a time (SMC^2).");
               }
               try
@@ -1609,7 +1610,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               // an inner model that calls R cannot run in parallel threads
               if (parallel && llhd_model.contains("uses_r_functions") &&
                   (llhd_model["uses_r_functions"]).as_bool())
-                Rcpp::stop("A particle filter with parallel = TRUE needs a model written in C++ (or with ilike:: built-in functions): its model has functions written in R, Python or Julia, or R expressions, which cannot be called from parallel threads.");
+                ilike::stop("A particle filter with parallel = TRUE needs a model written in C++ (or with ilike:: built-in functions): its model has functions written in R, Python or Julia, or R expressions, which cannot be called from parallel threads.");
 
               ParticleFilter *inner_pf = get_particle_filter(
                   rng_in, data_in, llhd_model, inner_constants,
@@ -1643,12 +1644,12 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               if (exchange_below >= 0.0)
               {
                 if (!factor_plan.data_tempered)
-                  stop("pf(..., increase = exchange(...)) is for SMC^2: an outer SMC whose sequence = data(...) takes in the "
+                  ilike::stop("pf(..., increase = exchange(...)) is for SMC^2: an outer SMC whose sequence = data(...) takes in the "
                        "filter's observations (in MCMC it would change the target of a running chain).");
                 double exchange_multiply = pf_params[5];
                 size_t exchange_max = pf_params[6];
                 if (exchange_multiply <= 1.0)
-                  stop("exchange(..., multiply = m): m must be more than 1.");
+                  ilike::stop("exchange(..., multiply = m): m must be more than 1.");
                 inner_pf->set_exchange(exchange_below, exchange_multiply, exchange_max);
               }
               // (dev/plan.md 3.22 U9 R3c, C307) the correlated particle filter
@@ -1658,17 +1659,17 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 if (!(crank_nicolson_sd > 0.0))
                 {
                   delete inner_pf;
-                  stop("pf(..., correlated = true) is not available (resampling would undo the correlation of members' own random numbers): use correlated = crank_nicolson(sd = s), the correlated particle filter of Deligiannidis, Doucet & Pitt, with sorted resampling.");
+                  ilike::stop("pf(..., correlated = true) is not available (resampling would undo the correlation of members' own random numbers): use correlated = crank_nicolson(sd = s), the correlated particle filter of Deligiannidis, Doucet & Pitt, with sorted resampling.");
                 }
                 if (crank_nicolson_sd >= 1.0)
                 {
                   delete inner_pf;
-                  stop("pf(..., correlated = crank_nicolson(sd = s)): s is between 0 and 1.");
+                  ilike::stop("pf(..., correlated = crank_nicolson(sd = s)): s is between 0 and 1.");
                 }
                 if (parallel)
                 {
                   delete inner_pf;
-                  stop("pf(..., correlated = crank_nicolson(...)) runs its particles in turn: parallel = TRUE is not available with it.");
+                  ilike::stop("pf(..., correlated = crank_nicolson(...)) runs its particles in turn: parallel = TRUE is not available with it.");
                 }
                 inner_pf->set_crank_nicolson(crank_nicolson_sd);
               }
@@ -1686,7 +1687,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                   if (!refused.empty())
                   {
                     delete inner_pf;
-                    stop(refused);
+                    ilike::stop(refused);
                   }
                   try
                   {
@@ -1710,7 +1711,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                 if (factor_plan.data_tempered)
                 {
                   delete inner_pf;
-                  stop("pf(…, path = " + path + "): a filter taking its observations in one at a time (SMC^2) keeps no whole run to draw a path from.");
+                  ilike::stop("pf(…, path = " + path + "): a filter taking its observations in one at a time (SMC^2) keeps no whole run to draw a path from.");
                 }
                 inner_pf->check_conditional_run("pf(…, path = " + path + ")");
                 // (kept compacted, as numbers: points, weights, ancestors)
@@ -1789,7 +1790,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               // blocks) is what conditional_smc(x, …) runs conditionally
               RecipeValue ssm_parameters = llhd_details["parameters"];
               if (!ssm_parameters.contains("path"))
-                stop("ssm(inner, path = x): the variable holding the path is missing.");
+                ilike::stop("ssm(inner, path = x): the variable holding the path is missing.");
               const std::string path = ssm_parameters["path"].as_string();
               ParticleFilter *inner_pf = NULL;
               {
@@ -1855,7 +1856,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               delete full;
               for (LikelihoodEstimator* inner : inner_estimators)
                 if ((inner != NULL) && inner->value_is_estimated())
-                  stop("integrate " + llhd_details["model_file"].as_string() + " with laplace(…): a term reading " +
+                  ilike::stop("integrate " + llhd_details["model_file"].as_string() + " with laplace(…): a term reading " +
                        llhd_details["model_file"].as_string() + " is an estimate; the Laplace approximation needs exact terms.");
               LaplaceLikelihoodEstimator* laplace_estimator = new LaplaceLikelihoodEstimator(
                   rng_in, seed_in, data_in, new VectorFactors(inner_estimators), llhd_details["model_file"].as_string(),
@@ -1909,12 +1910,12 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               // pseudo-marginal with correlated = blocks(K))
               if (llhd_details.contains("element")) {
                 if (!factor_is_fixed_in_smc || factor_is_annealed)
-                  stop("integrate " + llhd_details["model_file"].as_string() + " with is(…, by = element): an outer SMC sequence that "
+                  ilike::stop("integrate " + llhd_details["model_file"].as_string() + " with is(…, by = element): an outer SMC sequence that "
                        "changes this factor (annealing, an ABC tolerance) is not available with it yet.");
                 // (P7) the per-element estimators are not smoothed: refuse
                 // rather than ignore smoothing = pareto
                 if (is_params[6].as_string() == "pareto")
-                  stop("integrate " + llhd_details["model_file"].as_string() + " with is(…, by = element): smoothing = pareto is not "
+                  ilike::stop("integrate " + llhd_details["model_file"].as_string() + " with is(…, by = element): smoothing = pareto is not "
                        "available with it; integrate the variable whole (without by = element) to smooth the weights.");
                 const RecipeValue &element = llhd_details["element"];
                 VectorIndex *without_cancelled = NULL, *without_priors = NULL, *full = NULL;
@@ -1957,7 +1958,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               // mean of l^power, not the mean of l raised to it)
               if (factor_is_annealed && (is_params[4].as_string() == "inside")) {
                 if (!nested.types.empty())
-                  stop("integrate … with is(…, anneal = inside): the outer SMC also has another sequence that changes this factor; "
+                  ilike::stop("integrate … with is(…, anneal = inside): the outer SMC also has another sequence that changes this factor; "
                        "anneal = inside needs the annealing alone.");
                 nested.types = {"annealing"};
                 nested.variables = {annealing_variable};
@@ -2049,7 +2050,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               // its evidence estimate is the factor's likelihood. The methods
               // were prepared by the R binding (resolve_integrations).
               if (!llhd_details.contains("methods"))
-                stop("integrate ... with smc(...): the inner algorithm was not prepared (compile the file with ilike::compile).");
+                ilike::stop("integrate ... with smc(...): the inner algorithm was not prepared (compile the file with ilike::compile).");
               RecipeValue smc_params = get_integrate_smc_info(model_parameters, llhd_details);
               size_t number_of_particles = smc_params[0];
               bool parallel = smc_params[1];
@@ -2065,7 +2066,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               NestedSequence nested;
               if (!factor_is_fixed_in_smc) {
                 if (own_sequence)
-                  stop("integrate " + u_name + " with smc(...): the outer SMC's sequence changes this factor, so the "
+                  ilike::stop("integrate " + u_name + " with smc(...): the outer SMC's sequence changes this factor, so the "
                        "inner SMC follows the outer targets: remove sequence (and target) from smc(...).");
                 nested.types = sequencer_types;
                 nested.variables = sequencer_variables;
@@ -2074,16 +2075,16 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               // one step per outer step (SMC^2), its likelihood at the outer power
               if (factor_is_annealed && (smc_params[4].as_string() == "inside")) {
                 if (!nested.types.empty())
-                  stop("integrate … with smc(…, anneal = inside): the outer SMC also has another sequence that changes this factor; "
+                  ilike::stop("integrate … with smc(…, anneal = inside): the outer SMC also has another sequence that changes this factor; "
                        "anneal = inside needs the annealing alone.");
                 if (own_sequence)
-                  stop("integrate " + u_name + " with smc(…, anneal = inside): the inner SMC follows the outer annealing, "
+                  ilike::stop("integrate " + u_name + " with smc(…, anneal = inside): the inner SMC follows the outer annealing, "
                        "so it has no sequence of its own: remove sequence (and target) from smc(…).");
                 nested.types = {"annealing"};
                 nested.variables = {annealing_variable};
                 annealed_inside = true;
               } else if (factor_is_fixed_in_smc && !own_sequence) {
-                stop("integrate " + u_name + " with smc(...): the SMC's sequence is needed (e.g. sequence = "
+                ilike::stop("integrate " + u_name + " with smc(...): the SMC's sequence is needed (e.g. sequence = "
                      "parameter(epsilon, [Inf, 2, 1, 0.5])), unless an outer SMC sequence changes this factor.");
               }
               // (TW-S4) weighting = backward | marginal in smc(…): the kernel
@@ -2095,12 +2096,12 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               if (llhd_model.contains("dc_tree") && !llhd_model["dc_tree"].is_null()) {
                 const std::string who = "integrate " + u_name + " with smc(…, tree = …)";
                 if (!nested.types.empty())
-                  stop(who + ": following an outer SMC's sequence (or anneal = inside) is not available with a tree; "
+                  ilike::stop(who + ": following an outer SMC's sequence (or anneal = inside) is not available with a tree; "
                        "the tree runs its own annealing at each node.");
                 if (bool(smc_params[3]))
-                  stop(who + ": keep = true (u's points kept for moves on u) is not available with a tree.");
+                  ilike::stop(who + ": keep = true (u's points kept for moves on u) is not available with a tree.");
                 if (weighting != "invariant")
-                  stop(who + ": each node is SMC with MCMC moves (weighting = invariant).");
+                  ilike::stop(who + ": each node is SMC with MCMC moves (weighting = invariant).");
                 new_likelihood_estimator = new DCLikelihoodEstimator(
                     rng_in, seed_in, data_in, llhd_model, inner_constants, algorithm_parameters, number_of_particles,
                     methods["mcmc_termination"], methods["mcmc_weights"], methods["smc_sequence"], methods["adaptive_target"],
@@ -2109,11 +2110,11 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               if ((weighting == "backward") || (weighting == "marginal")) {
                 const std::string who = "integrate " + u_name + " with smc(…, weighting = " + weighting + ")";
                 if (!nested.types.empty())
-                  stop(who + ": following an outer SMC's sequence (or anneal = inside) is for SMC with MCMC moves (weighting = invariant).");
+                  ilike::stop(who + ": following an outer SMC's sequence (or anneal = inside) is for SMC with MCMC moves (weighting = invariant).");
                 if (bool(smc_params[3]))
-                  stop(who + ": keep = true (sample_path, conditional_smc) is for SMC with MCMC moves (weighting = invariant).");
+                  ilike::stop(who + ": keep = true (sample_path, conditional_smc) is for SMC with MCMC moves (weighting = invariant).");
                 if (parallel)
-                  stop(who + ": parallel = TRUE is not available with the kernel sampler yet.");
+                  ilike::stop(who + ": parallel = TRUE is not available with the kernel sampler yet.");
                 SMCGeneric *sampler = get_smc_marginal(
                     rng_in, data_in, llhd_model, inner_constants, algorithm_parameters, number_of_particles,
                     methods["smc_sequence"], methods["adaptive_target"], methods["smc_termination"], 2, "", seed_in,
@@ -2175,7 +2176,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
                   if (!nested.types.empty())
                   {
                     delete new_likelihood_estimator;
-                    stop("integrate " + u_name + " with smc(…, keep = true): with an outer SMC sequence that changes the factor, sample_path is not available.");
+                    ilike::stop("integrate " + u_name + " with smc(…, keep = true): with an outer SMC sequence that changes the factor, sample_path is not available.");
                   }
                   SMCMCMCMove* kept = static_cast<SMCMCMCMove*>(new_likelihood_estimator);
                   kept->set_lag(SMC::all_generations);
@@ -2187,7 +2188,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               }
               } // (TW-S4: SMC with MCMC moves)
             } else {
-              stop("Invalid type for 'likelihood'.");
+              ilike::stop("Invalid type for 'likelihood'.");
             }
 
             full_index_vector.push_back(likelihood_estimators.size());
@@ -2205,7 +2206,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
               likelihood_estimators.push_back(new_likelihood_estimator);
             }
           } else {
-            stop("likelihood factor not well specified.");
+            ilike::stop("likelihood factor not well specified.");
           }
         } else if (current_factor.contains("unnormalised_normaliser")) {
           // (dev/plan.md 3.20, S4) an estimate of 1/Z(theta) of an
@@ -2357,14 +2358,14 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
         } else if (current_factor.contains("simulate_data_model")) {
           // sbi(simulate = …, data = …) without a method: only MFDS uses a
           // simulator directly
-          stop("Factor " + std::to_string(i + 1) + " is a simulator without a method (sbi(simulate = …, data = …)): "
+          ilike::stop("Factor " + std::to_string(i + 1) + " is a simulator without a method (sbi(simulate = …, data = …)): "
                "only MFDS can use it. For other algorithms, give the simulation-based method, e.g. "
                "sbi(sl(100), simulate = …, data = …).");
         } else {
-          stop("Invalid factor.");
+          ilike::stop("Invalid factor.");
         }
       } else {
-        stop("Error in factors section of model file.");
+        ilike::stop("Error in factors section of model file.");
       }
     }
 
@@ -2379,10 +2380,10 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
         surrogate_positions.insert(i);
     if (!surrogate_positions.empty()) {
       if (!model.contains("ilike_surrogates_allowed"))
-        stop("factor " + std::to_string(*surrogate_positions.begin() + 1) + " is a surrogate (surrogate … = …), which only "
+        ilike::stop("factor " + std::to_string(*surrogate_positions.begin() + 1) + " is a surrogate (surrogate … = …), which only "
              "the moves of MCMC() and SMC_with_MCMC() use (in screen = […]), for now.");
       if (likelihood_estimators.size() != factors.size())
-        stop("surrogate factors: the model's factors were not built one per entry.");
+        ilike::stop("surrogate factors: the model's factors were not built one per entry.");
       auto drop_surrogates = [&](std::vector<size_t> &index) {
         std::vector<size_t> kept;
         for (size_t k : index)
@@ -2406,21 +2407,21 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
       const size_t p = size_t(factors[i]["seeds_from"].as_double()) - 1;
       const std::string who = "sbi(…, seeds = …) on factor " + std::to_string(i + 1);
       if ((p >= factors.size()) || (p == i) || (likelihood_estimators.size() != factors.size()))
-        stop(who + ": seeds names another factor of the model.");
+        ilike::stop(who + ": seeds names another factor of the model.");
       for (size_t k : {i, p}) {
         SMC* run = dynamic_cast<SMC*>(likelihood_estimators[k]);
         if (run == NULL)
-          stop(who + ": both factors must be simulation-based likelihoods estimated by simulation (sbi with an ABC "
+          ilike::stop(who + ": both factors must be simulation-based likelihoods estimated by simulation (sbi with an ABC "
                "method), not annealed (give the sequence the factors to anneal, leaving these out).");
         if (run->runs_in_parallel())
-          stop(who + ": not available with parallel simulations of the points (parallel = TRUE in the method).");
+          ilike::stop(who + ": not available with parallel simulations of the points (parallel = TRUE in the method).");
         if (likelihood_estimators[k]->seed_partner >= 0)
-          stop(who + ": a factor can share its seeds with one other factor only.");
+          ilike::stop(who + ": a factor can share its seeds with one other factor only.");
       }
       SMC* first = dynamic_cast<SMC*>(likelihood_estimators[i]);
       SMC* second = dynamic_cast<SMC*>(likelihood_estimators[p]);
       if (first->get_number_of_particles() != second->get_number_of_particles())
-        stop(who + ": the two factors must simulate the same number of points (" +
+        ilike::stop(who + ": the two factors must simulate the same number of points (" +
              std::to_string(first->get_number_of_particles()) + " and " + std::to_string(second->get_number_of_particles()) + ").");
       first->use_per_point_streams();
       second->use_per_point_streams();
@@ -2452,7 +2453,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
         const std::string who = "conditional_smc(" + settings["variable"].as_string() + ", …)";
         const std::string scheme = settings["resampling_scheme"].as_string();
         if (given.count(k) && (given[k] != scheme))
-          stop(who + ": two moves run the same factor with different schemes (resampling_scheme = " + given[k] + " and " + scheme +
+          ilike::stop(who + ": two moves run the same factor with different schemes (resampling_scheme = " + given[k] + " and " + scheme +
                "): all the runs of a factor use one, so give the moves the same.");
         given[k] = scheme;
         run->set_resampling_scheme(resampling_scheme_from_name(scheme, who));
@@ -2471,7 +2472,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
         for (double number : static_cast<std::vector<double>>(held[which])) {
           const size_t i = size_t(number) - 1;
           if ((i >= likelihood_estimators.size()) || (likelihood_estimators[i] == NULL))
-            stop("a move's bridges: factor " + std::to_string(i + 1) + " was not built (please report this).");
+            ilike::stop("a move's bridges: factor " + std::to_string(i + 1) + " was not built (please report this).");
           likelihood_estimators[i] = at_held_power(model, i + 1, likelihood_estimators[i], rng_in, seed_in, data_in);
         }
   }
@@ -2671,7 +2672,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
       for (size_t position : prior_positions)
         objective.push_back(likelihood_estimators[position]->duplicate());
     if (objective.empty())
-      stop("sequence = level_set(…): the model has no factors in the objective.");
+      ilike::stop("sequence = level_set(…): the model has no factors in the objective.");
     auto drop = [&](std::vector<size_t> &index) {
       std::vector<size_t> kept;
       for (size_t k : index)
@@ -2721,11 +2722,11 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
     MixtureProposalKernel *mixture = dynamic_cast<MixtureProposalKernel *>(proposal_in);
     const bool extended = (mixture != NULL) && mixture->extended_path_requested();
     if ((mixture != NULL) && !extended && !mixture->density_of_x_alone())
-      stop("Annealing from proposal = mixture(…) needs heuristic = balance (the default) without groups: the other heuristics, "
+      ilike::stop("Annealing from proposal = mixture(…) needs heuristic = balance (the default) without groups: the other heuristics, "
            "and groups, weight a point by the component that drew it, which is not a density of the point that the path could start from. "
            "Or name the label (label = …), for the path on the point and its component together.");
     if (extended && (plan.clamp_proposal_path || reversed_path || tsmc))
-      stop("mixture(…, label = …): the path on the point and its component is written for an annealing from the mixture to the target "
+      ilike::stop("mixture(…, label = …): the path on the point and its component is written for an annealing from the mixture to the target "
            "(not with this sequence).");
     plan.appended_factors.push_back(likelihood_estimators.size());
     full_index_vector.push_back(likelihood_estimators.size());
@@ -2775,12 +2776,12 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
   // distributions annealed out or kept whole
   if (dc_node != NULL) {
     if (!model.contains("factor"))
-      stop("SMC with tree = …: internal error in a node's factors.");
+      ilike::stop("SMC with tree = …: internal error in a node's factors.");
     const RecipeValue &factors = model["factor"];
     const size_t n_model = factors.size();
     if ((likelihood_estimators.size() != n_model) || (dc_node->whole_terms.size() != n_model) ||
         (dc_node->new_terms.size() != n_model))
-      stop("SMC with tree = …: internal error in a node's factors.");
+      ilike::stop("SMC with tree = …: internal error in a node's factors.");
     auto append = [&](LikelihoodEstimator *estimator) {
       plan.appended_factors.push_back(likelihood_estimators.size());
       full_index_vector.push_back(likelihood_estimators.size());
@@ -2795,7 +2796,7 @@ std::vector<LikelihoodEstimator *> get_likelihood_estimators(
           PlateLikelihoodEstimator *own = dynamic_cast<PlateLikelihoodEstimator *>(
               make_model_statement_estimator(factors[i], model, rng_in, seed_in, data_in, true));
           if (own == NULL)
-            stop("SMC with tree = …: internal error in a node's factors.");
+            ilike::stop("SMC with tree = …: internal error in a node's factors.");
           own->set_term_subset(dc_node->new_terms[i]);
           append(new AnnealedLikelihoodEstimator(rng_in, seed_in, data_in, own, annealing_power,
                                                  dc_node->power_variable, false));
@@ -2856,9 +2857,9 @@ static void refuse_factors_left_out(const RecipeValue &model, const std::vector<
       continue;
     const std::string name = ((i < names.size()) && !names[i].empty()) ? names[i] : std::to_string(i + 1);
     if (factor.contains("evaluate_log_prior"))
-      stop("The factor " + name + " is a prior given by its log density alone. This method draws from the prior and has no weights, so it "
+      ilike::stop("The factor " + name + " is a prior given by its log density alone. This method draws from the prior and has no weights, so it "
            "would leave the factor out. Give it with a simulator, or use an algorithm with weights (SMC, or PF for a state-space model).");
-    stop("The factor " + name + " cannot be used by this method, which would leave it out of the likelihood: it uses only " + can_use + ".");
+    ilike::stop("The factor " + name + " cannot be used by this method, which would leave it out of the likelihood: it uses only " + can_use + ".");
   }
 }
 
@@ -2894,23 +2895,23 @@ std::vector<KalmanUpdater *> get_kalman_updaters(const RecipeValue &model,
                 lg.matrix_function,
                 lg.covariance_function));
           } else {
-            stop("linear_gaussian specificiation is invalid.");
+            ilike::stop("linear_gaussian specificiation is invalid.");
           }
         } else if (current_factor.contains(
                        "nonlinear_gaussian_data_covariance")) {
-          stop("Unscented Kalman filter not yet supported.");
+          ilike::stop("Unscented Kalman filter not yet supported.");
 
         }
       } else {
-        stop("Error in factors section of model file.");
+        ilike::stop("Error in factors section of model file.");
       }
     }
   } else {
-    stop("No factors found in model file.");
+    ilike::stop("No factors found in model file.");
   }
 
   if (updaters.size() == 0)
-    stop("Valid Kalman updater not found.");
+    ilike::stop("Valid Kalman updater not found.");
   refuse_factors_left_out(model, used, std::vector<size_t>(), "linear_gaussian(...) measurements");
   return updaters;
 }
@@ -2937,22 +2938,22 @@ KalmanPredictor *get_kalman_predictor(const RecipeValue &model,
           }
         } else if (current_factor.contains(
                        "nonlinear_gaussian_transition_covariance")) {
-          stop("Unscented Kalman filter not yet supported.");
+          ilike::stop("Unscented Kalman filter not yet supported.");
 
         }
       } else {
-        stop("Error in transition_models section of model file.");
+        ilike::stop("Error in transition_models section of model file.");
       }
     }
   } else {
-    stop("No transition_models found in model file.");
+    ilike::stop("No transition_models found in model file.");
   }
 
   for (size_t i = 0; i < model["transition_model"].size(); ++i)
     if (model["transition_model"][i].contains("sde"))
-      stop("The Kalman filter needs a linear Gaussian transition, transition x = linear_gaussian(...); here the state follows an sde(...). "
+      ilike::stop("The Kalman filter needs a linear Gaussian transition, transition x = linear_gaussian(...); here the state follows an sde(...). "
            "Use the particle filter or the ensemble Kalman filter, or, for a linear equation, write its exact transition as linear_gaussian(...).");
-  stop("The Kalman filter needs a linear Gaussian transition, transition x = linear_gaussian(...); this model's is of another kind.");
+  ilike::stop("The Kalman filter needs a linear Gaussian transition, transition x = linear_gaussian(...); this model's is of another kind.");
 }
 
 // (QM-6) early rejection in ensemble MCMC: a Gaussian data model whose noise
@@ -3005,7 +3006,7 @@ static std::vector<std::string> transition_declared_reads(const RecipeValue &mod
   }
   for (const std::string &name : reads)
     if (forbidden.count(name))
-      stop("a transition's reads = [...] may name only parameters, not the state (" + state_variable +
+      ilike::stop("a transition's reads = [...] may name only parameters, not the state (" + state_variable +
            ") or the time index's variables: " + name + " is one of them (its value changes within a filter run).");
   return reads;
 }
@@ -3025,16 +3026,16 @@ ProposalKernel *get_transition_proposal(const RecipeValue &model,
                 "linear_gaussian_transition_covariance")) {
           if (!current_factor.contains(
                   "linear_gaussian_transition_matrix")) {
-            stop("linear_gaussian must contain both matrix and covariance.");
+            ilike::stop("linear_gaussian must contain both matrix and covariance.");
           }
 
           if (!current_factor.contains("type")) {
-            stop("linear_gaussian must contain a type.");
+            ilike::stop("linear_gaussian must contain a type.");
           }
 
           if (!current_factor.contains(
                   "linear_gaussian_transition_variable")) {
-            stop("linear_gaussian must contain "
+            ilike::stop("linear_gaussian must contain "
                  "linear_gaussian_transition_variable.");
           }
 
@@ -3067,7 +3068,7 @@ ProposalKernel *get_transition_proposal(const RecipeValue &model,
                                                                  "linear_gaussian_transition_reads", (linear_gaussian_transition_variable_value).function_pointer<StringPtr>()()));
             proposal = kernel;
           } else {
-            stop("linear_gaussian_transition specificiation is invalid.");
+            ilike::stop("linear_gaussian_transition specificiation is invalid.");
           }
 
           attach_gaussian_vjps(proposal, current_factor); // (C375)
@@ -3078,17 +3079,17 @@ ProposalKernel *get_transition_proposal(const RecipeValue &model,
 
           if (!current_factor.contains(
                   "nonlinear_gaussian_transition_function")) {
-            stop("nonlinear_gaussian_transition must contain both function and "
+            ilike::stop("nonlinear_gaussian_transition must contain both function and "
                  "covariance.");
           }
 
           if (!current_factor.contains("type")) {
-            stop("nonlinear_gaussian_transition must contain a type.");
+            ilike::stop("nonlinear_gaussian_transition must contain a type.");
           }
 
           if (!current_factor.contains(
                   "nonlinear_gaussian_transition_variable")) {
-            stop("nonlinear_gaussian_transition must contain "
+            ilike::stop("nonlinear_gaussian_transition must contain "
                  "nonlinear_gaussian_transition_variable.");
           }
 
@@ -3118,7 +3119,7 @@ ProposalKernel *get_transition_proposal(const RecipeValue &model,
                                                                  "nonlinear_gaussian_transition_reads", (nonlinear_gaussian_transition_variable_value).function_pointer<StringPtr>()()));
             proposal = kernel;
           } else {
-            stop("nonlinear_gaussian_transition specificiation is invalid.");
+            ilike::stop("nonlinear_gaussian_transition specificiation is invalid.");
           }
 
           attach_gaussian_vjps(proposal, current_factor); // (C375)
@@ -3134,11 +3135,11 @@ ProposalKernel *get_transition_proposal(const RecipeValue &model,
                 current_transition_proposal.contains("variables")) {
               return make_builtin_symmetric_proposal(current_transition_proposal, BuiltinRole::TransitionProposal, model_parameters);
             } else {
-              stop("Missing information in transition model section of model "
+              ilike::stop("Missing information in transition model section of model "
                    "file.");
             }
           } else {
-            stop("Error in factors section of model file.");
+            ilike::stop("Error in factors section of model file.");
           }
         } else if (current_factor.contains(
                        "simulate_transition_proposal")) {
@@ -3158,14 +3159,14 @@ ProposalKernel *get_transition_proposal(const RecipeValue &model,
           }
         }
       } else {
-        stop("Error in transition_proposals section of model file.");
+        ilike::stop("Error in transition_proposals section of model file.");
       }
     }
   } else {
     return NULL;
   }
 
-  stop("No valid transition proposal found.");
+  ilike::stop("No valid transition proposal found.");
 }
 
 // one transition statement's kernel (the statement's entry of the recipe)
@@ -3202,7 +3203,7 @@ static ProposalKernel *make_transition_kernel(const RecipeValue &model,
           stiff = a.logical("stiff");
         }
         else
-          stop("scheme: the built-in " + a.builtin() + " is not built here (internal error).");
+          ilike::stop("scheme: the built-in " + a.builtin() + " is not built here (internal error).");
       }
       RecipeValue info = get_ssm_info(model, model_parameters);
       // (SD3) [y, u] ~ sde(…): the stacked variables, the observed ones
@@ -3272,7 +3273,7 @@ static ProposalKernel *make_transition_kernel(const RecipeValue &model,
     // a state with the values 1..K, its next value drawn from row x of P
     if (current_factor.contains("categorical_transition_matrix")) {
       if (!current_factor.contains("transition_variable"))
-        stop("categorical(matrix = P): the transition's variable is missing (internal error).");
+        ilike::stop("categorical(matrix = P): the transition's variable is missing (internal error).");
       CategoricalTransitionKernel *kernel = new CategoricalTransitionKernel(
           current_factor["transition_variable"].as_string(),
           current_factor["categorical_transition_matrix"].function_pointer<GetMatrixPtr>());
@@ -3318,17 +3319,17 @@ static ProposalKernel *make_transition_kernel(const RecipeValue &model,
 
       if (!current_factor.contains(
               "nonlinear_gaussian_transition_function")) {
-        stop("nonlinear_gaussian_transition must contain both function and "
+        ilike::stop("nonlinear_gaussian_transition must contain both function and "
              "covariance.");
       }
 
       if (!current_factor.contains("type")) {
-        stop("nonlinear_gaussian_transition must contain a type.");
+        ilike::stop("nonlinear_gaussian_transition must contain a type.");
       }
 
       if (!current_factor.contains(
               "nonlinear_gaussian_transition_variable")) {
-        stop("nonlinear_gaussian_transition must contain "
+        ilike::stop("nonlinear_gaussian_transition must contain "
              "nonlinear_gaussian_transition_variable.");
       }
 
@@ -3358,7 +3359,7 @@ static ProposalKernel *make_transition_kernel(const RecipeValue &model,
                                                              "nonlinear_gaussian_transition_reads", (nonlinear_gaussian_transition_variable_value).function_pointer<StringPtr>()()));
         proposal = kernel;
       } else {
-        stop("nonlinear_gaussian_transition specificiation is invalid.");
+        ilike::stop("nonlinear_gaussian_transition specificiation is invalid.");
       }
 
       attach_gaussian_vjps(proposal, current_factor); // (C375)
@@ -3372,11 +3373,11 @@ static ProposalKernel *make_transition_kernel(const RecipeValue &model,
             current_transition_model.contains("variables")) {
           return make_builtin_symmetric_proposal(current_transition_model, BuiltinRole::TransitionModel, model_parameters);
         } else {
-          stop("Missing information in transition model section of model "
+          ilike::stop("Missing information in transition model section of model "
                "file.");
         }
       } else {
-        stop("Error in factors section of model file.");
+        ilike::stop("Error in factors section of model file.");
       }
     } else if (current_factor.contains(
                    "simulate_transition_model")) {
@@ -3404,7 +3405,7 @@ static ProposalKernel *make_transition_kernel(const RecipeValue &model,
             (simulate_transition_model_value).function_pointer<SimulateNoParamsMCMCProposalPtr>());
       }
     }
-  stop("No valid transition model found.");
+  ilike::stop("No valid transition model found.");
 }
 
 // the transition model: one statement's kernel, or (dev/algorithms/state-space.md
@@ -3414,26 +3415,26 @@ static ProposalKernel *make_transition_kernel(const RecipeValue &model,
 ProposalKernel *get_transition_model(const RecipeValue &model,
                                      const RecipeValue &model_parameters) {
   if (!model.contains("transition_model"))
-    stop("No transition_models found in model file.");
+    ilike::stop("No transition_models found in model file.");
   RecipeValue factors = model["transition_model"];
   std::vector<ProposalKernel*> kernels;
   std::vector<std::string> variables;
   std::vector<std::vector<std::string>> given;
   for (size_t i = 0; i < factors.size(); ++i) {
     if (!(factors[i]).is_list())
-      stop("Error in transition_models section of model file.");
+      ilike::stop("Error in transition_models section of model file.");
     RecipeValue current_factor = factors[i];
     kernels.push_back(make_transition_kernel(model, model_parameters, current_factor));
     variables.push_back(current_factor.contains("transition_variable") ? current_factor["transition_variable"].as_string() : std::string());
     given.push_back(current_factor.contains("transition_given") ? current_factor["transition_given"].as_strings() : std::vector<std::string>());
   }
   if (kernels.empty())
-    stop("No valid transition model found.");
+    ilike::stop("No valid transition model found.");
   if (kernels.size() == 1)
     return kernels[0];
   for (const std::string &v : variables)
     if (v.empty())
-      stop("Several transition models need the variable of each (write the model in the ilike language).");
+      ilike::stop("Several transition models need the variable of each (write the model in the ilike language).");
   return new CompositeProposalKernel(kernels, variables, given);
 }
 
@@ -3445,14 +3446,14 @@ void get_gaussian_prior_moments(const RecipeValue &model, const RecipeValue &mod
       "theta ~ norm(mean, sd), mvnorm(mean, covariance), lnorm(meanlog, sdlog) or "
       "mvlnorm(meanlog, covlog), with arguments that do not depend on parameters.";
   if (!model.contains("factor"))
-    stop(requirement + " No prior was found.");
+    ilike::stop(requirement + " No prior was found.");
   RecipeValue factors = model["factor"];
   size_t number_found = 0;
   for (size_t i = 0; i < factors.size(); ++i) {
     RecipeValue current_factor = factors[i];
     if (current_factor.contains("evaluate_log_prior") ||
         current_factor.contains("simulate_prior"))
-      stop(requirement + " Factor " + std::to_string(i + 1) + " is a user-defined prior.");
+      ilike::stop(requirement + " Factor " + std::to_string(i + 1) + " is a user-defined prior.");
     if (!current_factor.contains("prior"))
       continue;
     RecipeValue current_prior = current_factor["prior"];
@@ -3477,45 +3478,45 @@ void get_gaussian_prior_moments(const RecipeValue &model, const RecipeValue &mod
       covariances[variable] = arguments.matrix("covlog");
       log_variables.push_back(variable);
     } else {
-      stop(requirement + " Factor " + std::to_string(i + 1) +
+      ilike::stop(requirement + " Factor " + std::to_string(i + 1) +
            " is a built-in prior of type " + type + ".");
     }
     number_found = number_found + 1;
   }
   if (number_found == 0)
-    stop(requirement + " No prior was found.");
+    ilike::stop(requirement + " No prior was found.");
 }
 
 RecipeValue get_prior_mean_and_covariance(const RecipeValue &model,
                                    const RecipeValue &model_parameters,
                                    const std::string &variable) {
   if (!model.contains("factor"))
-    stop(kf_prior_requirement + " No prior was found.");
+    ilike::stop(kf_prior_requirement + " No prior was found.");
 
   RecipeValue factors = model["factor"];
 
   for (size_t i = 0; i < factors.size(); ++i) {
 
     if (!(factors[i]).is_list())
-      stop("Error in factors section of model file.");
+      ilike::stop("Error in factors section of model file.");
 
     RecipeValue current_factor = factors[i];
 
     if (current_factor.contains("evaluate_log_prior") ||
         current_factor.contains("simulate_prior"))
-      stop(kf_prior_requirement + " Factor " + std::to_string(i + 1) +
+      ilike::stop(kf_prior_requirement + " Factor " + std::to_string(i + 1) +
            " is a user-defined prior.");
 
     if (!current_factor.contains("prior"))
       continue;
 
     if (!(current_factor["prior"]).is_list())
-      stop("Error in factors section of model file.");
+      ilike::stop("Error in factors section of model file.");
 
     RecipeValue current_prior = current_factor["prior"];
     if (!(current_prior.contains("type") &&
           current_prior.contains("variables")))
-      stop("Missing information for prior in model file.");
+      ilike::stop("Missing information for prior in model file.");
     // (ST1) the prior of one variable of a stacked state
     if (!variable.empty() && (current_prior["variables"].as_string() != variable))
       continue;
@@ -3539,14 +3540,14 @@ RecipeValue get_prior_mean_and_covariance(const RecipeValue &model,
           bind_builtin(current_prior, BuiltinRole::Prior, model_parameters);
       return RecipeValue::list({arguments.vector("mean"), arguments.matrix("cov")});
     } else {
-      stop(kf_prior_requirement + " Factor " + std::to_string(i + 1) +
+      ilike::stop(kf_prior_requirement + " Factor " + std::to_string(i + 1) +
            " is a built-in prior of type " + type + ".");
     }
   }
 
   if (!variable.empty())
-    stop(kf_prior_requirement + " No prior of " + variable + " was found.");
-  stop(kf_prior_requirement + " No prior was found.");
+    ilike::stop(kf_prior_requirement + " No prior of " + variable + " was found.");
+  ilike::stop(kf_prior_requirement + " No prior was found.");
 }
 
 // (dev/algorithms/state-space.md ST1) the Kalman filter of a state drawn by
@@ -3568,7 +3569,7 @@ void make_stacked_kalman(const RecipeValue &model, const RecipeValue &model_para
   for (size_t j = 0; j < transitions.size(); ++j) {
     RecipeValue entry = transitions[j];
     if (!entry.contains("transition_variable"))
-      stop("kf: several transition models need the variable of each (write the model in the ilike language).");
+      ilike::stop("kf: several transition models need the variable of each (write the model in the ilike language).");
     std::string name = entry["transition_variable"].as_string();
     RecipeValue prior = get_prior_mean_and_covariance(model, model_parameters, name);
     arma::colvec mean = prior[0];
@@ -3589,14 +3590,14 @@ void make_stacked_kalman(const RecipeValue &model, const RecipeValue &model_para
   auto position = [&](const std::string &name, const std::string &who) {
     auto found = std::find(names.begin(), names.end(), name);
     if (found == names.end())
-      stop("kf: " + who + " reads " + name + ", which is not a variable of the state.");
+      ilike::stop("kf: " + who + " reads " + name + ", which is not a variable of the state.");
     return size_t(found - names.begin());
   };
   std::vector<StackedTransitionPart> parts;
   for (size_t j = 0; j < transitions.size(); ++j) {
     RecipeValue entry = transitions[j];
     if (!is_linear_gaussian_transition_model(entry))
-      stop("kf: with several transition statements, each must be linear_gaussian(…); transition " + names[j] + " is not.");
+      ilike::stop("kf: with several transition statements, each must be linear_gaussian(…); transition " + names[j] + " is not.");
     LinearGaussianSpec lg = get_linear_gaussian_transition_model(entry, model_parameters, true);
     StackedTransitionPart part;
     part.variable = names[j];
@@ -3629,7 +3630,7 @@ void make_stacked_kalman(const RecipeValue &model, const RecipeValue &model_para
   for (KalmanUpdater *updater : updaters) {
     ExactKalmanUpdater *exact = dynamic_cast<ExactKalmanUpdater*>(updater);
     if (exact == NULL)
-      stop("kf: with several transition statements, each measurement must be linear_gaussian(…).");
+      ilike::stop("kf: with several transition statements, each measurement must be linear_gaussian(…).");
     std::vector<std::pair<size_t, size_t>> blocks;
     for (const std::string &v : split(updater->get_state_variable(), ';')) {
       size_t k = position(v, "the measurement of " + updater->get_measurement_variable());
@@ -3667,7 +3668,7 @@ get_measurement_covariance_estimators(
 
     for (size_t i = 0; i < indices_to_use.size(); ++i) {
       if (indices_to_use[i] >= factors.length()) {
-        stop("Error in enk_likelihood_index: index does not index a specified "
+        ilike::stop("Error in enk_likelihood_index: index does not index a specified "
              "factor.");
       }
 
@@ -3681,7 +3682,7 @@ get_measurement_covariance_estimators(
               (simulate_data_model_value).function_pointer<SimulateModelPtr>();
 
           if (!current_factor.contains("data_variable")) {
-            stop("simulator-based model must be associated with a "
+            ilike::stop("simulator-based model must be associated with a "
                  "data_variable.");
           }
 
@@ -3762,7 +3763,7 @@ get_measurement_covariance_estimators(
                       lg.variable,
                       state_variable_names);
             } else {
-              stop("linear_gaussian_data specificiation is invalid.");
+              ilike::stop("linear_gaussian_data specificiation is invalid.");
             }
           } else {
 
@@ -3783,7 +3784,7 @@ get_measurement_covariance_estimators(
                       lg.variable,
                       state_variable_names);
             } else {
-              stop("linear_gaussian_data specificiation is invalid.");
+              ilike::stop("linear_gaussian_data specificiation is invalid.");
             }
           }
 
@@ -3794,12 +3795,12 @@ get_measurement_covariance_estimators(
                        "nonlinear_gaussian_data_covariance")) {
           if (!current_factor.contains(
                   "nonlinear_gaussian_data_function")) {
-            stop("nonlinear_gaussian_data must contain both function and "
+            ilike::stop("nonlinear_gaussian_data must contain both function and "
                  "covariance.");
           }
 
           if (!current_factor.contains("type")) {
-            stop("nonlinear_gaussian_data must contain a type.");
+            ilike::stop("nonlinear_gaussian_data must contain a type.");
           }
 
           RecipeValue nonlinear_gaussian_data_function_value =
@@ -3847,7 +3848,7 @@ get_measurement_covariance_estimators(
                       (nonlinear_gaussian_data_covariance_value).function_pointer<GetMatrixPtr>(),
                       (nonlinear_gaussian_data_variable_value).function_pointer<StringPtr>()());
             } else {
-              stop("nonlinear_gaussian_data specificiation is invalid.");
+              ilike::stop("nonlinear_gaussian_data specificiation is invalid.");
             }
           } else {
 
@@ -3868,7 +3869,7 @@ get_measurement_covariance_estimators(
                       (nonlinear_gaussian_data_covariance_value).function_pointer<GetMatrixPtr>(),
                       (nonlinear_gaussian_data_variable_value).function_pointer<StringPtr>()());
             } else {
-              stop("nonlinear_gaussian_data specificiation is invalid.");
+              ilike::stop("nonlinear_gaussian_data specificiation is invalid.");
             }
           }
 
@@ -3884,7 +3885,7 @@ get_measurement_covariance_estimators(
   // The update moves the ensemble by a gain computed from the measurements:
   // with none there is no gain to compute (it was read through a null pointer)
   if (measurement_covariance_estimators.empty())
-    stop("An ensemble Kalman method (IENKI, EnKF, enkf(...)) needs a likelihood it can predict measurements from: a factor "
+    ilike::stop("An ensemble Kalman method (IENKI, EnKF, enkf(...)) needs a likelihood it can predict measurements from: a factor "
          "linear_gaussian(...) or nonlinear_gaussian(...), or one with a simulator, sbi(..., simulate = ...). This model has none. "
          "A data statement such as y ~ norm(theta, 1) is not used by these methods: write it as "
          "factor f = linear_gaussian(y, theta, 1, 1) (data, state, matrix, covariance).");
@@ -4004,10 +4005,10 @@ SMCPath *make_smc_path(RandomNumberGenerator *rng, size_t *seed, Data *data,
                        double resampling, size_t waste_free, bool symmetric, const RecipeValue &target)
 {
   if (!model.contains("unnormalised_engines") || !model["unnormalised_engines"].contains(x))
-    stop(x + " ~ unnormalised(…) { … }: its inner model was not prepared (compile the file with ilike::compile).");
+    ilike::stop(x + " ~ unnormalised(…) { … }: its inner model was not prepared (compile the file with ilike::compile).");
   const RecipeValue &engine = model["unnormalised_engines"][x];
   if (!engine.contains("model"))
-    stop(x + " ~ unnormalised(…) { … }: its inner model was not prepared (compile the file with ilike::compile).");
+    ilike::stop(x + " ~ unnormalised(…) { … }: its inner model was not prepared (compile the file with ilike::compile).");
   RecipeValue inner = engine["model"];
   std::vector<std::string> normaliser;
   if (engine.contains("normaliser") && !engine["normaliser"].is_null())
@@ -4302,7 +4303,7 @@ LikelihoodEstimator *at_held_power(const RecipeValue &model, size_t number, Like
 void refuse_held_sequence(const RecipeValue &model, const std::string &who)
 {
   if (model.contains("ilike_held_sequence") && !model["ilike_held_sequence"].is_null() && model["ilike_held_sequence"].contains("refused"))
-    stop(who + " is not available " + model["ilike_held_sequence"]["refused"].as_string() +
+    ilike::stop(who + " is not available " + model["ilike_held_sequence"]["refused"].as_string() +
          ": its sampler cannot follow those targets yet, and the move would not leave them invariant.");
 }
 

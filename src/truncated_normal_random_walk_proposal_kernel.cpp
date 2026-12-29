@@ -1,4 +1,5 @@
 #include "truncated_normal_random_walk_proposal_kernel.h"
+#include "hooks.h"
 #include "truncated_normal_distribution_factor.h"
 
 namespace ilike
@@ -18,7 +19,7 @@ TruncatedNormalRandomWalkProposalKernel::TruncatedNormalRandomWalkProposalKernel
 :ProposalKernel(), variable(variable_in), sd(sd_in), lower(lower_in), upper(upper_in)
 {
   if (!(sd_in > 0.0) || !(lower_in < upper_in))
-    Rcpp::stop("ilike::tnorm_rw: the standard deviation must be positive and lower < upper.");
+    ilike::stop("ilike::tnorm_rw: the standard deviation must be positive and lower < upper.");
 }
 
 TruncatedNormalRandomWalkProposalKernel::TruncatedNormalRandomWalkProposalKernel(const TruncatedNormalRandomWalkProposalKernel &another)
@@ -60,7 +61,7 @@ double TruncatedNormalRandomWalkProposalKernel::specific_evaluate_kernel(const P
   arma::colvec x = proposed_particle.get_transformed_parameters(this).get_colvec(this->variable);
   arma::colvec centre = old_particle.get_transformed_parameters(this).get_colvec(this->variable);
   if (x.n_elem != centre.n_elem)
-    Rcpp::stop("ilike::tnorm_rw: the two points' blocks differ in size.");
+    ilike::stop("ilike::tnorm_rw: the two points' blocks differ in size.");
   double output = 0.0;
   for (arma::uword k = 0; k < x.n_elem; ++k)
     output = output + log_truncated_normal(x[k], centre[k], this->sd, this->lower, this->upper);
@@ -116,14 +117,14 @@ arma::mat TruncatedNormalRandomWalkProposalKernel::specific_gradient_of_log(cons
                                                                             const Particle &proposed_particle,
                                                                             const Particle &old_particle)
 {
-  Rcpp::stop("ilike::tnorm_rw: the gradient of the proposal's log density is not available.");
+  ilike::stop("ilike::tnorm_rw: the gradient of the proposal's log density is not available.");
 }
 
 arma::mat TruncatedNormalRandomWalkProposalKernel::specific_subsample_gradient_of_log(const std::string &variable_in,
                                                                                       const Particle &proposed_particle,
                                                                                       const Particle &old_particle)
 {
-  Rcpp::stop("ilike::tnorm_rw: the gradient of the proposal's log density is not available.");
+  ilike::stop("ilike::tnorm_rw: the gradient of the proposal's log density is not available.");
 }
 
 void TruncatedNormalRandomWalkProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

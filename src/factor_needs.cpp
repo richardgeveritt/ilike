@@ -1,4 +1,5 @@
 #include <RcppArmadillo.h>
+#include "hooks.h"
 #include <algorithm>
 #include "factor_needs.h"
 #include "mcmc.h"
@@ -131,15 +132,15 @@ void check_factors(const std::vector<MCMC*> &moves, const std::vector<std::vecto
   if (problems.empty())
   {
     for (const std::string &warning : warnings)
-      Rcpp::warning("%s", warning);
+      ilike::warning(warning);
     return;
   }
   if (problems.size() == 1)
-    Rcpp::stop(problems[0]);
+    ilike::stop(problems[0]);
   std::string all = "Some moves do not suit the model's factors:";
   for (const std::string &problem : problems)
     all += "\n- " + problem;
-  Rcpp::stop(all);
+  ilike::stop(all);
 }
 
 }

@@ -1102,8 +1102,10 @@ static const R_CallMethodDef CallEntries[] = {
 };
 
 void ilike_record_main_thread(DllInfo* dll);
+void ilike_install_r_hooks(DllInfo* dll);
 RcppExport void R_init_ilike(DllInfo *dll) {
     R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);
     R_useDynamicSymbols(dll, FALSE);
     ilike_record_main_thread(dll);
+    ilike_install_r_hooks(dll);
 }

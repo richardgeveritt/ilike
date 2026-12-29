@@ -1,4 +1,5 @@
 #include "dc_likelihood_estimator.h"
+#include "hooks.h"
 #include "dc_smc.h"
 
 namespace ilike
@@ -193,17 +194,17 @@ void DCLikelihoodEstimatorOutput::evaluate_smcadaptive_part_given_smcfixed(const
 
 void DCLikelihoodEstimatorOutput::subsample_simulate(const Parameters &parameters)
 {
-  Rcpp::stop("integrate … with smc(…, tree = …): subsampling is not available.");
+  ilike::stop("integrate … with smc(…, tree = …): subsampling is not available.");
 }
 
 void DCLikelihoodEstimatorOutput::subsample_evaluate_smcfixed_part(const Parameters &parameters)
 {
-  Rcpp::stop("integrate … with smc(…, tree = …): subsampling is not available.");
+  ilike::stop("integrate … with smc(…, tree = …): subsampling is not available.");
 }
 
 void DCLikelihoodEstimatorOutput::subsample_evaluate_smcadaptive_part_given_smcfixed(const Parameters &parameters)
 {
-  Rcpp::stop("integrate … with smc(…, tree = …): subsampling is not available.");
+  ilike::stop("integrate … with smc(…, tree = …): subsampling is not available.");
 }
 
 LikelihoodEstimator* DCLikelihoodEstimatorOutput::get_likelihood_estimator() const
@@ -213,12 +214,12 @@ LikelihoodEstimator* DCLikelihoodEstimatorOutput::get_likelihood_estimator() con
 
 arma::mat DCLikelihoodEstimatorOutput::get_gradient_of_log(const std::string &variable, const Parameters &x)
 {
-  Rcpp::stop("integrate … with smc(…, tree = …): the estimate has no gradient; use moves without gradients (e.g. metropolis).");
+  ilike::stop("integrate … with smc(…, tree = …): the estimate has no gradient; use moves without gradients (e.g. metropolis).");
 }
 
 arma::mat DCLikelihoodEstimatorOutput::subsample_get_gradient_of_log(const std::string &variable, const Parameters &x)
 {
-  Rcpp::stop("integrate … with smc(…, tree = …): the estimate has no gradient; use moves without gradients (e.g. metropolis).");
+  ilike::stop("integrate … with smc(…, tree = …): the estimate has no gradient; use moves without gradients (e.g. metropolis).");
 }
 
 void DCLikelihoodEstimatorOutput::print(std::ostream &os) const

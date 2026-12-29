@@ -1,4 +1,5 @@
 #include "transformed_proposal_kernel.h"
+#include "hooks.h"
 #include "mcmc_adaptor.h"
 #include "likelihood_estimator_output.h"
 #include "likelihood_estimator.h"
@@ -67,7 +68,7 @@ void TransformedProposalKernel::make_copy(const TransformedProposalKernel &anoth
 double TransformedProposalKernel::specific_evaluate_kernel(const Particle &proposed_particle,
                                                            const Particle &old_particle) const
 {
-  Rcpp::stop("TransformedProposalKernel::specific_evaluate_kernel - option for distribution_on_transformed_space not written yet.");
+  ilike::stop("TransformedProposalKernel::specific_evaluate_kernel - option for distribution_on_transformed_space not written yet.");
   
   if (this->distribution_on_transformed_space==true)
   {
@@ -81,7 +82,7 @@ double TransformedProposalKernel::specific_evaluate_kernel(const Particle &propo
 double TransformedProposalKernel::specific_subsample_evaluate_kernel(const Particle &proposed_particle,
                                                                      const Particle &old_particle) const
 {
-  Rcpp::stop("TransformedProposalKernel::specific_subsample_evaluate_kernel - option for distribution_on_transformed_space not written yet.");
+  ilike::stop("TransformedProposalKernel::specific_subsample_evaluate_kernel - option for distribution_on_transformed_space not written yet.");
   
   if (this->distribution_on_transformed_space==true)
   {
@@ -136,14 +137,14 @@ arma::mat TransformedProposalKernel::specific_gradient_of_log(const std::string 
                                                               const Particle &proposed_particle,
                                                               const Particle &old_particle)
 {
-  Rcpp::stop("TransformedProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("TransformedProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 arma::mat TransformedProposalKernel::specific_subsample_gradient_of_log(const std::string &variable,
                                                                         const Particle &proposed_particle,
                                                                         const Particle &old_particle)
 {
-  Rcpp::stop("TransformedProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("TransformedProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 void TransformedProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

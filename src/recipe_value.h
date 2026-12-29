@@ -2,6 +2,7 @@
 #define RECIPE_VALUE_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 
 #include <initializer_list>
 #include <memory>
@@ -146,7 +147,7 @@ public:
   {
     const FunctionReference &reference = this->as_function();
     if (reference.pointer == nullptr)
-      Rcpp::stop("Recipe: the function " + reference.name + " has not been compiled.");
+      ilike::stop("Recipe: the function " + reference.name + " has not been compiled.");
     return *static_cast<const FunctionPointer*>(reference.pointer);
   }
 

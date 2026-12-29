@@ -2,6 +2,7 @@
 #define MEASUREMENTCOVARIANCEESTIMATOR_H
 
 #include <memory>
+#include "hooks.h"
 #include <RcppArmadillo.h>
 using namespace Rcpp;
 
@@ -86,8 +87,8 @@ public:
   // drawn with the move (from this estimator's generator, in the order the
   // outputs' simulate draws it)
   virtual bool supports_compact_members() const { return false; }
-  virtual arma::colvec compact_measurement_state(const Parameters &parameters) { Rcpp::stop("MeasurementCovarianceEstimator::compact_measurement_state - not available."); }
-  virtual arma::colvec compact_noise() { Rcpp::stop("MeasurementCovarianceEstimator::compact_noise - not available."); }
+  virtual arma::colvec compact_measurement_state(const Parameters &parameters) { ilike::stop("MeasurementCovarianceEstimator::compact_measurement_state - not available."); }
+  virtual arma::colvec compact_noise() { ilike::stop("MeasurementCovarianceEstimator::compact_noise - not available."); }
   // (C281) a member's predicted measurement and noise for these parameters,
   // drawn as its output's simulate draws them (by default: the two
   // functions above, in that order); and its shift terms from them, as its
@@ -111,7 +112,7 @@ public:
   virtual double ensemble_likelihood_ratio(const arma::colvec &measurement_state,
                                            double inverse_incremental_temperature,
                                            const arma::mat &inv_sigma_precomp,
-                                           double log_det_precomp) const { Rcpp::stop("MeasurementCovarianceEstimator::ensemble_likelihood_ratio - not available."); }
+                                           double log_det_precomp) const { ilike::stop("MeasurementCovarianceEstimator::ensemble_likelihood_ratio - not available."); }
   
   MeasurementCovarianceEstimatorOutput* initialise();
   MeasurementCovarianceEstimatorOutput* initialise(const Parameters &conditioned_on_parameters);
@@ -158,7 +159,7 @@ public:
   // (C2510) the matrix H of a predicted measurement H x, for the square-root
   // update with several measurement factors at once
   virtual arma::mat get_measurement_matrix() const
-  { Rcpp::stop("shifter = sqrt needs every likelihood to be linear_gaussian."); }
+  { ilike::stop("shifter = sqrt needs every likelihood to be linear_gaussian."); }
   
   virtual void change_data()=0;
   virtual void change_data(std::shared_ptr<Data> new_data)=0;

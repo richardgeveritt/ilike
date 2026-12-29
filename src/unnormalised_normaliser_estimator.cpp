@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include "unnormalised_normaliser_estimator.h"
 #include "unnormalised_normaliser_estimator_output.h"
 #include "particles.h"
@@ -205,7 +206,7 @@ size_t UnnormalisedNormaliserEstimator::active_replicates(const Parameters &para
   double whole = parameters[this->tempering_variable][0] * double(this->replicates);
   double k = std::round(whole);
   if (std::abs(whole - k) > 1e-8)
-    Rcpp::stop("normaliser = sav(…) with replicates under data tempering: the sequence must add whole replicates (data(…, anneal = false) "
+    ilike::stop("normaliser = sav(…) with replicates under data tempering: the sequence must add whole replicates (data(…, anneal = false) "
                "with a schedule of multiples of 1/replicates); the estimate of a fraction of a replicate's normalising constant is not available.");
   return std::min(size_t(std::max(k, 0.0)), this->replicates);
 }
@@ -242,14 +243,14 @@ void UnnormalisedNormaliserEstimator::smc_adapt(const Particles &generation)
   std::vector<size_t> offsets;
   arma::mat points = population_points(generation, names, offsets);
   if (points.n_rows == 0)
-    Rcpp::stop("sav(at = adaptive): the generation has no particles to take theta_hat from.");
+    ilike::stop("sav(at = adaptive): the generation has no particles to take theta_hat from.");
   arma::colvec weights;
   if (!population_weights(generation, points.n_rows, weights))
-    Rcpp::stop("sav(at = adaptive): the generation's weights are not usable (all zero), so theta_hat cannot be set.");
+    ilike::stop("sav(at = adaptive): the generation's weights are not usable (all zero), so theta_hat cannot be set.");
   for (size_t j = 0; j < this->normaliser.size(); ++j)
   {
     if ((j + 1 < offsets.size()) && (offsets[j + 1] - offsets[j] != 1))
-      Rcpp::stop("sav(at = adaptive): " + this->normaliser[j] + " is not a scalar; each parameter of the normalising constant is a scalar for now.");
+      ilike::stop("sav(at = adaptive): " + this->normaliser[j] + " is not a scalar; each parameter of the normalising constant is a scalar for now.");
     this->at[j] = arma::dot(weights, points.col(offsets[j]));
   }
   this->at_set = true;
@@ -337,7 +338,7 @@ arma::rowvec UnnormalisedNormaliserEstimator::constant_of(const Parameters &para
   {
     const arma::mat value = parameters[this->normaliser[j]];
     if (value.n_elem != 1)
-      Rcpp::stop("sav(…, path = …): " + this->normaliser[j] + " is not a scalar; each parameter of the normalising constant is a scalar for now.");
+      ilike::stop("sav(…, path = …): " + this->normaliser[j] + " is not a scalar; each parameter of the normalising constant is a scalar for now.");
     values[j] = value(0);
   }
   return values;
@@ -357,7 +358,7 @@ Parameters UnnormalisedNormaliserEstimator::with_constant(const Parameters &para
 arma::rowvec UnnormalisedNormaliserEstimator::statistic(const arma::mat &field, const Parameters &parameters) const
 {
   if (this->potential == NULL)
-    Rcpp::stop("sav(…, path = …) needs the log density of the field (its potential), which this distribution does not give.");
+    ilike::stop("sav(…, path = …) needs the log density of the field (its potential), which this distribution does not give.");
   const size_t d = this->normaliser.size();
   arma::rowvec values(d, arma::fill::zeros);
   const double base = this->potential(field, this->with_constant(parameters, values), *this->current_data);
@@ -379,7 +380,7 @@ arma::rowvec UnnormalisedNormaliserEstimator::statistic(const arma::mat &field, 
         values[k] += 1.0;
         double value = this->potential(field, this->with_constant(parameters, values), *this->current_data) - base;
         if (!close(value, S[j] + S[k]))
-          Rcpp::stop("sav(…, path = …): the log density of " + this->variable + " is not linear in the parameters of its normalising constant (" +
+          ilike::stop("sav(…, path = …): the log density of " + this->variable + " is not linear in the parameters of its normalising constant (" +
                      this->normaliser[j] + (j == k ? "" : ", " + this->normaliser[k]) + "), so the path estimate, which uses its sufficient "
                      "statistic, does not apply; write the distribution in its natural parameters (e.g. ising(beta, …), not ising(exp(b), …)).");
       }
@@ -404,9 +405,9 @@ double UnnormalisedNormaliserEstimator::path_log_estimate(const Parameters &para
 double UnnormalisedNormaliserEstimator::path_log_estimate(const Parameters &parameters, int &node, double &first, arma::rowvec *own_statistic) const
 {
   if (this->points != 1)
-    Rcpp::stop("sav(…, path = …) uses one draw per point (points = 1).");
+    ilike::stop("sav(…, path = …) uses one draw per point (points = 1).");
   if (!this->tempering_variable.empty())
-    Rcpp::stop("sav(…, path = …) under data tempering is not written yet.");
+    ilike::stop("sav(…, path = …) under data tempering is not written yet.");
   node = -1;
   first = -arma::datum::inf;
   arma::mat field = this->draw(parameters);
@@ -455,7 +456,7 @@ double UnnormalisedNormaliserEstimator::path_tail(int n, const Parameters &param
         Parameters at_node = this->with_constant(parameters, here);
         arma::mat node_field = this->draw(at_node);
         if (node_field.has_nan())
-          Rcpp::stop("sav(…, path = …): a draw at a point of the cache failed.");
+          ilike::stop("sav(…, path = …): a draw at a point of the cache failed.");
         found = this->fresh_statistics.insert(std::make_pair(n, this->statistic(node_field, at_node))).first;
       }
       statistics = found->second;
@@ -494,7 +495,7 @@ void UnnormalisedNormaliserEstimator::set_path_cache(const arma::mat &points_in,
 {
   const size_t d = this->normaliser.size();
   if ((points_in.n_cols != d) || (root.n_elem != d) || (V.n_rows != d) || (V.n_cols != d))
-    Rcpp::stop("path cache: points, root and V must have one column per parameter of the normalising constant.");
+    ilike::stop("path cache: points, root and V must have one column per parameter of the normalising constant.");
   this->at = arma::conv_to<std::vector<double>>::from(root);
   this->at_set = true;
   this->cache_points = points_in;
@@ -523,7 +524,7 @@ void UnnormalisedNormaliserEstimator::set_roulette(double continue_in, double sc
 void UnnormalisedNormaliserEstimator::set_block_poisson(size_t blocks_in, double mean_in, double lower_in, bool correlated_in)
 {
   if (this->replicates > 1)
-    Rcpp::stop("debias = block_poisson(…) with replicates is not available yet.");
+    ilike::stop("debias = block_poisson(…) with replicates is not available yet.");
   this->block_poisson = true;
   this->block_poisson_blocks = std::max(blocks_in, size_t(1));
   this->block_poisson_mean = mean_in;
@@ -783,7 +784,7 @@ FieldPath UnnormalisedNormaliserEstimator::path() const
 Parameters UnnormalisedNormaliserEstimator::at_parameters() const
 {
   if (!this->at_set)
-    Rcpp::stop("normaliser = sav(…, at = adaptive): theta_hat is set from the particles at each step of SMC_marginal (or of "
+    ilike::stop("normaliser = sav(…, at = adaptive): theta_hat is set from the particles at each step of SMC_marginal (or of "
                "SMC_with_MCMC, with path = nodes(…)), so this factor can only be used there; elsewhere give at = a value.");
   Parameters end;
   for (size_t j = 0; j < this->normaliser.size(); ++j)

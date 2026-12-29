@@ -2,6 +2,7 @@
 #define LIKELIHOODESTIMATOROUTPUT_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 using namespace Rcpp;
 
 #include <vector>
@@ -127,7 +128,7 @@ public:
                                                const std::string &variable2,
                                                const Parameters &x)
   {
-    Rcpp::stop("Second derivatives (a Hessian, needed by metric = hessian) are not available for one of the move's factors.");
+    ilike::stop("Second derivatives (a Hessian, needed by metric = hessian) are not available for one of the move's factors.");
   }
 
   // the Hessian of the variables stacked (each column-major, in the order
@@ -150,7 +151,7 @@ public:
       {
         arma::mat block = this->get_second_gradient_of_log(variables[k], variables[l], x);
         if ((block.n_rows != sizes[k]) || (block.n_cols != sizes[l]))
-          Rcpp::stop("The second derivatives of a factor with respect to " + variables[k] + " and " + variables[l] +
+          ilike::stop("The second derivatives of a factor with respect to " + variables[k] + " and " + variables[l] +
                      " are a " + std::to_string(block.n_rows) + " x " + std::to_string(block.n_cols) + " matrix; expected " +
                      std::to_string(sizes[k]) + " x " + std::to_string(sizes[l]) + " (one row per element of the first, one column per element of the second).");
         hessian.submat(offsets[k], offsets[l], offsets[k] + sizes[k] - 1, offsets[l] + sizes[l] - 1) = block;
@@ -369,7 +370,7 @@ protected:
   virtual double smcadaptive_from_summary(const double *values,
                                           const Parameters &parameters) const
   {
-    Rcpp::stop("LikelihoodEstimatorOutput::smcadaptive_from_summary: not available for this output.");
+    ilike::stop("LikelihoodEstimatorOutput::smcadaptive_from_summary: not available for this output.");
   }
 
   // smcadaptive_from_summary for n points whose summaries are `stride`
@@ -393,7 +394,7 @@ protected:
   virtual void restore_from_summary(const double *values,
                                     const Parameters &parameters)
   {
-    Rcpp::stop("LikelihoodEstimatorOutput::restore_from_summary: not available for this output.");
+    ilike::stop("LikelihoodEstimatorOutput::restore_from_summary: not available for this output.");
   }
 
   // Make this output belong to `estimator` (an estimator equal to its own,
@@ -406,7 +407,7 @@ protected:
                                     const std::string &index,
                                     const double *values)
   {
-    Rcpp::stop("LikelihoodEstimatorOutput::write_compact_values: this output has no compact record.");
+    ilike::stop("LikelihoodEstimatorOutput::write_compact_values: this output has no compact record.");
   }
   
   void make_copy(const LikelihoodEstimatorOutput &another);

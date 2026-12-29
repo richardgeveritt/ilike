@@ -1,4 +1,5 @@
 #include "smc_estimator_record.h"
+#include "hooks.h"
 #include "move_output.h"
 #include "vector_factor_variables.h"
 #include "level_set_likelihood_estimator.h"
@@ -59,7 +60,7 @@ void NestedSamplingRecord::after_weighting(const Particles &generation, double p
                                            const Parameters &previous_schedule, const Parameters &schedule)
 {
   if (generation.is_flat())
-    Rcpp::stop("nested_sampling: a flat generation (please report this).");
+    ilike::stop("nested_sampling: a flat generation (please report this).");
   this->step = this->step + 1;
   const arma::mat* level = schedule.find_vector(this->level_variable);
   this->levels.push_back((level != NULL) ? (*level)(0) : arma::datum::nan);
@@ -91,7 +92,7 @@ void NestedSamplingRecord::after_weighting(const Particles &generation, double p
 void NestedSamplingRecord::at_end(const Particles &generation, bool moved, double log_normalising_constant)
 {
   if (generation.is_flat())
-    Rcpp::stop("nested_sampling: a flat generation (please report this).");
+    ilike::stop("nested_sampling: a flat generation (please report this).");
   this->step = this->step + 1;
   const size_t N = generation.size();
   // the final generation's normalised weights
@@ -118,7 +119,7 @@ void PathSamplingRecord::after_weighting(const Particles &generation, double pre
                                          const Parameters &previous_schedule, const Parameters &schedule)
 {
   if (generation.is_flat())
-    Rcpp::stop("estimator = path: a flat generation (please report this).");
+    ilike::stop("estimator = path: a flat generation (please report this).");
   const size_t N = generation.size();
   if (N == 0)
     return;
@@ -133,7 +134,7 @@ void PathSamplingRecord::after_weighting(const Particles &generation, double pre
   const Particle &first = generation[0]->back();
   const VectorFactorVariables* first_factors = dynamic_cast<const VectorFactorVariables*>(first.factor_variables.get());
   if (first_factors == NULL)
-    Rcpp::stop("estimator = path: the particles have no factors.");
+    ilike::stop("estimator = path: the particles have no factors.");
   std::vector<size_t> positions;
   std::vector<double> dp, p_old;
   // (merge keeps its own values first: the schedules' must win)
@@ -157,7 +158,7 @@ void PathSamplingRecord::after_weighting(const Particles &generation, double pre
   if (this->corrected)
     for (double d : dp)
       if (std::abs(d - dp[0]) > 1e-12*std::max(1.0, std::abs(dp[0])))
-        Rcpp::stop("estimator = corrected_path: the annealed factors' powers change by different amounts; use estimator = path.");
+        ilike::stop("estimator = corrected_path: the annealed factors' powers change by different amounts; use estimator = path.");
   // each factor's l at each particle
   arma::mat l(N, positions.size());
   for (size_t i = 0; i < N; ++i)
@@ -212,7 +213,7 @@ void PathSamplingRecord::after_weighting(const Particles &generation, double pre
         log_old = log_old - log_z0;
       }
       else
-        Rcpp::stop("estimator = path: every first particle has density zero under the target at the first value of the schedule.");
+        ilike::stop("estimator = path: every first particle has density zero under the target at the first value of the schedule.");
     }
   }
   const arma::colvec w_old = arma::exp(log_old), w_new = arma::exp(log_new);

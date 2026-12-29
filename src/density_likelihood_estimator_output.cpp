@@ -1,4 +1,5 @@
 #include <mutex>
+#include "hooks.h"
 #include "density_likelihood_estimator_output.h"
 #include "gaussian_density_estimator.h"
 #include "density_likelihood_estimator.h"
@@ -116,7 +117,7 @@ void DensityLikelihoodEstimatorOutput::make_copy(const DensityLikelihoodEstimato
 void DensityLikelihoodEstimatorOutput::simulate()
 {
   if (this->estimator->block_poisson)
-    Rcpp::stop("debias = block_poisson(…): the estimate is made at given parameters.");
+    ilike::stop("debias = block_poisson(…): the estimate is made at given parameters.");
   this->begin_draw(this->estimator->get_seed_pointer()); // (C2)
   this->estimator->the_worker->simulate(this);
   this->end_draw(this->estimator->get_seed_pointer());
@@ -177,7 +178,7 @@ void DensityLikelihoodEstimatorOutput::draw_rows_in(const Parameters &parameters
   const ScoringRuleDensityEstimator* estimator = dynamic_cast<const ScoringRuleDensityEstimator*>(this->estimator->density_estimator.get());
   const ForecastSimulator* forecast = dynamic_cast<const ForecastSimulator*>(this->estimator->proposal.get());
   if ((rule == NULL) || (estimator == NULL) || (forecast == NULL))
-    Rcpp::stop("a forecast drawn when its row enters: the estimator is not a prequential scoring rule.");
+    ilike::stop("a forecast drawn when its row enters: the estimator is not a prequential scoring rule.");
   std::vector<char> &drawn = this->rows_drawn->drawn;
   const arma::uword terms = drawn.size();
   const size_t k = (rule->active_terms < 0) ? size_t(terms) : std::min(size_t(rule->active_terms), size_t(terms));
@@ -208,7 +209,7 @@ void DensityLikelihoodEstimatorOutput::draw_row(arma::uword t, const Parameters 
   // (generalised-bayes.md RL1) term t's row of the data: from `from` on, or the t-th listed by rows = r
   const std::vector<arma::uword> rows = forecast->rows_forecast();
   if ((t >= rows.size()) || (rows.size() != terms))
-    Rcpp::stop("a forecast drawn when its row enters: the rows scored have changed since the forecasts began.");
+    ilike::stop("a forecast drawn when its row enters: the rows scored have changed since the forecasts began.");
   const arma::uword data_row = rows[t];
   for (arma::uword j = 0; j < m; ++j)
   {
@@ -222,7 +223,7 @@ void DensityLikelihoodEstimatorOutput::draw_row(arma::uword t, const Parameters 
       row_noise.set_size(m, u.n_elem);
     }
     if ((row.n_elem != values.n_cols) || (u.n_elem != row_noise.n_cols))
-      Rcpp::stop("a forecast drawn when its row enters: row " + std::to_string(data_row) +
+      ilike::stop("a forecast drawn when its row enters: row " + std::to_string(data_row) +
                  "'s forecasts differ in size between simulations.");
     values.row(j) = row;
     if (u.n_elem > 0)
@@ -266,7 +267,7 @@ void DensityLikelihoodEstimatorOutput::restore_row_seed(uint64_t seed, const arm
       const std::string &name = this->estimator->gradient_record_variables[v];
       const arma::mat &value = parameters[name];
       if (value.n_elem != this->estimator->gradient_record_sizes[v])
-        Rcpp::stop("continue_SMC: the stored gradient of " + name + " has " + std::to_string(this->estimator->gradient_record_sizes[v]) +
+        ilike::stop("continue_SMC: the stored gradient of " + name + " has " + std::to_string(this->estimator->gradient_record_sizes[v]) +
                    " elements, and the parameter " + std::to_string(value.n_elem) + ".");
       arma::mat part = stored_gradient.subvec(at, at + value.n_elem - 1);
       part.reshape(value.n_rows, value.n_cols);
@@ -428,7 +429,7 @@ arma::mat DensityLikelihoodEstimatorOutput::get_gradient_of_log(const std::strin
   // exact gradient of its estimate, by the chain rule through h (the
   // simulations and their noise are this output's, made at x)
   if (this->estimator->block_poisson)
-    Rcpp::stop("debias = block_poisson(…): gradients of the debiased estimate are not available.");
+    ilike::stop("debias = block_poisson(…): gradients of the debiased estimate are not available.");
   this->set_active_terms(x); // (GB11: the gradient of the tempered loss)
   // (generalised-bayes.md GB4-R) a forecast's rows drawn when they enter:
   // rows kept from a stored run contribute the stored gradient (or, without
@@ -470,14 +471,14 @@ arma::mat DensityLikelihoodEstimatorOutput::get_gradient_of_log(const std::strin
   if (const GaussianDensityEstimator* gaussian = dynamic_cast<const GaussianDensityEstimator*>(this->estimator->density_estimator.get()))
   {
     if (!gaussian->has_generator_jacobian())
-      Rcpp::stop("the gradient of a synthetic likelihood needs its simulator written as a generator with a Jacobian (sbi(sl(…), "
+      ilike::stop("the gradient of a synthetic likelihood needs its simulator written as a generator with a Jacobian (sbi(sl(…), "
                  "generator = h, noise = …), with h a template or gradient = J(variable, parameters, u)).");
     if (gaussian->get_unbiased())
-      Rcpp::stop("the gradient of the unbiased synthetic likelihood (sl(…, unbiased = TRUE)) is not available.");
+      ilike::stop("the gradient of the unbiased synthetic likelihood (sl(…, unbiased = TRUE)) is not available.");
     const arma::mat &s = this->stored_simulations;
     const arma::mat &u = this->stored_noise;
     if ((s.n_rows < 2) || (u.n_rows != s.n_rows))
-      Rcpp::stop("the gradient of a synthetic likelihood: the simulations or their noise were not kept.");
+      ilike::stop("the gradient of a synthetic likelihood: the simulations or their noise were not kept.");
     const double m = double(s.n_rows);
     const arma::colvec y = this->estimator->data->get_colvec(gaussian->get_variables());
     const arma::colvec mu = arma::mean(s, 0).t();
@@ -495,14 +496,14 @@ arma::mat DensityLikelihoodEstimatorOutput::get_gradient_of_log(const std::strin
       // (GB-21: through the vector-Jacobian product, one reverse sweep, when the generator has one)
       const arma::rowvec part = gaussian->simulation_vjp_at(variable, x, arma::colvec(u.row(j).t()), v.t());
       if (part.n_elem != value.n_elem)
-        Rcpp::stop("the gradient of a synthetic likelihood: a simulation's Jacobian has the wrong size.");
+        ilike::stop("the gradient of a synthetic likelihood: a simulation's Jacobian has the wrong size.");
       total += part;
     }
     arma::mat gradient = total;
     gradient.reshape(value.n_rows, value.n_cols);
     return gradient;
   }
-  Rcpp::stop("the gradient of a simulation-based likelihood is available for a scoring rule whose simulator is a "
+  ilike::stop("the gradient of a simulation-based likelihood is available for a scoring rule whose simulator is a "
              "generator (sbi(energy_score(…), generator = cpp::h, noise = cpp::draw_u, …)); for the others, use "
              "gradient = zeroth_order(…) on the move.");
 }
@@ -512,7 +513,7 @@ arma::mat DensityLikelihoodEstimatorOutput::subsample_get_gradient_of_log(const 
 {
   // need to use chain rule
   // need differential of llhd wrt parameters (easy) and differential of parameters wrt to theta (not easy)
-  Rcpp::stop("DensityLikelihoodEstimatorOutput::subsample_get_gradient_of_log - not yet implemented.");
+  ilike::stop("DensityLikelihoodEstimatorOutput::subsample_get_gradient_of_log - not yet implemented.");
 }
 
 void DensityLikelihoodEstimatorOutput::fit(const std::vector<Parameters> &points)
@@ -549,7 +550,7 @@ void DensityLikelihoodEstimatorOutput::restore_simulations(const arma::mat &simu
                                                            const Parameters &parameters)
 {
   if (this->estimator->block_poisson)
-    Rcpp::stop("continue_SMC: a debiased simulation-based likelihood (debias = block_poisson(...)) cannot be continued.");
+    ilike::stop("continue_SMC: a debiased simulation-based likelihood (debias = block_poisson(...)) cannot be continued.");
   // (the continuation's outputs drew no simulations: the layout is the stored file's)
   if (this->estimator->simulation_variable_sizes.empty())
     this->estimator->simulation_variable_sizes = stored_sizes;
@@ -560,7 +561,7 @@ void DensityLikelihoodEstimatorOutput::restore_simulations(const arma::mat &simu
   const std::vector<std::string> read = this->estimator->density_estimator->get_variables();
   if ((sizes.size() != read.size()) || (simulations.n_cols != columns) ||
       ((noise.n_elem > 0) && (noise.n_rows != simulations.n_rows)))
-    Rcpp::stop("continue_SMC: the stored simulations have " + std::to_string(simulations.n_cols) + " numbers each, and the "
+    ilike::stop("continue_SMC: the stored simulations have " + std::to_string(simulations.n_cols) + " numbers each, and the "
                "factor's simulations have " + std::to_string(columns) + ".");
   std::vector<Parameters> points(simulations.n_rows);
   for (arma::uword i = 0; i < simulations.n_rows; ++i)
@@ -593,13 +594,13 @@ double DensityLikelihoodEstimatorOutput::value_at_old_rows(const arma::mat &simu
 {
   const ScoringRuleDensityEstimator* rule = dynamic_cast<const ScoringRuleDensityEstimator*>(this->estimator->density_estimator.get());
   if ((rule == NULL) || !rule->has_covariate_rows())
-    Rcpp::stop("continue_SMC: new simulations at the restart are for a scoring rule with covariates.");
+    ilike::stop("continue_SMC: new simulations at the restart are for a scoring rule with covariates.");
   const arma::mat y = rule->observation_rows(*this->estimator->data);
   const arma::uword d = y.n_cols;
   // (GB4-M) a whole data set has the rows before the first scored too
   const arma::uword earlier = arma::uword(rule->get_prequential_from()) - 1;
   if ((d == 0) || (simulations.n_cols % d != 0) || (simulations.n_cols/d <= earlier) || (simulations.n_cols/d - earlier > y.n_rows))
-    Rcpp::stop("continue_SMC: the stored simulations have " + std::to_string(simulations.n_cols) + " elements, not a whole number of "
+    ilike::stop("continue_SMC: the stored simulations have " + std::to_string(simulations.n_cols) + " elements, not a whole number of "
                "rows of the data, at most its " + std::to_string(y.n_rows + earlier) + ".");
   // (the old rows are the data's first: the continuation appends the new ones)
   const arma::mat old = y.rows(0, simulations.n_cols/d - earlier - 1);
@@ -639,7 +640,7 @@ bool DensityLikelihoodEstimatorOutput::set_stored_terms(const arma::rowvec &stor
     return false;
   const size_t T = rule->number_of_terms(*this->estimator->data);
   if (stored.n_elem > T)
-    Rcpp::stop("continue_SMC: the stored run has more prequential terms than the data now.");
+    ilike::stop("continue_SMC: the stored run has more prequential terms than the data now.");
   arma::colvec terms(T, arma::fill::value(arma::datum::nan));
   for (arma::uword t = 0; t < stored.n_elem; ++t)
     terms(t) = stored(t);

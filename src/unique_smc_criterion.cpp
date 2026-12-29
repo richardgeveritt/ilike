@@ -1,4 +1,5 @@
 #include <set>
+#include "hooks.h"
 #include "unique_smc_criterion.h"
 #include "particles.h"
 #include "utils.h"
@@ -76,7 +77,7 @@ double UniqueSMCCriterion::operator()(const Particles &particles) const
 
 double UniqueSMCCriterion::operator()(const Ensemble &particles) const
 {
-  Rcpp::stop("unique(U) chooses the next target from a particle population's resampling, which an ensemble Kalman method does not have.");
+  ilike::stop("unique(U) chooses the next target from a particle population's resampling, which an ensemble Kalman method does not have.");
   return 0.0;
 }
 }

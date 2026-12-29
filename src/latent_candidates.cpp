@@ -1,4 +1,5 @@
 #include <cmath>
+#include "hooks.h"
 #include "latent_candidates.h"
 #include "particle.h"
 #include "vector_index.h"
@@ -32,12 +33,12 @@ LatentCandidates::LatentCandidates(const std::string &variable_in, const std::st
 arma::mat LatentCandidates::own_at(const Parameters &parameters, const arma::mat &value) const
 {
   if (this->own_log == NULL)
-    Rcpp::stop(this->who + ": the own density of " + this->variable + " is not available.");
+    ilike::stop(this->who + ": the own density of " + this->variable + " is not available.");
   Parameters at = parameters;
   at.overwrite_variable(this->variable, value);
   arma::mat out = this->own_log(at);
   if ((out.n_rows != value.n_rows) || (out.n_cols != value.n_cols))
-    Rcpp::stop(this->who + ": the own density of " + this->variable + " does not have its size.");
+    ilike::stop(this->who + ": the own density of " + this->variable + " does not have its size.");
   return out;
 }
 
@@ -114,7 +115,7 @@ std::vector<arma::mat> LatentCandidates::draw(RandomNumberGenerator &rng, const 
     Parameters drawn = this->simulate(rng, given);
     const arma::mat* value = static_cast<const Parameters&>(drawn).find_vector(this->variable);
     if ((value == NULL) || (value->n_rows != z.n_rows) || (value->n_cols != z.n_cols))
-      Rcpp::stop(this->who + ": a draw of " + this->variable + " from its distribution does not have its size.");
+      ilike::stop(this->who + ": a draw of " + this->variable + " from its distribution does not have its size.");
     candidates[i] = *value;
   }
   return candidates;
@@ -124,7 +125,7 @@ void LatentCandidates::element_changes(Particle &particle, const std::vector<arm
 {
   VectorFactorVariables* factor_variables = dynamic_cast<VectorFactorVariables*>(particle.factor_variables.get());
   if (factor_variables == NULL)
-    Rcpp::stop(this->who + ": the model's factors are needed as a list of outputs.");
+    ilike::stop(this->who + ": the model's factors are needed as a list of outputs.");
   // every factor reading z made of terms that each read at most one element
   for (size_t f : this->latent_factors)
   {
@@ -133,10 +134,10 @@ void LatentCandidates::element_changes(Particle &particle, const std::vector<arm
       continue;
     int separate = (output->get_likelihood_estimator() != NULL) ? output->get_likelihood_estimator()->terms_read_one_element(this->variable) : -1;
     if (separate == 0)
-      Rcpp::stop(this->who + ": factor " + std::to_string(f + 1) + " has a term reading more than one element of " +
+      ilike::stop(this->who + ": factor " + std::to_string(f + 1) + " has a term reading more than one element of " +
                  this->variable + " (or all of it); the move needs the elements of " + this->variable + " independent given the other variables.");
     if (separate < 0)
-      Rcpp::stop(this->who + ": factor " + std::to_string(f + 1) + " reads " + this->variable +
+      ilike::stop(this->who + ": factor " + std::to_string(f + 1) + " reads " + this->variable +
                  " but is not written as model statements, so its terms reading each element are not known.");
   }
   // the latent's matrix owned by this particle alone, so that it can be changed in place
@@ -177,7 +178,7 @@ void LatentCandidates::element_changes(Particle &particle, const std::vector<arm
         if (output == NULL)
           continue;
         if (!output->change_in_place(particle.parameters, this->variable, row, column))
-          Rcpp::stop(this->who + ": factor " + std::to_string(f + 1) + " cannot be changed one element at a time.");
+          ilike::stop(this->who + ": factor " + std::to_string(f + 1) + " cannot be changed one element at a time.");
         changed.push_back(output);
       }
       full(t, i) = particle.get_cached_likelihoods(this->latent_index.get()) - base_full;
@@ -242,7 +243,7 @@ arma::rowvec LatentCandidates::block_log_weights_with_estimates(const Particle &
     trial.parameters.overwrite_variable(this->variable, candidates[i]);
     VectorFactorVariables* factor_variables = dynamic_cast<VectorFactorVariables*>(trial.factor_variables.get());
     if (factor_variables == NULL)
-      Rcpp::stop(this->who + ": the model's factors are needed as a list of outputs.");
+      ilike::stop(this->who + ": the model's factors are needed as a list of outputs.");
     // (the candidate's own estimates: new outputs at its value, drawing)
     for (size_t f : estimated)
       factor_variables->replace_with_new_output(f, trial.parameters);

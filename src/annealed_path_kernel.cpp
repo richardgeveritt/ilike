@@ -1,4 +1,5 @@
 #include "annealed_path_kernel.h"
+#include "hooks.h"
 #include "mcmc.h"
 #include "particle.h"
 #include "factor_variables.h"
@@ -43,7 +44,7 @@ void AnnealedPathKernel::link_kernel(const std::vector<const MCMC*> &cycle, cons
   for (size_t k : this->kernel)
   {
     if (k >= cycle.size())
-      Rcpp::stop(function + "(…, kernel = …): the kernel's moves are other moves of the algorithm.");
+      ilike::stop(function + "(…, kernel = …): the kernel's moves are other moves of the algorithm.");
     moves.push_back(cycle[k]);
   }
   this->path->link_kernel(moves);

@@ -1,4 +1,5 @@
 #include "averaged_path_step.h"
+#include "hooks.h"
 #include "zero_target.h"
 #include "complete_data_ssm_factor.h"
 #include "particle_filter.h"
@@ -20,7 +21,7 @@ AveragedPathStep::AveragedPathStep(const std::string &variable_in, size_t factor
   midpoint(midpoint_in)
 {
   if (this->midpoint && this->refresh)
-    Rcpp::stop("averaged(…, latent = " + this->variable + ", at = midpoint): refresh needs the conditional run at the current "
+    ilike::stop("averaged(…, latent = " + this->variable + ", at = midpoint): refresh needs the conditional run at the current "
                "parameters (at = current); give refresh = false.");
 }
 
@@ -43,7 +44,7 @@ RatioStep* AveragedPathStep::duplicate() const
 
 double AveragedPathStep::draw(RandomNumberGenerator &rng, const Parameters &from, const Parameters &to) const
 {
-  Rcpp::stop("AveragedPathStep::draw: an averaged move's step changes the state (draw_state).");
+  ilike::stop("AveragedPathStep::draw: an averaged move's step changes the state (draw_state).");
 }
 
 double AveragedPathStep::draw_state(RandomNumberGenerator &rng, const Index* index, const Particle &current, Particle &proposed) const
@@ -61,7 +62,7 @@ const CompleteDataSSMFactor* AveragedPathStep::find_factor(const Particle &parti
     for (size_t i = 0; (i < exact->number_of_likelihood_factors()) && (found == NULL); ++i)
       found = dynamic_cast<const CompleteDataSSMFactor*>(exact->get_likelihood_factor(i));
   if (found == NULL)
-    Rcpp::stop("averaged(…, latent = " + this->variable + "): factor " + std::to_string(this->factor + 1) + " is not ssm(inner, path = " +
+    ilike::stop("averaged(…, latent = " + this->variable + "): factor " + std::to_string(this->factor + 1) + " is not ssm(inner, path = " +
                this->variable + ").");
   return found;
 }
@@ -87,7 +88,7 @@ double AveragedPathStep::draw_state(RandomNumberGenerator &rng, const Index* ind
     this->filter.reset(static_cast<ParticleFilter*>(ssm->get_filter()->smc_duplicate()));
     this->filter->check_conditional_run(who);
     if (!this->filter->has_backward_density())
-      Rcpp::stop(who + ": averaging over the paths needs the density of the transition model (evaluate_log_transition_model, or a built-in transition).");
+      ilike::stop(who + ": averaging over the paths needs the density of the transition model (evaluate_log_transition_model, or a built-in transition).");
     this->filter->set_number_of_particles(this->points);
     this->filter->set_compact_stored_output(false);
     this->filter->set_lag(this->filter->number_of_times() + 1);
@@ -109,7 +110,7 @@ double AveragedPathStep::draw_state(RandomNumberGenerator &rng, const Index* ind
       if ((b == a->second.first.get()) || arma::approx_equal(*b, *a->second.first, "absdiff", 0.0))
         continue;
       if (a->first == this->variable)
-        Rcpp::stop(who + ": the proposal changes " + this->variable + ", which the move takes along itself; propose the other parameters.");
+        ilike::stop(who + ": the proposal changes " + this->variable + ", which the move takes along itself; propose the other parameters.");
       at_vartheta.parameters.overwrite_variable(a->first, *a->second.first);
       if (this->midpoint)
         middle.overwrite_variable(a->first, 0.5*(*b + *a->second.first));
@@ -159,7 +160,7 @@ double AveragedPathStep::draw_state(RandomNumberGenerator &rng, const Index* ind
   }
   const size_t T = run->number_of_stored_generations();
   if (T != this->filter->number_of_times())
-    Rcpp::stop(who + ": the conditional run kept " + std::to_string(T) + " generations, not " + std::to_string(this->filter->number_of_times()) + ".");
+    ilike::stop(who + ": the conditional run kept " + std::to_string(T) + " generations, not " + std::to_string(this->filter->number_of_times()) + ".");
   // (MHAAR-S) N backward-sampled paths of the run
   if (this->paths > 0)
   {

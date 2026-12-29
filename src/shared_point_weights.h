@@ -2,6 +2,7 @@
 #define SHARED_POINT_WEIGHTS_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 #include <vector>
 #include <cmath>
 #include "parameters.h"
@@ -21,7 +22,7 @@ inline void shared_point_weights(const std::vector< std::vector<Parameters> > &p
                                  arma::colvec &all_normalised_log_weights)
 {
   if (normalised_log_weights.n_elem!=points_per_particle.size())
-    Rcpp::stop("shared_point_weights: one weight per particle needed.");
+    ilike::stop("shared_point_weights: one weight per particle needed.");
   size_t total = 0;
   for (size_t i=0; i<points_per_particle.size(); ++i)
     total = total + points_per_particle[i].size();

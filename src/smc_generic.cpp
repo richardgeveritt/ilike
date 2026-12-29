@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include <numeric>
 #include "smc_generic.h"
 #include "smc_output.h"
@@ -235,9 +236,9 @@ Particle SMCGeneric::run_given(RandomNumberGenerator &rng, const std::vector<Par
       this->sequencer.set_schedule_value(v->first, (*v->second.first)(0));
   };
   if (!this->on_factors)
-    Rcpp::stop("SMCGeneric::run_given: the sampler was not built on factors.");
+    ilike::stop("SMCGeneric::run_given: the sampler was not built on factors.");
   if (schedule.empty() || (!reference.empty() && (reference.size() != schedule.size())))
-    Rcpp::stop("SMCGeneric::run_given: a schedule, and a reference of the same length, are needed.");
+    ilike::stop("SMCGeneric::run_given: a schedule, and a reference of the same length, are needed.");
   set_step(schedule[0]);
   this->set_initial_particles(points, false);
   this->setup(Parameters());
@@ -258,7 +259,7 @@ Particle SMCGeneric::run_given(RandomNumberGenerator &rng, const std::vector<Par
   arma::colvec weights(this->number_of_particles);
   for (size_t t = 1; t < schedule.size(); ++t)
   {
-    Rcpp::checkUserInterrupt();
+    ilike::check_user_interrupt();
     set_step(schedule[t]);
     output->normalise_and_resample_weights();
     Particles* current = &output->back();
@@ -531,7 +532,7 @@ double SMCGeneric::correct_to_previous_target(SMCOutput* current_state)
   if (this->policy != nullptr)
   {
     if (this->twist_step >= this->twist_records.size())
-      Rcpp::stop(this->who() + ": more moves than the policy has steps (internal error).");
+      ilike::stop(this->who() + ": more moves than the policy has steps (internal error).");
     ControlledStep &record = this->twist_records[this->twist_step];
     record.X.set_size(n, this->policy->dimension());
     for (size_t i = 0; i < n; ++i)
@@ -778,7 +779,7 @@ void SMCGeneric::evaluate_smcfixed_part_smc(SMCOutput* current_state)
 void SMCGeneric::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* current_state)
 {
   if (!this->sequencer_limit_is_fixed)
-    Rcpp::stop("SMCGeneric::evaluate_smcadaptive_part_given_smcfixed_smc - need fixed sequencer limit if we are not conditioning on parameters.");
+    ilike::stop("SMCGeneric::evaluate_smcadaptive_part_given_smcfixed_smc - need fixed sequencer limit if we are not conditioning on parameters.");
   this->run_steps(current_state, NULL);
 }
 
@@ -832,7 +833,7 @@ void SMCGeneric::run_steps(SMCOutput* current_state, const Parameters* condition
       if ((this->policy != nullptr) && (this->twist_step > 0))
       {
         if (this->twist_step != this->twist_records.size())
-          Rcpp::stop(this->who() + ": the run made " + std::to_string(this->twist_step) + " moves, the policy has " +
+          ilike::stop(this->who() + ": the run made " + std::to_string(this->twist_step) + " moves, the policy has " +
                      std::to_string(this->twist_records.size()) + " steps (internal error).");
         ControlledStep &record = this->twist_records[this->twist_step - 1];
         record.log_potential = record.log_potential + current_state->back().incremental_log_weights;
@@ -895,7 +896,7 @@ void SMCGeneric::run_steps(SMCOutput* current_state, const Parameters* condition
     // (C2280) a run of its own has nothing to give; as a factor, the outer
     // algorithm goes on, with an estimate of 0 if the run ends so
     if ((log_previous_estimate == -arma::datum::inf) && (conditioned_on_parameters == NULL))
-      Rcpp::stop(this->who() + ": every particle has zero weight after the move (the kernel's draws all fall where the target is zero).");
+      ilike::stop(this->who() + ": every particle has zero weight after the move (the kernel's draws all fall where the target is zero).");
   }
   // (C5220) as SMCMCMCMove and the filters: a finished run as a factor, of a
   // sequence of its own, keeps its estimate when evaluated again. Its
@@ -1015,16 +1016,16 @@ void SMCGeneric::set_rejuvenation(MCMC* mcmc_in)
 void SMCGeneric::set_controlled(const ControlledSettings &settings, size_t moves)
 {
   if ((this->L_kernel != NULL) || (this->policy != nullptr))
-    Rcpp::stop(this->who() + ": twisting needs weighting = backward(reverse) (internal error).");
+    ilike::stop(this->who() + ": twisting needs weighting = backward(reverse) (internal error).");
   if (this->rejuvenation != NULL)
-    Rcpp::stop(this->who() + ": twisting with moves beside the kernel (rejuvenation) is not written yet: the look-ahead would "
+    ilike::stop(this->who() + ": twisting with moves beside the kernel (rejuvenation) is not written yet: the look-ahead would "
                "have to be at the rejuvenated particles, and the moves invariant for the twisted target.");
   if (settings.direct)
-    Rcpp::stop(this->who() + ": twisting = controlled(refine = \"direct\") is for particle filters; an SMC sampler refines incrementally.");
+    ilike::stop(this->who() + ": twisting = controlled(refine = \"direct\") is for particle filters; an SMC sampler refines incrementally.");
   if (settings.rule == ControlledSettings::Rule::iapf)
-    Rcpp::stop(this->who() + ": twisting = iapf(…) is for particle filters (its rule doubles the particles); use controlled(…).");
+    ilike::stop(this->who() + ": twisting = iapf(…) is for particle filters (its rule doubles the particles); use controlled(…).");
   if (moves == 0)
-    Rcpp::stop(this->who() + ": twisting needs at least one move (a schedule of at least three values).");
+    ilike::stop(this->who() + ": twisting needs at least one move (a schedule of at least three values).");
   // the policy's variables and dimension are set at the first particle
   this->policy = std::make_shared<QuadraticPolicy>(std::vector<std::string>(), std::string(""), 0, moves, 0);
   // the untwisted kernel stays, as the backward kernel (L = K reversed, and
@@ -1054,7 +1055,7 @@ void SMCGeneric::add_twisting_lookahead(SMCOutput* current_state)
   const size_t N = generation.size();
   const size_t k = this->twist_step;
   if (k >= this->policy->number_of_steps())
-    Rcpp::stop(this->who() + ": more moves than the policy has steps: twisting needs a fixed schedule (internal error).");
+    ilike::stop(this->who() + ": more moves than the policy has steps: twisting needs a fixed schedule (internal error).");
   this->policy->set_current_step(k);
   std::vector<std::string> variables;
   arma::colvec H(N);
@@ -1072,7 +1073,7 @@ void SMCGeneric::add_twisting_lookahead(SMCOutput* current_state)
     arma::colvec m;
     arma::mat S;
     if (!this->L_kernel->gaussian_moments(generation[i]->back(), variables, m, S))
-      Rcpp::stop(this->who() + ": twisting needs a kernel with Gaussian moments: langevin(…) with an exact gradient, or a Gaussian random walk "
+      ilike::stop(this->who() + ": twisting needs a kernel with Gaussian moments: langevin(…) with an exact gradient, or a Gaussian random walk "
                  "(norm_rw, mvnorm_rw), without a transform.");
     if (this->policy->dimension() == 0)
       this->policy->set_state(variables, m.n_elem);
@@ -1134,14 +1135,14 @@ SMCOutput* SMCGeneric::controlled_pilot_run(const Parameters* conditioned_on_par
 std::vector<ControlledStep> SMCGeneric::controlled_records(const SMCOutput &run, bool direct)
 {
   if (direct)
-    Rcpp::stop(this->who() + ": refine = \"direct\" is for particle filters (internal error).");
+    ilike::stop(this->who() + ": refine = \"direct\" is for particle filters (internal error).");
   return this->twist_records;
 }
 
 void SMCGeneric::controlled_set_number_of_particles(size_t n)
 {
   if (n != this->number_of_particles)
-    Rcpp::stop(this->who() + ": the number of particles cannot change between the iterations (internal error).");
+    ilike::stop(this->who() + ": the number of particles cannot change between the iterations (internal error).");
 }
 
 void SMCGeneric::controlled_after_iterations()

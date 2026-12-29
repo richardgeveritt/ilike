@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include "coupled_draws.h"
 #include "hmc_proposal_kernel.h"
 #include "mcmc_adaptor.h"
@@ -27,9 +28,9 @@ HMCProposalKernel::HMCProposalKernel(const std::string &variable_in,
 :ProposalKernel(), variable(variable_in), info(covariance_in, step_in*step_in), steps(steps_in)
 {
   if (!(step_in > 0.0))
-    Rcpp::stop("ilike::hmc: the step size is positive.");
+    ilike::stop("ilike::hmc: the step size is positive.");
   if (steps_in < 1)
-    Rcpp::stop("ilike::hmc: at least one leapfrog step.");
+    ilike::stop("ilike::hmc: at least one leapfrog step.");
 }
 
 HMCProposalKernel::HMCProposalKernel(const HMCProposalKernel &another)
@@ -84,12 +85,12 @@ arma::colvec HMCProposalKernel::gradient_at(const Particle &particle, const Para
   if (particle.factor_variables == NULL)
     return arma::zeros<arma::colvec>(x.n_elem);
   if (this->index == NULL)
-    Rcpp::stop("ilike::hmc: the move's factors are not known.");
+    ilike::stop("ilike::hmc: the move's factors are not known.");
   if (this->spsa.active())
   {
     // (Z3) the zeroth-order estimate at x with this trajectory's directions
     if (!has_zeroth_order_directions(this, this->variable))
-      Rcpp::stop("ilike::hmc: a zeroth-order gradient is available along hmc's own trajectories only.");
+      ilike::stop("ilike::hmc: a zeroth-order gradient is available along hmc's own trajectories only.");
     const ZerothOrderDirections &kept = zeroth_order_directions(this, this->variable);
     // (TE) the factors alone (log_density_at would add log|dx/dz|, which is
     // then added once, exactly, by zeroth_order_gradient)
@@ -151,7 +152,7 @@ arma::colvec HMCProposalKernel::stacked_gradient(const std::vector<arma::mat> &g
   for (const arma::mat &gradient : gradients)
     total += gradient.n_elem;
   if ((this->transform == NULL) && (total != n))
-    Rcpp::stop("ilike::hmc: the gradient does not match the size of " + stacked_display_name(this->variable) + ".");
+    ilike::stop("ilike::hmc: the gradient does not match the size of " + stacked_display_name(this->variable) + ".");
   arma::colvec stacked(total);
   arma::uword offset = 0;
   for (const arma::mat &gradient : gradients)
@@ -165,10 +166,10 @@ arma::colvec HMCProposalKernel::stacked_gradient(const std::vector<arma::mat> &g
   {
     arma::mat transformed = stacked;
     if (!this->transform->gradient_to_transformed(this->variable, point, transformed))
-      Rcpp::stop("ilike::hmc on a scale given by a transform written by the user is not available "
+      ilike::stop("ilike::hmc on a scale given by a transform written by the user is not available "
                  "(the built-in transforms are: transform = auto, or a list of log, logit, lower, upper, simplex, cov, corr).");
     if (transformed.n_elem != n)
-      Rcpp::stop("ilike::hmc: the gradient does not match the size of " + stacked_display_name(this->variable) + ".");
+      ilike::stop("ilike::hmc: the gradient does not match the size of " + stacked_display_name(this->variable) + ".");
     return arma::vectorise(transformed);
   }
   return stacked;
@@ -308,7 +309,7 @@ Parameters HMCProposalKernel::leapfrog_trajectory(RandomNumberGenerator &rng,
   if (this->multinomial)
   {
     if (this->hierarchical || (this->chances > 0))
-      Rcpp::stop("ilike::hmc: sampling = multinomial does not go with chances or metric = hierarchical.");
+      ilike::stop("ilike::hmc: sampling = multinomial does not go with chances or metric = hierarchical.");
     const size_t L = number_of_steps;
     const size_t forward = std::min(size_t(runif(rng)*double(L + 1)), L);
     const size_t backward = L - forward;
@@ -424,7 +425,7 @@ Parameters HMCProposalKernel::leapfrog_trajectory(RandomNumberGenerator &rng,
   if (this->chances > 0)
   {
     if (this->hierarchical)
-      Rcpp::stop("ilike::hmc: chances with metric = hierarchical is not written yet.");
+      ilike::stop("ilike::hmc: chances with metric = hierarchical is not written yet.");
     const double log_u0 = std::log(runif(rng));
     const double start_joint = this->target_at(particle, current, x0) - start;
     bool found = false;
@@ -592,7 +593,7 @@ bool HMCProposalKernel::hierarchical_step(const Particle &particle, const Parame
 arma::mat HMCProposalKernel::hessian_at(const Particle &particle, const Parameters &base, const arma::colvec &x) const
 {
   if (particle.factor_variables == NULL)
-    Rcpp::stop("ilike::hug with metric = hessian: the move's factors are not known.");
+    ilike::stop("ilike::hug with metric = hessian: the move's factors are not known.");
   Parameters block;
   block.set_stacked(this->variable, x, base);
   Parameters point = base;
@@ -608,7 +609,7 @@ arma::mat HMCProposalKernel::hessian_at(const Particle &particle, const Paramete
     for (const arma::mat &gradient : gradients)
       stacked = arma::join_cols(stacked, arma::vectorise(gradient));
     if (!this->transform->hessian_to_transformed(this->variable, point, stacked, hessian))
-      Rcpp::stop("metric = hessian on a transformed scale is available for the transforms log, logit, lower and upper "
+      ilike::stop("metric = hessian on a transformed scale is available for the transforms log, logit, lower and upper "
                  "(not simplex, cov, corr, a subspace's or one written by the user).");
   }
   return hessian;
@@ -804,7 +805,7 @@ double HMCProposalKernel::log_density_and_gradient_at(const Particle &particle,
 double HMCProposalKernel::target_at(const Particle &particle, const Parameters &base, const arma::colvec &x) const
 {
   if (this->index == NULL)
-    Rcpp::stop("ilike::hmc: the move's factors are not known.");
+    ilike::stop("ilike::hmc: the move's factors are not known.");
   std::shared_ptr<Particle> point;
   return this->log_density_at(particle, base, x, this->index.get(), this->index.get(), point);
 }
@@ -877,14 +878,14 @@ Parameters HMCProposalKernel::simulate(RandomNumberGenerator &rng,
 Parameters HMCProposalKernel::subsample_simulate(RandomNumberGenerator &rng,
                                                  const Particle &particle) const
 {
-  Rcpp::stop("ilike::hmc with subsampling is not available.");
+  ilike::stop("ilike::hmc with subsampling is not available.");
 }
 
 Parameters HMCProposalKernel::subsample_simulate(RandomNumberGenerator &rng,
                                                  const std::string &variable,
                                                  const Particle &particle) const
 {
-  Rcpp::stop("ilike::hmc with subsampling is not available.");
+  ilike::stop("ilike::hmc with subsampling is not available.");
 }
 
 // log q(proposed | old), for the Metropolis-Hastings ratio: of the two
@@ -898,7 +899,7 @@ double HMCProposalKernel::specific_evaluate_kernel(const Particle &proposed_part
     return 0.0;
   if (old_particle.proposal_serial == proposed_particle.proposal_serial + 1)
     return old_particle.proposal_log_ratio;
-  Rcpp::stop("ilike::hmc: the density of the HMC proposal between two arbitrary points is not available "
+  ilike::stop("ilike::hmc: the density of the HMC proposal between two arbitrary points is not available "
              "(hmc is used in metropolis_hastings and unadjusted moves).");
 }
 
@@ -912,14 +913,14 @@ arma::mat HMCProposalKernel::specific_gradient_of_log(const std::string &variabl
                                                       const Particle &proposed_particle,
                                                       const Particle &old_particle)
 {
-  Rcpp::stop("ilike::hmc: the gradient of the proposal's density is not available.");
+  ilike::stop("ilike::hmc: the gradient of the proposal's density is not available.");
 }
 
 arma::mat HMCProposalKernel::specific_subsample_gradient_of_log(const std::string &variable,
                                                                 const Particle &proposed_particle,
                                                                 const Particle &old_particle)
 {
-  Rcpp::stop("ilike::hmc: the gradient of the proposal's density is not available.");
+  ilike::stop("ilike::hmc: the gradient of the proposal's density is not available.");
 }
 
 void HMCProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

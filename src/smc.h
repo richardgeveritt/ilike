@@ -2,6 +2,7 @@
 #define SMC_H
 
 #include "resampling_scheme.h"
+#include "hooks.h"
 #include <functional>
 #include <RcppArmadillo.h>
 using namespace Rcpp;
@@ -261,7 +262,7 @@ public:
   virtual bool has_backward_density() const { return false; }
   virtual double log_backward_density(const Particle &next, const Particle &current) const
   {
-    Rcpp::stop("Backward sampling needs the density of the algorithm's moves between generations, which this algorithm does not have.");
+    ilike::stop("Backward sampling needs the density of the algorithm's moves between generations, which this algorithm does not have.");
   }
   // the schedule (time, index, data) of generation g, under which the moves
   // into generation g are evaluated: set before log_backward_density(next at
@@ -274,7 +275,7 @@ public:
   // do in a conditional run, whose reference is fixed before the run
   virtual void check_conditional_run(const std::string &who) const
   {
-    Rcpp::stop(who + ": this algorithm cannot be run conditionally on a reference.");
+    ilike::stop(who + ": this algorithm cannot be run conditionally on a reference.");
   }
   const Parameters& get_schedule_parameters() const { return this->sequencer.schedule_parameters; }
   // (CS4) a variable of the caller that this algorithm's own points hold
@@ -336,7 +337,7 @@ public:
   void set_initial_points(size_t points_in)
   {
     if ((points_in > 0) && ((this->number_of_particles % points_in) != 0))
-      Rcpp::stop("initial_points must divide the number of particles.");
+      ilike::stop("initial_points must divide the number of particles.");
     this->initial_points = points_in;
   }
   size_t get_initial_points() const { return this->initial_points; }
@@ -436,7 +437,7 @@ public:
   }
   virtual void correlated_resample(SMCOutput* current_state)
   {
-    Rcpp::stop(this->sorted_resampling_name() + " is available only in a particle filter.");
+    ilike::stop(this->sorted_resampling_name() + " is available only in a particle filter.");
   }
   
   virtual MoveOutput* move(RandomNumberGenerator &rng,

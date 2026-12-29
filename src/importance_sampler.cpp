@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include "annealed_likelihood_estimator_output.h"
 #include "annealed_likelihood_estimator.h"
 #include "importance_sampler.h"
@@ -357,7 +358,7 @@ namespace ilike
       }
       else
       {
-        Rcpp::stop("Scale variable is set, but the scale is not the correct size (it does not match the dimensions of the observed data).");
+        ilike::stop("Scale variable is set, but the scale is not the correct size (it does not match the dimensions of the observed data).");
       }
     }
   }
@@ -441,7 +442,7 @@ namespace ilike
       }
       else
       {
-        Rcpp::stop("Scale variable is set, but the scale is not the correct size (it does not match the dimensions of the observed data).");
+        ilike::stop("Scale variable is set, but the scale is not the correct size (it does not match the dimensions of the observed data).");
       }
     }
   }
@@ -601,7 +602,7 @@ namespace ilike
       this->abc_simulation_columns = points.n_cols;
     }
     if ((points.n_rows != this->abc_simulation_rows) || (points.n_cols != this->abc_simulation_columns))
-      Rcpp::stop("an ABC likelihood's simulations: not the same number for every point (store_output = TRUE).");
+      ilike::stop("an ABC likelihood's simulations: not the same number for every point (store_output = TRUE).");
     for (arma::uword i = 0; i < points.n_rows; ++i)
       for (arma::uword k = 0; k < points.n_cols; ++k)
         this->pending_abc_simulations.push_back(points(i, k));
@@ -642,7 +643,7 @@ namespace ilike
     for (size_t size : sizes)
       columns += size;
     if ((simulations.n_cols != columns) || (simulations.n_rows != this->number_of_particles))
-      Rcpp::stop("continue_SMC: the stored ABC simulations are " + std::to_string(simulations.n_rows) + " of " +
+      ilike::stop("continue_SMC: the stored ABC simulations are " + std::to_string(simulations.n_rows) + " of " +
                  std::to_string(simulations.n_cols) + " numbers, and the factor's are " + std::to_string(this->number_of_particles) +
                  " of " + std::to_string(columns) + ".");
     std::vector<Parameters> points(simulations.n_rows);
@@ -669,7 +670,7 @@ namespace ilike
     const VectorFactors* vector_factors = dynamic_cast<const VectorFactors*>(this->factors.get());
     const ABCLikelihoodEstimator* abc = (vector_factors != NULL) ? dynamic_cast<const ABCLikelihoodEstimator*>(vector_factors->get_likelihood_estimator(0)) : NULL;
     if ((abc == NULL) || (abc->get_abc_kernel() == NULL))
-      Rcpp::stop("the gradient of an ABC likelihood: no ABC kernel.");
+      ilike::stop("the gradient of an ABC likelihood: no ABC kernel.");
     const arma::mat &value = x[variable];
     arma::rowvec total(value.n_elem, arma::fill::zeros);
     if ((own == NULL) || (own->number_of_smc_iterations() == 0))
@@ -693,7 +694,7 @@ namespace ilike
       const Parameters point = simulation.merge(generation.schedule_parameters).merge(x);
       const arma::mat* noise = point.find_vector("ilike_noise");
       if (noise == NULL)
-        Rcpp::stop("the gradient of an ABC likelihood: a simulation's noise was not kept.");
+        ilike::stop("the gradient of an ABC likelihood: a simulation's noise was not kept.");
       arma::rowvec kernel = abc->get_abc_kernel()->log_kernel_gradient(point);
       // (generalised-bayes.md GB-21) a reverse-mode vector-Jacobian product:
       // the kernel's derivative (its covariates' columns dropped, when it
@@ -716,7 +717,7 @@ namespace ilike
           : simulation_vjp(this->abc_generator_jacobian, this->abc_generator_vjp, this->abc_summary_jacobian, this->abc_generator_simulate,
                            variable, x, arma::vectorise(*noise), w*kernel);
         if (part.n_elem != value.n_elem)
-          Rcpp::stop("the gradient of an ABC likelihood: a simulation's vector-Jacobian product has the wrong size.");
+          ilike::stop("the gradient of an ABC likelihood: a simulation's vector-Jacobian product has the wrong size.");
         total += part;
         continue;
       }
@@ -736,7 +737,7 @@ namespace ilike
           kernel = kernel.tail(jacobian.n_rows);
       }
       if ((jacobian.n_rows != kernel.n_elem) || (jacobian.n_cols != value.n_elem))
-        Rcpp::stop("the gradient of an ABC likelihood: a simulation's Jacobian has the wrong size.");
+        ilike::stop("the gradient of an ABC likelihood: a simulation's Jacobian has the wrong size.");
       total += w*kernel*jacobian;
     }
     arma::mat gradient = total;
@@ -1040,7 +1041,7 @@ namespace ilike
         // (c5) from the points' summaries (an ABC kernel: two numbers each),
         // at the caller's target, which the parameters hold
         if ((generation.adaptive_summary_state != 1) || (generation.adaptive_summary_evaluator == NULL))
-          Rcpp::stop("ImportanceSampler::weight_at_caller_target: the generation has no summaries.");
+          ilike::stop("ImportanceSampler::weight_at_caller_target: the generation has no summaries.");
         size_t stride = generation.adaptive_summaries.n_rows;
         generation.adaptive_summary_evaluator->smcadaptive_from_summaries(this->index.get(), generation.adaptive_summaries.memptr(),
                                                                          stride, n, caller_parameters, values.memptr());
@@ -1094,9 +1095,9 @@ namespace ilike
   {
     const arma::mat* P = conditioned_on_parameters.find_vector(this->points_variable);
     if (P == NULL)
-      Rcpp::stop("integrate " + this->points_target + " with is(…, as = " + this->points_variable + "): no " + this->points_variable + " in the parameters.");
+      ilike::stop("integrate " + this->points_target + " with is(…, as = " + this->points_variable + "): no " + this->points_variable + " in the parameters.");
     if (P->n_rows != this->number_of_particles)
-      Rcpp::stop("integrate " + this->points_target + " with is(points = " + std::to_string(this->number_of_particles) + ", as = " +
+      ilike::stop("integrate " + this->points_target + " with is(points = " + std::to_string(this->number_of_particles) + ", as = " +
                  this->points_variable + "): " + this->points_variable + " has " + std::to_string(P->n_rows) + " rows, one per point.");
     std::vector<Parameters> points(P->n_rows);
     for (arma::uword n = 0; n < P->n_rows; ++n)
@@ -1148,7 +1149,7 @@ namespace ilike
   {
     const arma::mat* P = x.find_vector(this->points_variable);
     if (P == NULL)
-      Rcpp::stop("integrate " + this->points_target + " with is(…, as = " + this->points_variable + "): no " + this->points_variable + " in the parameters.");
+      ilike::stop("integrate " + this->points_target + " with is(…, as = " + this->points_variable + "): no " + this->points_variable + " in the parameters.");
     const arma::uword n = P->n_rows;
     values.set_size(n);
     gradients.assign(n, arma::mat());
@@ -1162,7 +1163,7 @@ namespace ilike
       values[i] = point.evaluate_smcadaptive_part_given_smcfixed_likelihoods(this->index.get());
       const VectorFactorVariables* factor_variables = dynamic_cast<const VectorFactorVariables*>(point.factor_variables.get());
       if (factor_variables == NULL)
-        Rcpp::stop("integrate … with is(…, as = …): the gradient is not available for this model.");
+        ilike::stop("integrate … with is(…, as = …): the gradient is not available for this model.");
       gradients[i] = factor_variables->direct_get_gradients_of_log_at(this->index.get(), std::vector<std::string>{this->points_target}, point.parameters)[0];
     }
   }
@@ -1171,7 +1172,7 @@ namespace ilike
   {
     const arma::mat* P = x.find_vector(this->points_variable);
     if (P == NULL)
-      Rcpp::stop("integrate " + this->points_target + " with is(…, as = " + this->points_variable + "): no " + this->points_variable + " in the parameters.");
+      ilike::stop("integrate " + this->points_target + " with is(…, as = " + this->points_variable + "): no " + this->points_variable + " in the parameters.");
     const arma::uword n = P->n_rows;
     values.set_size(n);
     for (arma::uword i = 0; i < n; ++i)
@@ -1242,7 +1243,7 @@ namespace ilike
   {
     const arma::mat* P = x.find_vector(this->points_variable);
     if (P == NULL)
-      Rcpp::stop("integrate " + this->points_target + " with is(…, as = " + this->points_variable + "): no " + this->points_variable + " in the parameters.");
+      ilike::stop("integrate " + this->points_target + " with is(…, as = " + this->points_variable + "): no " + this->points_variable + " in the parameters.");
     const arma::uword n = P->n_rows;
     gradients.assign(n, arma::mat());
     for (arma::uword i = 0; i < n; ++i)
@@ -1253,7 +1254,7 @@ namespace ilike
       Particle point(at, this->factors.get(), NULL, NULL);
       const VectorFactorVariables* factor_variables = dynamic_cast<const VectorFactorVariables*>(point.factor_variables.get());
       if (factor_variables == NULL)
-        Rcpp::stop("integrate … with is(…, as = …): the gradient is not available for this model.");
+        ilike::stop("integrate … with is(…, as = …): the gradient is not available for this model.");
       gradients[i] = factor_variables->direct_get_gradients_of_log_at(this->index.get(), std::vector<std::string>{this->points_target}, point.parameters)[0];
     }
   }
@@ -1325,7 +1326,7 @@ namespace ilike
   {
     const arma::mat* P = x.find_vector(this->points_variable);
     if (P == NULL)
-      Rcpp::stop("integrate " + this->points_target + " with is(…, as = " + this->points_variable + "): no " + this->points_variable + " in the parameters.");
+      ilike::stop("integrate " + this->points_target + " with is(…, as = " + this->points_variable + "): no " + this->points_variable + " in the parameters.");
     const arma::uword n = P->n_rows;
     arma::colvec values(n);
     std::vector<arma::mat> gradients(n);
@@ -1370,7 +1371,7 @@ namespace ilike
         values[i] = point.evaluate_smcadaptive_part_given_smcfixed_likelihoods(this->index.get());
         const VectorFactorVariables* factor_variables = dynamic_cast<const VectorFactorVariables*>(point.factor_variables.get());
         if (factor_variables == NULL)
-          Rcpp::stop("integrate … with is(…, as = …): the gradient is not available for this model.");
+          ilike::stop("integrate … with is(…, as = …): the gradient is not available for this model.");
         gradients[i] = factor_variables->direct_get_gradients_of_log_at(this->index.get(), std::vector<std::string>{differentiated}, point.parameters)[0];
       }
     arma::colvec w = arma::exp(values - log_sum_exp(values));

@@ -1,4 +1,5 @@
 #include "discrete_bouncy_mcmc.h"
+#include "hooks.h"
 #include "move_state.h"
 #include "distributions.h"
 #include "zero_target.h"
@@ -88,7 +89,7 @@ Particle DiscreteBouncyMCMC::move(RandomNumberGenerator &rng,
   const Index* new_outputs = this->get_new_outputs_index(index);
   const DiscreteBouncyProposalKernel* kernel = dynamic_cast<const DiscreteBouncyProposalKernel*>(this->proposal.get());
   if (kernel == NULL)
-    Rcpp::stop("ilike::bouncy: the move's kernel is missing.");
+    ilike::stop("ilike::bouncy: the move's kernel is missing.");
   const std::string &variable = kernel->get_variable();
   const Parameters &current = particle.parameters;
   const arma::colvec x = current.get_colvec(variable);
@@ -221,7 +222,7 @@ void DiscreteBouncyMCMC::adaptive_move_in_place(RandomNumberGenerator &rng, Part
 
 Particle DiscreteBouncyMCMC::subsample_move(RandomNumberGenerator &rng, const Particle &particle) const
 {
-  Rcpp::stop("ilike::bouncy with subsampling is not available.");
+  ilike::stop("ilike::bouncy with subsampling is not available.");
 }
 
 }

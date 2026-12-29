@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include "mixture_proposal_kernel.h"
 #include "smc_adaptor.h"
 #include "likelihood_estimator_output.h"
@@ -34,12 +35,12 @@ MixtureProposalKernel::MixtureProposalKernel(const std::vector<IndependentPropos
   for (auto k : components_in)
     this->components.emplace_back(k);
   if (this->components.empty())
-    Rcpp::stop("mixture: needs at least one component.");
+    ilike::stop("mixture: needs at least one component.");
   if (weights_in.size() != components_in.size())
-    Rcpp::stop("mixture: give one weight per component.");
+    ilike::stop("mixture: give one weight per component.");
   this->weights = arma::colvec(weights_in);
   if (!(this->weights.min() > 0.0))
-    Rcpp::stop("mixture: the weights are positive.");
+    ilike::stop("mixture: the weights are positive.");
   this->weights = this->weights/arma::accu(this->weights);
   this->cumulative_weights = arma::cumsum(this->weights);
   this->cumulative_weights[this->cumulative_weights.n_elem - 1] = 1.0;
@@ -50,17 +51,17 @@ MixtureProposalKernel::MixtureProposalKernel(const std::vector<IndependentPropos
   this->label_given = label_given_in;
   for (auto &k : this->components)
     if (k->get_transform() != NULL)
-      Rcpp::stop("mixture: a component with a transform is not written yet.");
+      ilike::stop("mixture: a component with a transform is not written yet.");
   this->log_c = arma::log(this->weights);
   if (!groups_in.empty())
   {
     if (groups_in.size() != this->components.size())
-      Rcpp::stop("mixture: groups gives one group per component.");
+      ilike::stop("mixture: groups gives one group per component.");
     this->groups = groups_in;
     this->number_of_groups = 1 + *std::max_element(groups_in.begin(), groups_in.end());
     for (size_t g = 0; g < this->number_of_groups; ++g)
       if (std::find(groups_in.begin(), groups_in.end(), g) == groups_in.end())
-        Rcpp::stop("mixture: every group from 1 to the largest has at least one component.");
+        ilike::stop("mixture: every group from 1 to the largest has at least one component.");
   }
   this->set_group_shares();
   if (gaussian_allowed)
@@ -73,7 +74,7 @@ void MixtureProposalKernel::set_component_mean(size_t component, const arma::col
 {
   GaussianIndependentProposalKernel *g = dynamic_cast<GaussianIndependentProposalKernel*>(this->components[component].get());
   if ((g == NULL) || (this->gaussian_variables.size() != 1))
-    Rcpp::stop("adapt = means: each component of the mixture is a Gaussian (norm, mvnorm) of one variable.");
+    ilike::stop("adapt = means: each component of the mixture is a Gaussian (norm, mvnorm) of one variable.");
   g->set_mean(this->gaussian_variables[0], mean);
 }
 
@@ -373,7 +374,7 @@ double MixtureProposalKernel::log_effective_density(const Parameters &proposed_p
   if (this->extended)
   {
     if (own == this->components.size())
-      Rcpp::stop("mixture: the point has no component label " + this->label_name + ".");
+      ilike::stop("mixture: the point has no component label " + this->label_name + ".");
     return this->log_c[own] + this->components[own]->evaluate_independent_kernel(proposed_particle);
   }
   return this->heuristic_log_density(proposed_particle, own);
@@ -385,7 +386,7 @@ double MixtureProposalKernel::log_partition_weight(const Parameters &proposed_pa
 {
   size_t own = this->own_component(proposed_particle);
   if (own == this->components.size())
-    Rcpp::stop("mixture: the point has no component label " + this->label_name + ".");
+    ilike::stop("mixture: the point has no component label " + this->label_name + ".");
   double log_own = this->log_c[own] + this->components[own]->evaluate_independent_kernel(proposed_particle);
   double log_e = this->heuristic_log_density(proposed_particle, own);
   if (log_e == arma::datum::inf)
@@ -399,7 +400,7 @@ double MixtureProposalKernel::heuristic_log_density(const Parameters &proposed_p
 {
   const size_t J = this->components.size();
   if (own == J && (this->heuristic != Heuristic::balance || !this->groups.empty()))
-    Rcpp::stop("mixture: the point has no component label " + this->label_name + " (needed by its heuristic).");
+    ilike::stop("mixture: the point has no component label " + this->label_name + " (needed by its heuristic).");
 
   // none: omega_j = c_j (constant), so e = q_l: the standard estimator
   if (this->heuristic == Heuristic::none)
@@ -473,7 +474,7 @@ arma::mat MixtureProposalKernel::heuristic_log_density_gradient(const std::strin
 {
   const size_t J = this->components.size();
   if ((own == J) && ((this->heuristic != Heuristic::balance) || !this->groups.empty()))
-    Rcpp::stop("mixture: the point has no component label " + this->label_name + " (needed by its heuristic).");
+    ilike::stop("mixture: the point has no component label " + this->label_name + " (needed by its heuristic).");
   if ((this->heuristic == Heuristic::none) || (this->heuristic == Heuristic::maximum))
     return this->component_gradient(own, variable, proposed_particle);
   arma::colvec terms;
@@ -506,7 +507,7 @@ arma::mat MixtureProposalKernel::independent_gradient_of_log(const std::string &
   if (this->extended)
   {
     if (own == this->components.size())
-      Rcpp::stop("mixture: the point has no component label " + this->label_name + ".");
+      ilike::stop("mixture: the point has no component label " + this->label_name + ".");
     return this->component_gradient(own, variable, proposed_particle);
   }
   return this->heuristic_log_density_gradient(variable, proposed_particle, own);
@@ -532,7 +533,7 @@ arma::mat MixtureProposalKernel::log_partition_weight_gradient(const std::string
 {
   size_t own = this->own_component(proposed_particle);
   if (own == this->components.size())
-    Rcpp::stop("mixture: the point has no component label " + this->label_name + ".");
+    ilike::stop("mixture: the point has no component label " + this->label_name + ".");
   return this->component_gradient(own, variable, proposed_particle) -
          this->heuristic_log_density_gradient(variable, proposed_particle, own);
 }

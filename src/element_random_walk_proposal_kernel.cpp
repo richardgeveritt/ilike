@@ -1,4 +1,5 @@
 #include "element_random_walk_proposal_kernel.h"
+#include "hooks.h"
 #include "proposal_target.h"
 
 namespace ilike
@@ -73,7 +74,7 @@ const arma::mat &ElementRandomWalkProposalKernel::current_value(const Particle &
 {
   const arma::mat &value = (particle.get_transformed_parameters(this))[this->variable];
   if ((this->row >= value.n_rows) || (this->column >= value.n_cols))
-    Rcpp::stop("The move on " + this->variable + "[" + std::to_string(this->row + 1) +
+    ilike::stop("The move on " + this->variable + "[" + std::to_string(this->row + 1) +
                (value.n_cols > 1 || this->column > 0 ? ", " + std::to_string(this->column + 1) : std::string("")) +
                "] is outside the variable, which has " + std::to_string(value.n_rows) + " row(s) and " +
                std::to_string(value.n_cols) + " column(s).");
@@ -168,14 +169,14 @@ arma::mat ElementRandomWalkProposalKernel::specific_gradient_of_log(const std::s
                                                                     const Particle &proposed_particle,
                                                                     const Particle &old_particle)
 {
-  Rcpp::stop("ElementRandomWalkProposalKernel: no gradient.");
+  ilike::stop("ElementRandomWalkProposalKernel: no gradient.");
 }
 
 arma::mat ElementRandomWalkProposalKernel::specific_subsample_gradient_of_log(const std::string &variable,
                                                                               const Particle &proposed_particle,
                                                                               const Particle &old_particle)
 {
-  Rcpp::stop("ElementRandomWalkProposalKernel: no gradient.");
+  ilike::stop("ElementRandomWalkProposalKernel: no gradient.");
 }
 
 void ElementRandomWalkProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

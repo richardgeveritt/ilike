@@ -1,4 +1,5 @@
 #include "custom_guided_independent_proposal_kernel.h"
+#include "hooks.h"
 #include "likelihood_estimator_output.h"
 #include "likelihood_estimator.h"
 
@@ -90,14 +91,14 @@ double CustomGuidedIndependentProposalKernel::evaluate_independent_kernel(const 
   }
   else
   {
-    stop("CustomGuidedIndependentProposalKernel::evaluate_independent_kernel - proposal parameters not set.");
+    ilike::stop("CustomGuidedIndependentProposalKernel::evaluate_independent_kernel - proposal parameters not set.");
   }
 }
 
 double CustomGuidedIndependentProposalKernel::subsample_evaluate_independent_kernel(const Parameters &proposed_particle) const
 {
   // no difference since size of data set does not impact on proposal
-  stop("CustomGuidedIndependentProposalKernel::subsample_evaluate_independent_kernel - not yet written.");
+  ilike::stop("CustomGuidedIndependentProposalKernel::subsample_evaluate_independent_kernel - not yet written.");
 }
 
 Parameters CustomGuidedIndependentProposalKernel::independent_simulate(RandomNumberGenerator &rng) const
@@ -110,7 +111,7 @@ Parameters CustomGuidedIndependentProposalKernel::independent_simulate(RandomNum
   }
   else
   {
-    stop("CustomGuidedIndependentProposalKernel::evaluate_independent_kernel - proposal parameters not set.");
+    ilike::stop("CustomGuidedIndependentProposalKernel::evaluate_independent_kernel - proposal parameters not set.");
   }
 }
 
@@ -125,13 +126,13 @@ Parameters CustomGuidedIndependentProposalKernel::independent_simulate(RandomNum
   }
   else
   {
-    stop("CustomGuidedIndependentProposalKernel::evaluate_independent_kernel - proposal parameters not set.");
+    ilike::stop("CustomGuidedIndependentProposalKernel::evaluate_independent_kernel - proposal parameters not set.");
   }
 }
 
 Parameters CustomGuidedIndependentProposalKernel::subsample_independent_simulate(RandomNumberGenerator &rng) const
 {
-  stop("CustomGuidedIndependentProposalKernel::subsample_independent_simulate - not yet written.");
+  ilike::stop("CustomGuidedIndependentProposalKernel::subsample_independent_simulate - not yet written.");
   // no difference since size of data set does not impact on proposal
   //return this->proposal_simulate(rng,
   //                               this->proposal_parameters);
@@ -140,7 +141,7 @@ Parameters CustomGuidedIndependentProposalKernel::subsample_independent_simulate
 Parameters CustomGuidedIndependentProposalKernel::subsample_independent_simulate(RandomNumberGenerator &rng,
                                                                                  const Parameters &conditioned_on_parameters) const
 {
-  stop("CustomGuidedIndependentProposalKernel::subsample_independent_simulate - not yet written.");
+  ilike::stop("CustomGuidedIndependentProposalKernel::subsample_independent_simulate - not yet written.");
   // no difference since size of data set does not impact on proposal
   //return this->proposal_simulate(rng,
   //                               this->proposal_parameters.merge(conditioned_on_parameters));
@@ -150,7 +151,7 @@ Parameters CustomGuidedIndependentProposalKernel::subsample_independent_simulate
                                                                                  const std::string &variable) const
 {
   // no difference since size of data set does not impact on proposal
-  Rcpp::stop("CustomGuidedIndependentProposalKernel::subsample_independent_simulate - not written yet.");
+  ilike::stop("CustomGuidedIndependentProposalKernel::subsample_independent_simulate - not written yet.");
 }
 
 Parameters CustomGuidedIndependentProposalKernel::subsample_independent_simulate(RandomNumberGenerator &rng,
@@ -158,19 +159,19 @@ Parameters CustomGuidedIndependentProposalKernel::subsample_independent_simulate
                                                                                  const Parameters &conditioned_on_parameters) const
 {
   // no difference since size of data set does not impact on proposal
-  Rcpp::stop("CustomGuidedIndependentProposalKernel::subsample_independent_simulate - not written yet.");
+  ilike::stop("CustomGuidedIndependentProposalKernel::subsample_independent_simulate - not written yet.");
 }
 
 arma::mat CustomGuidedIndependentProposalKernel::independent_gradient_of_log(const std::string &variable,
                                                                              const Parameters &proposed_particle)
 {
-  Rcpp::stop("CustomGuidedIndependentProposalKernel::independent_gradient_of_log - not written yet.");
+  ilike::stop("CustomGuidedIndependentProposalKernel::independent_gradient_of_log - not written yet.");
 }
 
 arma::mat CustomGuidedIndependentProposalKernel::subsample_independent_gradient_of_log(const std::string &variable,
                                                                                        const Parameters &proposed_particle)
 {
-  Rcpp::stop("CustomGuidedIndependentProposalKernel::subsample_independent_gradient_of_log - not written yet.");
+  ilike::stop("CustomGuidedIndependentProposalKernel::subsample_independent_gradient_of_log - not written yet.");
 }
 
 GradientEstimatorOutput* CustomGuidedIndependentProposalKernel::simulate_gradient_estimator_output() const

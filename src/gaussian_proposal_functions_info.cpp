@@ -1,4 +1,5 @@
 #include "gaussian_proposal_functions_info.h"
+#include "hooks.h"
 #include "utils.h"
 
 namespace ilike
@@ -174,7 +175,7 @@ void GaussianProposalFunctionsInfo::prepare(const Parameters &parameters)
   }
   catch (std::exception &e)
   {
-    Rcpp::stop(std::string("a transition's reads = [...] declares what its matrix and covariance functions read, but "
+    ilike::stop(std::string("a transition's reads = [...] declares what its matrix and covariance functions read, but "
                            "evaluating them on only those variables failed (do they read another variable?): ") + e.what());
   }
   this->cached_values = std::move(values);

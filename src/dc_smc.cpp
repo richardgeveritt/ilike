@@ -1,4 +1,5 @@
 #include <sstream>
+#include "hooks.h"
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -50,7 +51,7 @@ DCSMC::DCSMC(RandomNumberGenerator *rng_in, size_t *seed_in, Data *data_in,
   this->mcmc_weights = mcmc_weights_in;
   this->adaptive_target = adaptive_target_in;
   if (this->number_of_particles < 1)
-    Rcpp::stop("SMC with tree = …: at least one particle is needed.");
+    ilike::stop("SMC with tree = …: at least one particle is needed.");
 
   // each node's path: the section's annealing schedule (from 0 to 1), or
   // [0, 1] with an adaptive target
@@ -63,31 +64,31 @@ DCSMC::DCSMC(RandomNumberGenerator *rng_in, size_t *seed_in, Data *data_in,
     std::vector<std::string> types = info[0];
     std::vector<std::vector<double>> schedules = info[2];
     if ((types.size() != 1) || !iequals(types[0], "annealing") || (schedules.size() != 1))
-      Rcpp::stop("SMC with tree = …: the section's sequence is the annealing of each node, sequence = annealing(power, [0, …, 1]).");
+      ilike::stop("SMC with tree = …: the section's sequence is the annealing of each node, sequence = annealing(power, [0, …, 1]).");
     if ((info.length() >= 5) && !std::vector<double>(info[4]).empty())
-      Rcpp::stop("SMC with tree = …: sequence = annealing(…, factors = [...]) is not available: each node anneals its own terms in.");
+      ilike::stop("SMC with tree = …: sequence = annealing(…, factors = [...]) is not available: each node anneals its own terms in.");
     this->schedule = schedules[0];
     if ((this->schedule.size() < 2) || (this->schedule.front() != 0.0) || (this->schedule.back() != 1.0))
-      Rcpp::stop("SMC with tree = …: each node's annealing schedule goes from 0 to 1.");
+      ilike::stop("SMC with tree = …: each node's annealing schedule goes from 0 to 1.");
     for (size_t i = 1; i < this->schedule.size(); ++i)
       if (!(this->schedule[i] > this->schedule[i - 1]))
-        Rcpp::stop("SMC with tree = …: the annealing schedule must increase.");
+        ilike::stop("SMC with tree = …: the annealing schedule must increase.");
   }
   else if ((smc_sequencer_method_in.length() > 0) && adaptive)
   {
     RecipeValue info = get_smc_sequencer_info(this->model, this->parameters, smc_sequencer_method_in);
     std::vector<std::string> types = info[0];
     if ((types.size() != 1) || !iequals(types[0], "annealing"))
-      Rcpp::stop("SMC with tree = …: the section's sequence is the annealing of each node, sequence = annealing(power, …).");
+      ilike::stop("SMC with tree = …: the section's sequence is the annealing of each node, sequence = annealing(power, …).");
   }
 
   if (this->mcmc_weights.contains("func"))
-    Rcpp::stop("SMC with tree = …: weights for a random sweep of the moves are not available with a tree (each node runs some of the moves).");
+    ilike::stop("SMC with tree = …: weights for a random sweep of the moves are not available with a tree (each node runs some of the moves).");
   // refusals: what the nodes cannot take yet
   for (const char* key : {"tsmc", "jump_paths", "subspaces", "transformations", "conditional_own", "level_set_objective",
                           "annealing_objective", "twisting", "saem", "pgd"})
     if (this->model.contains(key) && !this->model[key].is_null())
-      Rcpp::stop(std::string("SMC with tree = …: the section's ") + key + " is not available with a tree yet.");
+      ilike::stop(std::string("SMC with tree = …: the section's ") + key + " is not available with a tree yet.");
 
 }
 
@@ -113,7 +114,7 @@ std::string DCSMC::element_name(const std::string &variable, size_t row, size_t 
 void DCSMC::read_tree()
 {
   if (!this->model.contains("dc_tree") || (this->model["dc_tree"].size() == 0))
-    Rcpp::stop("SMC with tree = …: the section has no tree.");
+    ilike::stop("SMC with tree = …: the section has no tree.");
   const RecipeValue &entries = this->model["dc_tree"];
   std::vector<long> node_of_entry(entries.size(), -1);
   for (size_t e = 0; e < entries.size(); ++e)
@@ -124,11 +125,11 @@ void DCSMC::read_tree()
     if (parent_entry >= 0)
     {
       if ((size_t(parent_entry) >= e) || (node_of_entry[size_t(parent_entry)] < 0))
-        Rcpp::stop("SMC with tree = …: internal error in the tree.");
+        ilike::stop("SMC with tree = …: internal error in the tree.");
       parent = node_of_entry[size_t(parent_entry)];
     }
     else if (e != 0)
-      Rcpp::stop("SMC with tree = …: the tree has one root.");
+      ilike::stop("SMC with tree = …: the tree has one root.");
     std::vector<std::string> variables = entry["variables"];
     std::vector<double> rows = entry["rows"];
     std::vector<double> columns = entry["columns"];
@@ -136,10 +137,10 @@ void DCSMC::read_tree()
     if (kind == "each")
     {
       if ((variables.size() != 1) || (parent < 0))
-        Rcpp::stop("SMC with tree = …: nodes(v) is one leaf per element of one variable, inside node(…).");
+        ilike::stop("SMC with tree = …: nodes(v) is one leaf per element of one variable, inside node(…).");
       const arma::mat* value = this->template_point.find_vector(variables[0]);
       if (value == NULL)
-        Rcpp::stop("SMC with tree = …: nodes(" + variables[0] + "): " + variables[0] + " is not drawn by the model's prior.");
+        ilike::stop("SMC with tree = …: nodes(" + variables[0] + "): " + variables[0] + " is not drawn by the model's prior.");
       for (arma::uword c = 0; c < value->n_cols; ++c)
         for (arma::uword r = 0; r < value->n_rows; ++r)
         {
@@ -158,7 +159,7 @@ void DCSMC::read_tree()
     Node node;
     node.parent = parent;
     if ((rows.size() != variables.size()) || (columns.size() != variables.size()))
-      Rcpp::stop("SMC with tree = …: internal error in the tree.");
+      ilike::stop("SMC with tree = …: internal error in the tree.");
     for (size_t v = 0; v < variables.size(); ++v)
     {
       Owned o;
@@ -176,7 +177,7 @@ void DCSMC::read_tree()
     if (this->nodes[k].parent >= 0)
       this->nodes[size_t(this->nodes[k].parent)].children.push_back(k);
   if (this->nodes[this->root].prior_given)
-    Rcpp::stop("SMC with tree = …: the root has no artificial prior (its target is the model's); prior = … is for the nodes below it.");
+    ilike::stop("SMC with tree = …: the root has no artificial prior (its target is the model's); prior = … is for the nodes below it.");
 }
 
 // (1b) a node's settings, as the language wrote them
@@ -189,13 +190,13 @@ void DCSMC::read_settings(const RecipeValue &entry, Node &node)
     family = ElementDistributionFactor::family_of(distribution["family"].as_string(), "SMC with tree = …, " + what);
     std::vector<double> numbers = distribution["arguments"];
     if (numbers.size() != 2)
-      Rcpp::stop("SMC with tree = …: " + what + " takes two numbers.");
+      ilike::stop("SMC with tree = …: " + what + " takes two numbers.");
     a = numbers[0];
     b = numbers[1];
     if (((family != ElementDistributionFactor::Family::uniform) && !(b > 0.0)) ||
         ((family == ElementDistributionFactor::Family::gamma) && !(a > 0.0)) ||
         ((family == ElementDistributionFactor::Family::uniform) && !(b > a)))
-      Rcpp::stop("SMC with tree = …: " + what + " = " + distribution["family"].as_string() + "(" + std::to_string(a) + ", " +
+      ilike::stop("SMC with tree = …: " + what + " = " + distribution["family"].as_string() + "(" + std::to_string(a) + ", " +
                  std::to_string(b) + ") is not a distribution.");
   };
   if (entry.contains("prior"))
@@ -234,17 +235,17 @@ void DCSMC::read_settings(const RecipeValue &entry, Node &node)
   {
     const double k = entry["mixture"].as_double();
     if (!(k >= 1.0) || (k != std::floor(k)))
-      Rcpp::stop("SMC with tree = …: a node's mixture = k is a whole number, at least 1.");
+      ilike::stop("SMC with tree = …: a node's mixture = k is a whole number, at least 1.");
     node.mixture = size_t(k);
   }
   if (entry.contains("schedule"))
   {
     node.schedule = static_cast<std::vector<double>>(entry["schedule"]);
     if ((node.schedule.size() < 2) || (node.schedule.front() != 0.0) || (node.schedule.back() != 1.0))
-      Rcpp::stop("SMC with tree = …: a node's schedule goes from 0 to 1.");
+      ilike::stop("SMC with tree = …: a node's schedule goes from 0 to 1.");
     for (size_t i = 1; i < node.schedule.size(); ++i)
       if (!(node.schedule[i] > node.schedule[i - 1]))
-        Rcpp::stop("SMC with tree = …: a node's schedule must increase.");
+        ilike::stop("SMC with tree = …: a node's schedule must increase.");
   }
 }
 
@@ -334,11 +335,11 @@ void DCSMC::prepare(const Parameters *given)
     {
       auto found = this->owner.find(o.variable);
       if (found == this->owner.end())
-        Rcpp::stop("SMC with tree = …: " + o.variable + " is not a variable the model's prior draws.");
+        ilike::stop("SMC with tree = …: " + o.variable + " is not a variable the model's prior draws.");
       arma::Mat<long long> &owners = found->second;
       auto claim = [&](size_t r, size_t c) {
         if (owners(r, c) >= 0)
-          Rcpp::stop("SMC with tree = …: " + this->element_name(o.variable, r, c) + " is in two nodes of the tree; each element is in one.");
+          ilike::stop("SMC with tree = …: " + this->element_name(o.variable, r, c) + " is in two nodes of the tree; each element is in one.");
         owners(r, c) = (long long)k;
         Owned e;
         e.variable = o.variable;
@@ -355,7 +356,7 @@ void DCSMC::prepare(const Parameters *given)
       else
       {
         if ((size_t(o.row) >= owners.n_rows) || (size_t(o.column) >= owners.n_cols))
-          Rcpp::stop("SMC with tree = …: " + o.variable + "[" + std::to_string(o.row + 1) + "] is outside the variable " + o.variable + ".");
+          ilike::stop("SMC with tree = …: " + o.variable + "[" + std::to_string(o.row + 1) + "] is outside the variable " + o.variable + ".");
         claim(size_t(o.row), size_t(o.column));
       }
     }
@@ -364,7 +365,7 @@ void DCSMC::prepare(const Parameters *given)
     for (arma::uword c = 0; c < entry.second.n_cols; ++c)
       for (arma::uword r = 0; r < entry.second.n_rows; ++r)
         if (entry.second(r, c) < 0)
-          Rcpp::stop("SMC with tree = …: " + this->element_name(entry.first, r, c) + " is in no node of the tree; each element of the model's "
+          ilike::stop("SMC with tree = …: " + this->element_name(entry.first, r, c) + " is in no node of the tree; each element of the model's "
                      "variables is in one.");
 
   // depths, labels and the order of the runs (children before parents)
@@ -468,7 +469,7 @@ size_t DCSMC::lowest_common_ancestor(size_t a, size_t b) const
 void DCSMC::collect_plates()
 {
   if (!this->model.contains("factor"))
-    Rcpp::stop("SMC with tree = …: the model has no factors.");
+    ilike::stop("SMC with tree = …: the model has no factors.");
   const RecipeValue &factors = this->model["factor"];
   const size_t n_factors = factors.size();
   VectorIndex *without_cancelled = NULL, *without_priors = NULL, *full = NULL;
@@ -496,7 +497,7 @@ void DCSMC::collect_plates()
     }
   } cleanup{estimators, without_cancelled, without_priors, full};
   if (estimators.size() != n_factors)
-    Rcpp::stop("SMC with tree = …: this model's factors cannot be divided between the nodes of a tree yet.");
+    ilike::stop("SMC with tree = …: this model's factors cannot be divided between the nodes of a tree yet.");
   this->plates.assign(n_factors, PlateInfo());
   for (size_t f = 0; f < n_factors; ++f)
   {
@@ -504,7 +505,7 @@ void DCSMC::collect_plates()
     if (plate == NULL)
       continue;
     if (plate->is_grouped())
-      Rcpp::stop("SMC with tree = …: a closed form over groups cannot be divided between the nodes of a tree.");
+      ilike::stop("SMC with tree = …: a closed form over groups cannot be divided between the nodes of a tree.");
     PlateInfo &info = this->plates[f];
     info.plate = true;
     info.prior = factors[f].is_list() && factors[f].contains("evaluate_log_prior");
@@ -712,7 +713,7 @@ void DCSMC::build_automatic()
       std::string names;
       for (size_t i = 0; (i < S.size()) && (i < 5); ++i)
         names += (i ? ", " : "") + this->element_name(elements[S[i]].variable, size_t(elements[S[i]].row), size_t(elements[S[i]].column));
-      Rcpp::stop("SMC with tree = automatic: the priors of " + names + (S.size() > 5 ? ", …" : "") +
+      ilike::stop("SMC with tree = automatic: the priors of " + names + (S.size() > 5 ? ", …" : "") +
                  " read each other in a cycle, so no tree can be built from them; write the tree.");
     }
     Node node;
@@ -841,7 +842,7 @@ RecipeValue DCSMC::node_model(size_t k, bool with_moves) const
     {
       const int c = int(order[g]);
       if ((c < 1) || (c > 4))
-        Rcpp::stop("SMC with tree = …: internal error in the order of the moves.");
+        ilike::stop("SMC with tree = …: internal error in the order of the moves.");
       position_of[std::make_pair(std::string(kinds[c]), counts[kinds[c]]++)] = g;
     }
   }
@@ -885,7 +886,7 @@ RecipeValue DCSMC::node_model(size_t k, bool with_moves) const
       for (const std::string &name : entry.names())
       {
         if (name.find("cut_factor_index") != std::string::npos)
-          Rcpp::stop("SMC with tree = …: a move with cut_factors = […] is not available with a tree.");
+          ilike::stop("SMC with tree = …: a move with cut_factors = […] is not available with a tree.");
         if (name.find("factor_index") != std::string::npos)
           continue;
         if (name == "m_elements")
@@ -924,7 +925,7 @@ RecipeValue DCSMC::node_model(size_t k, bool with_moves) const
       if (!keep)
       {
         if (node.moves_given)
-          Rcpp::stop("SMC with tree = …: a move listed in " + node_name + "'s moves = […] changes no element of its subtree.");
+          ilike::stop("SMC with tree = …: a move listed in " + node_name + "'s moves = […] changes no element of its subtree.");
         kept_entries[key].push_back(false);
         continue;
       }
@@ -940,12 +941,12 @@ RecipeValue DCSMC::node_model(size_t k, bool with_moves) const
         else
           keep = (k == this->root);
         if (!keep && node.moves_given && !is_kernel)
-          Rcpp::stop("SMC with tree = …: a move listed in " + node_name + "'s moves = […] changes variables outside its subtree.");
+          ilike::stop("SMC with tree = …: a move listed in " + node_name + "'s moves = […] changes variables outside its subtree.");
       }
       if (is_kernel)
       {
         if (!keep || entry.contains("m_elements"))
-          Rcpp::stop("SMC with tree = …: " + node_name + "'s kernel must change variables of its subtree only, as one proposal "
+          ilike::stop("SMC with tree = …: " + node_name + "'s kernel must change variables of its subtree only, as one proposal "
                      "(not a scan of elements).");
         // (as get_smc_marginal: the mixture over the ancestors is a density of
         // the kernel's draw only when the kernel moves all the node holds)
@@ -955,7 +956,7 @@ RecipeValue DCSMC::node_model(size_t k, bool with_moves) const
             if (this->in_subtree(d, k))
               for (const Owned &e : this->nodes[d].elements)
                 if (std::find(moved.begin(), moved.end(), e.variable) == moved.end())
-                  Rcpp::stop("SMC with tree = …: weighting = marginal needs a kernel that moves every variable of the node's subtree, and " +
+                  ilike::stop("SMC with tree = …: weighting = marginal needs a kernel that moves every variable of the node's subtree, and " +
                              node_name + "'s does not move " + e.variable + ". Use one kernel on all of them, or weighting = backward or "
                              "invariant.");
         kernel_entry = copy;
@@ -990,7 +991,7 @@ RecipeValue DCSMC::node_model(size_t k, bool with_moves) const
       {
         const int c = int(code);
         if ((c < 1) || (c > 4))
-          Rcpp::stop("SMC with tree = …: internal error in the order of the moves.");
+          ilike::stop("SMC with tree = …: internal error in the order of the moves.");
         const std::string kind = kinds[c];
         const size_t j = position[kind]++;
         auto entries = kept_entries.find(kind);
@@ -1004,14 +1005,14 @@ RecipeValue DCSMC::node_model(size_t k, bool with_moves) const
       continue;
     }
     if ((key == "kernel_only_moves") || (key == "smc_kernel"))
-      Rcpp::stop("SMC with tree = …: the section's kernel = … is not available with a tree; give a node its own, "
+      ilike::stop("SMC with tree = …: the section's kernel = … is not available with a tree; give a node its own, "
                  "node(…, weighting = backward, kernel = k).");
     result.push_back(value, key);
   }
   if (has_kernel)
     result.push_back(RecipeValue(true), "smc_kernel");
   if ((node.weighting != "invariant") && !has_kernel)
-    Rcpp::stop("SMC with tree = …: " + node_name + " has weighting = " + node.weighting + " but its kernel was not found.");
+    ilike::stop("SMC with tree = …: " + node_name + " has weighting = " + node.weighting + " but its kernel was not found.");
   return result;
 }
 
@@ -1029,7 +1030,7 @@ std::vector<Parameters> DCSMC::merged_points(size_t k, RandomNumberGenerator &no
   {
     const Node &child = this->nodes[c];
     if (!child.done || (child.points.size() == 0))
-      Rcpp::stop("SMC with tree = …: internal error: a child was not run.");
+      ilike::stop("SMC with tree = …: internal error: a child was not run.");
     // the elements of the child's subtree
     std::vector<const Owned*> elements;
     std::function<void(size_t)> collect = [&](size_t d) {
@@ -1067,7 +1068,7 @@ std::vector<Parameters> DCSMC::merged_points(size_t k, RandomNumberGenerator &no
       {
         const arma::mat* value = drawn.find_vector(e.variable);
         if ((value == NULL) || (size_t(e.row) >= value->n_rows) || (size_t(e.column) >= value->n_cols))
-          Rcpp::stop("SMC with tree = …: a node's proposal did not draw " + this->element_name(e.variable, size_t(e.row), size_t(e.column)) + ".");
+          ilike::stop("SMC with tree = …: a node's proposal did not draw " + this->element_name(e.variable, size_t(e.row), size_t(e.column)) + ".");
         points[i][e.variable](size_t(e.row), size_t(e.column)) = (*value)(size_t(e.row), size_t(e.column));
       }
     }
@@ -1139,7 +1140,7 @@ SMC *DCSMC::make_sampler(size_t k, const std::string &results_name, size_t smc_i
       RecipeValue sequence = RecipeValue::list();
       sequence.push_back(sequences, "sequences");
       if (parallel_in)
-        Rcpp::stop("SMC with tree = …: the root's particles in parallel are for weighting = invariant; " +
+        ilike::stop("SMC with tree = …: the root's particles in parallel are for weighting = invariant; " +
                    std::string("the node holding ") + this->nodes[k].label + " has weighting = " + weighting + ".");
       smc = get_smc_marginal(&this->node_rngs[k], this->data, node_model, this->parameters, this->algorithm_parameters,
                              particles, sequence, this->adaptive_target, RecipeValue::list(), smc_iterations_to_store,
@@ -1170,7 +1171,7 @@ SMC *DCSMC::make_sampler(size_t k, const std::string &results_name, size_t smc_i
   if (take_building_dc_node() != NULL)
   {
     delete smc;
-    Rcpp::stop("SMC with tree = …: internal error: a node's target was not used.");
+    ilike::stop("SMC with tree = …: internal error: a node's target was not used.");
   }
   if (parallel_in && (this->number_of_threads > 0))
     smc->set_number_of_threads(this->number_of_threads);
@@ -1185,7 +1186,7 @@ void DCSMC::set_starting_log_evidence(SMC *smc, double value)
   else if (SMCGeneric *generic = dynamic_cast<SMCGeneric *>(smc))
     generic->set_starting_log_evidence(value);
   else
-    Rcpp::stop("SMC with tree = …: internal error in a node's sampler.");
+    ilike::stop("SMC with tree = …: internal error in a node's sampler.");
 }
 
 // (DC-e) a mixture merge's first stage: k·N merged tuples reweighed to the
@@ -1200,7 +1201,7 @@ std::vector<Parameters> DCSMC::run_mixture_stage(size_t k, SMC *first, double ch
   log_evidence = output->log_likelihood;
   SMCMCMCMove *move = dynamic_cast<SMCMCMCMove *>(first);
   if (move == NULL)
-    Rcpp::stop("SMC with tree = …: internal error in a node's mixture stage.");
+    ilike::stop("SMC with tree = …: internal error in a node's mixture stage.");
   Particles &last = output->back();
   const size_t n = last.size();
   arma::colvec log_weights = (last.normalised_log_weights.n_elem == n) ? arma::colvec(last.normalised_log_weights)
@@ -1278,7 +1279,7 @@ void DCSMC::run_below_root()
     {
       if (k == this->root)
         continue;
-      Rcpp::checkUserInterrupt();
+      ilike::check_user_interrupt();
       const bool split = this->mixture_split(k);
       std::unique_ptr<SMC> first(split ? this->make_sampler(k, "", 2, false, Stage::first) : NULL);
       std::unique_ptr<SMC> smc(this->make_sampler(k, "", 2, false, split ? Stage::rest : Stage::whole));

@@ -1,4 +1,5 @@
 #include <cmath>
+#include "hooks.h"
 #include "path_averaging.h"
 #include "latent_candidates.h"
 
@@ -23,7 +24,7 @@ double averaged_path_log_sum(const std::vector<arma::colvec> &log_w,
 {
   const size_t T = log_w.size();
   if (T == 0)
-    Rcpp::stop("averaged_path_log_sum: no times.");
+    ilike::stop("averaged_path_log_sum: no times.");
   // alpha[t](j): the log of the sum over k_0..k_t of the terms up to the
   // transition into j at time t + 1 (t = 0, ..., T - 2)
   std::vector<arma::colvec> alpha(T > 0 ? T - 1 : 0);

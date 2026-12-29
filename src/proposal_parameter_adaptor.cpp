@@ -1,4 +1,5 @@
 #include "stochastic_approximation.h"
+#include "hooks.h"
 #include <cmath>
 #include <algorithm>
 #include "proposal_parameter_adaptor.h"
@@ -35,9 +36,9 @@ ProposalParameterAdaptor::ProposalParameterAdaptor(const std::vector<std::string
 {
   this->averaging = averaging_in;
   if ( (target_acceptance_in<=0.0) || (target_acceptance_in>=1.0) )
-    Rcpp::stop("MCMC adaptor: the target acceptance rate must be between 0 and 1.");
+    ilike::stop("MCMC adaptor: the target acceptance rate must be between 0 and 1.");
   if ( (gain_exponent_in<=0.5) || (gain_exponent_in>1.0) )
-    Rcpp::stop("MCMC adaptor: the gain exponent must be in (0.5, 1].");
+    ilike::stop("MCMC adaptor: the gain exponent must be in (0.5, 1].");
   this->adapt_function = NULL;
   this->parameter_names = parameter_names_in;
   this->target_acceptance = target_acceptance_in;
@@ -55,7 +56,7 @@ ProposalParameterAdaptor::ProposalParameterAdaptor(AdaptProposalPtr adapt_in,
 {
   this->averaging = averaging_in;
   if ( (gain_exponent_in<=0.5) || (gain_exponent_in>1.0) )
-    Rcpp::stop("MCMC adaptor: the gain exponent must be in (0.5, 1].");
+    ilike::stop("MCMC adaptor: the gain exponent must be in (0.5, 1].");
   this->adapt_function = adapt_in;
   this->target_acceptance = 0.0;
   this->gain_exponent = gain_exponent_in;
@@ -114,22 +115,22 @@ MCMCAdaptor* ProposalParameterAdaptor::duplicate() const
 void ProposalParameterAdaptor::prepare_for_move()
 {
   if (this->proposal==NULL)
-    Rcpp::stop("MCMC adaptor: not attached to a proposal.");
+    ilike::stop("MCMC adaptor: not attached to a proposal.");
   if (!this->started)
   {
     // theta_0: the proposal parameters the algorithm was given
     Parameters* given = this->proposal->get_proposal_parameters();
     if (given==NULL)
-      Rcpp::stop("MCMC adaptor: adapting named proposal parameters needs a proposal written by the user that takes proposal_parameters.");
+      ilike::stop("MCMC adaptor: adapting named proposal parameters needs a proposal written by the user that takes proposal_parameters.");
     // a deep copy: the algorithm's parameters (shared by every chain) mark
     // their entries as fixed, and a plain copy would share their matrices
     this->own_parameters = given->deep_copy();
     for (auto i=this->parameter_names.begin(); i!=this->parameter_names.end(); ++i)
     {
       if (!has_parameter(this->own_parameters, *i))
-        Rcpp::stop("MCMC adaptor: proposal parameter " + *i + " has no value: declare it in the constants section with a value, or give it in constants = list(...).");
+        ilike::stop("MCMC adaptor: proposal parameter " + *i + " has no value: declare it in the constants section with a value, or give it in constants = list(...).");
       if (arma::any(arma::vectorise(this->own_parameters[*i])<=0.0))
-        Rcpp::stop("MCMC adaptor: ilike::acceptance_rate adapts positive parameters (on the log scale); " + *i + " is not positive.");
+        ilike::stop("MCMC adaptor: ilike::acceptance_rate adapts positive parameters (on the log scale); " + *i + " is not positive.");
     }
     // theta_0, on the scale of the recursion
     this->iterate = this->own_parameters.deep_copy();
@@ -178,11 +179,11 @@ void ProposalParameterAdaptor::adapt(const AdaptationStep &step)
     for (auto i=names.begin(); i!=names.end(); ++i)
     {
       if (!has_parameter(this->own_parameters, *i))
-        Rcpp::stop("MCMC adaptor: the adaptation function returned " + *i + ", which is not a proposal parameter.");
+        ilike::stop("MCMC adaptor: the adaptation function returned " + *i + ", which is not a proposal parameter.");
       arma::mat current = this->iterate[*i];
       arma::mat increment = H[*i];
       if ( (current.n_rows!=increment.n_rows) || (current.n_cols!=increment.n_cols) )
-        Rcpp::stop("MCMC adaptor: the adaptation function returned " + *i + " with the wrong dimensions.");
+        ilike::stop("MCMC adaptor: the adaptation function returned " + *i + " with the wrong dimensions.");
       if (this->adam)
       {
         // (SA (b)) Adam's direction for this parameter's elements

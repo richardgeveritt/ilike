@@ -1,4 +1,5 @@
 #include <cmath>
+#include "hooks.h"
 #include "principal_components_proposal_kernel.h"
 #include "distributions.h"
 
@@ -26,7 +27,7 @@ PrincipalComponentsProposalKernel::PrincipalComponentsProposalKernel(const std::
   if (m==0)
     m = d;
   if (m>d)
-    Rcpp::stop("ilike::pc_rw: more directions than the dimension of " + variable_name_in + ".");
+    ilike::stop("ilike::pc_rw: more directions than the dimension of " + variable_name_in + ".");
   arma::colvec values;
   arma::mat vectors;
   arma::eig_sym(values, vectors, (covariance_in + covariance_in.t())/2.0);
@@ -120,19 +121,19 @@ Parameters PrincipalComponentsProposalKernel::subsample_simulate(RandomNumberGen
 double PrincipalComponentsProposalKernel::specific_evaluate_kernel(const Particle &proposed_particle,
                                                                    const Particle &old_particle) const
 {
-  Rcpp::stop("ilike::pc_rw: its density is singular (one direction moves); use it in an m_proposal, where it cancels.");
+  ilike::stop("ilike::pc_rw: its density is singular (one direction moves); use it in an m_proposal, where it cancels.");
 }
 
 double PrincipalComponentsProposalKernel::specific_evaluate_kernel_from_parameters(const Parameters &proposed_parameters,
                                                                                    const Parameters &old_parameters) const
 {
-  Rcpp::stop("ilike::pc_rw: its density is singular (one direction moves); use it in an m_proposal, where it cancels.");
+  ilike::stop("ilike::pc_rw: its density is singular (one direction moves); use it in an m_proposal, where it cancels.");
 }
 
 double PrincipalComponentsProposalKernel::specific_subsample_evaluate_kernel(const Particle &proposed_particle,
                                                                              const Particle &old_particle) const
 {
-  Rcpp::stop("ilike::pc_rw: its density is singular (one direction moves); use it in an m_proposal, where it cancels.");
+  ilike::stop("ilike::pc_rw: its density is singular (one direction moves); use it in an m_proposal, where it cancels.");
 }
 
 }

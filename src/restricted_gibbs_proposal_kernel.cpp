@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include "restricted_gibbs_proposal_kernel.h"
 #include "index.h"
 #include "vector_factor_variables.h"
@@ -77,7 +78,7 @@ Particle RestrictedGibbsProposalKernel::move_to(const Particle &particle, const 
   const arma::mat* order = static_cast<const Parameters&>(particle.parameters).find_vector(this->order_variable);
   const arma::mat* count = static_cast<const Parameters&>(particle.parameters).find_vector(this->count_variable);
   if ((reference == NULL) || (order == NULL) || (count == NULL))
-    Rcpp::stop("split_merge(): the reference point lacks " + this->variable + ".");
+    ilike::stop("split_merge(): the reference point lacks " + this->variable + ".");
   const size_t position = size_t((*order)(size_t((*count)(0)) - 1)) - 1;
   const double label = (*reference)(position);
   return this->propose(NULL, particle, &label);
@@ -89,16 +90,16 @@ Particle RestrictedGibbsProposalKernel::propose(RandomNumberGenerator* rng, cons
   Particle moved = particle;
   VectorFactorVariables* factor_variables = dynamic_cast<VectorFactorVariables*>(moved.factor_variables.get());
   if ((factor_variables == NULL) || (this->index == NULL))
-    Rcpp::stop(who + ": the sampler's particles need their factors as a list of outputs.");
+    ilike::stop(who + ": the sampler's particles need their factors as a list of outputs.");
   const Parameters &values = moved.parameters;
   const arma::mat* order = values.find_vector(this->order_variable);
   const arma::mat* count_value = values.find_vector(this->count_variable);
   const arma::mat* labels = values.find_vector(this->labels_variable);
   if ((order == NULL) || (count_value == NULL) || (labels == NULL) || (labels->n_elem == 0) || (labels->n_elem > this->anchors))
-    Rcpp::stop(who + ": the sampler's order, step and labels are missing.");
+    ilike::stop(who + ": the sampler's order, step and labels are missing.");
   const size_t count = size_t((*count_value)(0));
   if ((count == 0) || (count > order->n_elem) || (this->anchors > order->n_elem))
-    Rcpp::stop(who + ": step " + std::to_string(count) + " is outside the order of " + std::to_string(order->n_elem) + " points.");
+    ilike::stop(who + ": step " + std::to_string(count) + " is outside the order of " + std::to_string(order->n_elem) + " points.");
 
   // the variable's matrix owned by this particle alone, changed in place (as
   // the gibbs scan does)
@@ -110,7 +111,7 @@ Particle RestrictedGibbsProposalKernel::propose(RandomNumberGenerator* rng, cons
   arma::mat &z = moved.parameters[this->variable];
   const size_t j = size_t((*order)(count - 1)) - 1;
   if (j >= z.n_elem)
-    Rcpp::stop(who + ": point " + std::to_string(j + 1) + " is outside " + this->variable + ".");
+    ilike::stop(who + ": point " + std::to_string(j + 1) + " is outside " + this->variable + ".");
   const size_t row = j % z.n_rows, column = j / z.n_rows;
 
   // the support: the distinct labels the anchors entered before this point
@@ -145,7 +146,7 @@ Particle RestrictedGibbsProposalKernel::propose(RandomNumberGenerator* rng, cons
       if (output == NULL)
         continue;
       if (!output->change_in_place(moved.parameters, this->variable, row, column))
-        Rcpp::stop(who + ": factor " + std::to_string(*i + 1) + " of the sampler cannot change one allocation in place.");
+        ilike::stop(who + ": factor " + std::to_string(*i + 1) + " of the sampler cannot change one allocation in place.");
       changed.push_back(output);
     }
   };
@@ -166,7 +167,7 @@ Particle RestrictedGibbsProposalKernel::propose(RandomNumberGenerator* rng, cons
   }
   z(row, column) = old_label;
   if (largest == -arma::datum::inf)
-    Rcpp::stop(who + ": every allowed allocation of point " + std::to_string(j + 1) + " has target zero.");
+    ilike::stop(who + ": every allowed allocation of point " + std::to_string(j + 1) + " has target zero.");
   double total = 0.0;
   for (double w : log_weights)
     total = total + std::exp(w - largest);
@@ -178,7 +179,7 @@ Particle RestrictedGibbsProposalKernel::propose(RandomNumberGenerator* rng, cons
       if (support[k] == *forced)
         chosen = k;
     if (chosen == support.size())
-      Rcpp::stop(who + ": the reference's allocation of point " + std::to_string(j + 1) + " is not one the sampler allows.");
+      ilike::stop(who + ": the reference's allocation of point " + std::to_string(j + 1) + " is not one the sampler allows.");
   }
   else
   {
@@ -211,7 +212,7 @@ double RestrictedGibbsProposalKernel::specific_evaluate_kernel(const Particle &p
                                                                const Particle &old_particle) const
 {
   if (proposed_particle.proposal_serial != old_particle.proposal_serial + 1)
-    Rcpp::stop("conditional_smc(" + this->variable + ", …, sequence = split_merge()): the proposal's density is known only for the particle it proposed.");
+    ilike::stop("conditional_smc(" + this->variable + ", …, sequence = split_merge()): the proposal's density is known only for the particle it proposed.");
   return -proposed_particle.proposal_log_ratio;
 }
 
@@ -224,7 +225,7 @@ double RestrictedGibbsProposalKernel::specific_subsample_evaluate_kernel(const P
 Parameters RestrictedGibbsProposalKernel::simulate(RandomNumberGenerator &rng,
                                                    const Particle &particle) const
 {
-  Rcpp::stop("split_merge(): the restricted Gibbs proposal moves particles in place (move), not by simulate.");
+  ilike::stop("split_merge(): the restricted Gibbs proposal moves particles in place (move), not by simulate.");
 }
 
 Parameters RestrictedGibbsProposalKernel::subsample_simulate(RandomNumberGenerator &rng,
@@ -244,14 +245,14 @@ arma::mat RestrictedGibbsProposalKernel::specific_gradient_of_log(const std::str
                                                                   const Particle &proposed_particle,
                                                                   const Particle &old_particle)
 {
-  Rcpp::stop("split_merge(): the proposal of a discrete allocation has no gradient.");
+  ilike::stop("split_merge(): the proposal of a discrete allocation has no gradient.");
 }
 
 arma::mat RestrictedGibbsProposalKernel::specific_subsample_gradient_of_log(const std::string &variable,
                                                                             const Particle &proposed_particle,
                                                                             const Particle &old_particle)
 {
-  Rcpp::stop("split_merge(): the proposal of a discrete allocation has no gradient.");
+  ilike::stop("split_merge(): the proposal of a discrete allocation has no gradient.");
 }
 
 void RestrictedGibbsProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

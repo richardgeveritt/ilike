@@ -28,6 +28,7 @@
 // transform (u), on which the working prior is.
 
 #include <map>
+#include "hooks.h"
 #include <numeric>
 #include <set>
 
@@ -396,7 +397,7 @@ std::shared_ptr<const GroupedFit> current_fit;
 double grouped_fit_log_target(const Parameters &parameters, const Data &data)
 {
   if (current_fit == NULL)
-    Rcpp::stop("MFDS: the stored points of a hierarchical model are not available: run MFDS() again.");
+    ilike::stop("MFDS: the stored points of a hierarchical model are not available: run MFDS() again.");
   return current_fit->log_target(parameters);
 }
 
@@ -408,7 +409,7 @@ arma::mat grouped_fit_gradient(const std::string &variable, const Parameters &pa
   static thread_local arma::colvec last_phi, last_gradient;
   const std::shared_ptr<const GroupedFit> fit = current_fit;
   if (fit == NULL)
-    Rcpp::stop("MFDS: the stored points of a hierarchical model are not available: run MFDS() again.");
+    ilike::stop("MFDS: the stored points of a hierarchical model are not available: run MFDS() again.");
   const arma::colvec phi = parameters.get_colvec(fit->phi_names);
   if ((last_fit != fit) || (last_phi.n_elem != phi.n_elem) || !arma::approx_equal(last_phi, phi, "absdiff", 0.0))
   {
@@ -422,7 +423,7 @@ arma::mat grouped_fit_gradient(const std::string &variable, const Parameters &pa
       const arma::mat &shape = fit->shapes[variable];
       return arma::reshape(last_gradient.subvec(fit->phi_offsets[j], fit->phi_offsets[j] + shape.n_elem - 1), shape.n_rows, shape.n_cols);
     }
-  Rcpp::stop("MFDS: " + variable + " is not a hyperparameter.");
+  ilike::stop("MFDS: " + variable + " is not a hyperparameter.");
 }
 
 // sets of elements joined together
@@ -519,7 +520,7 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
     for (const std::string &name : model["laplace"]["variables"].as_strings())
     {
       if (std::find(given_names.begin(), given_names.end(), name) == given_names.end())
-        stop("MFDS: the prior cannot be simulated (it is improper), so initial_values has to give a value of every parameter, and has none for " + name +
+        ilike::stop("MFDS: the prior cannot be simulated (it is improper), so initial_values has to give a value of every parameter, and has none for " + name +
              " (the values of the groups' parameters only give their sizes).");
       first[name] = given_values[name];
     }
@@ -540,7 +541,7 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
   }
   fit->is_theta.assign(fit->names.size(), false);
   if ((fit->transform != NULL) && (fit->stack(fit->transform->transform(first)).n_elem != fit->size))
-    stop("MFDS: a parameter whose unbounded scale has fewer values than the parameter (a simplex or a correlation matrix) is not "
+    ilike::stop("MFDS: a parameter whose unbounded scale has fewer values than the parameter (a simplex or a correlation matrix) is not "
          "available in a hierarchical model.");
 
   // the prior's terms with what each reads, and what the likelihood reads
@@ -593,7 +594,7 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
     else if (factor.contains("evaluate_log_prior"))
     {
       if (!factor.contains("plate"))
-        stop("MFDS: a hierarchical model needs its prior written as model statements (theta[k] ~ norm(mu, tau)), not as a function.");
+        ilike::stop("MFDS: a hierarchical model needs its prior written as model statements (theta[k] ~ norm(mu, tau)), not as a function.");
       PriorSource source;
       source.term = factor["plate"]["term"].function_pointer<PlateTermPtr>();
       if (factor["plate"].contains("term_gradients"))
@@ -636,7 +637,7 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
           typical[name] = values[name];
     }
     else if (!improper.empty())
-      stop("MFDS: the prior of " + *improper.begin() + " cannot be simulated (it is improper), so starting values of the hyperparameters are needed: "
+      ilike::stop("MFDS: the prior of " + *improper.begin() + " cannot be simulated (it is improper), so starting values of the hyperparameters are needed: "
            "give initial_values.");
     else
     {
@@ -652,7 +653,7 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
         sizes.push_back(value);
       }
       if (candidates.empty())
-        stop("MFDS: no draw of the prior gives a noise covariance that is positive definite.");
+        ilike::stop("MFDS: no draw of the prior gives a noise covariance that is positive definite.");
       const arma::uvec order = arma::sort_index(arma::colvec(sizes));
       typical = candidates[order(order.n_elem/2)];
     }
@@ -663,7 +664,7 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
     y = arma::join_cols(y, arma::vectorise(fit->data[name]));
     blocks.push_back(noise[name]);
     if ((noise[name].n_rows != fit->data[name].n_elem) || (noise[name].n_cols != fit->data[name].n_elem))
-      stop("MFDS: the noise covariance of " + name + " does not have the size of the data.");
+      ilike::stop("MFDS: the noise covariance of " + name + " does not have the size of the data.");
   }
   arma::mat R(y.n_elem, y.n_elem, arma::fill::zeros);
   arma::uword offset = 0;
@@ -677,7 +678,7 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
     ++evaluations;
     const arma::colvec mean = mean_function(p).get_colvec(data_variables);
     if (mean.n_elem != y.n_elem)
-      stop("MFDS: the data's mean has " + std::to_string(mean.n_elem) + " values, and the data " + std::to_string(y.n_elem) + ".");
+      ilike::stop("MFDS: the data's mean has " + std::to_string(mean.n_elem) + " values, and the data " + std::to_string(y.n_elem) + ".");
     return mean;
   };
 
@@ -710,7 +711,7 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
         Parameters moved = first.deep_copy();
         moved[fit->names[j]] = second[fit->names[j]];
         if (!arma::approx_equal(fit->noise_at(moved), fit->noise_at(first), "absdiff", 0.0))
-          stop("MFDS: the noise of the data depends on " + fit->names[j] + ", which the data's mean reads too. In a hierarchical model the noise may depend "
+          ilike::stop("MFDS: the noise of the data depends on " + fit->names[j] + ", which the data's mean reads too. In a hierarchical model the noise may depend "
                "on hyperparameters only.");
       }
   std::vector<bool> theta_element(fit->size, false);
@@ -723,7 +724,7 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
       theta_element[fit->offsets[j] + e] = fit->is_theta[j];
   }
   if (phi_names.empty())
-    stop("MFDS: every parameter is read by the data's mean, so none is left as a hyperparameter. Write the model centred: "
+    ilike::stop("MFDS: every parameter is read by the data's mean, so none is left as a hyperparameter. Write the model centred: "
          "theta[k] ~ norm(mu, tau) and a mean that reads theta only, not mu + tau * z[k].");
 
   // the groups: elements of theta that a term of the prior or of the
@@ -812,7 +813,7 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
       if (reads[n])
       {
         if (code[n] >= K)
-          stop("MFDS: internal: the groups of the data could not be told apart.");
+          ilike::stop("MFDS: internal: the groups of the data could not be told apart.");
         owner[n] = code[n];
       }
   }
@@ -853,7 +854,7 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
   for (arma::uword a = 0; a < y.n_elem; ++a)
     for (arma::uword b = 0; b < a; ++b)
       if ((R(a, b) != 0.0) && (owner[a] != owner[b]))
-        stop("MFDS: the noise of values " + std::to_string(b + 1) + " and " + std::to_string(a + 1) + " of the data is correlated, but they belong to "
+        ilike::stop("MFDS: the noise of values " + std::to_string(b + 1) + " and " + std::to_string(a + 1) + " of the data is correlated, but they belong to "
              "different groups of parameters, which must be independent given the hyperparameters.");
 
   // the prior's terms of each group, and those of phi
@@ -881,11 +882,11 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
   {
     auto found = variable_of.find(working_names[w]);
     if ((found == variable_of.end()) || !fit->is_theta[found->second])
-      stop("MFDS: working_prior has " + working_names[w] + ", which is not a parameter that the data's mean reads.");
+      ilike::stop("MFDS: working_prior has " + working_names[w] + ", which is not a parameter that the data's mean reads.");
     const size_t j = found->second;
     const std::vector<double> values = Rcpp::as<std::vector<double>>(working[w]);
     if ((values.size() != 2) || !(values[1] > 0.0) || !std::isfinite(values[0]) || !std::isfinite(values[1]))
-      stop("MFDS: working_prior gives each parameter c(mean, sd), with sd above 0.");
+      ilike::stop("MFDS: working_prior gives each parameter c(mean, sd), with sd above 0.");
     given[j] = true;
     for (size_t e = 0; e < first[fit->names[j]].n_elem; ++e)
     {
@@ -899,7 +900,7 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
     {
       need_draws = true;
       if (!improper.empty())
-        stop("MFDS: the prior of " + *improper.begin() + " cannot be simulated (it is improper), so the working prior of " + fit->names[j] +
+        ilike::stop("MFDS: the prior of " + *improper.begin() + " cannot be simulated (it is improper), so the working prior of " + fit->names[j] +
              " has to be given: working_prior = list(" + fit->names[j] + " = c(mean, sd)), wide enough to cover its posterior (on the log scale for "
              "a positive parameter).");
     }
@@ -930,7 +931,7 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
     g.noise = R.submat(g.data, g.data);
     arma::mat factor;
     if ((g.data.n_elem > 0) && !arma::chol(factor, arma::symmatu(g.noise)))
-      stop("MFDS: the noise covariance of a group's data is not positive definite.");
+      ilike::stop("MFDS: the noise covariance of a group's data is not positive definite.");
     if (need_draws)
     {
       const arma::mat own = draws.rows(g.elements);
@@ -949,9 +950,9 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
       }
     g.working_mean = working_mean.elem(g.elements);
     if (!g.working_covariance.is_finite() || !arma::chol(factor, arma::symmatu(g.working_covariance)))
-      stop("MFDS: the working prior of a group of parameters has a singular covariance: give it with working_prior.");
+      ilike::stop("MFDS: the working prior of a group of parameters has a singular covariance: give it with working_prior.");
     if (number_of_ensemble_members <= d)
-      stop("MFDS: " + std::to_string(number_of_ensemble_members) + " ensemble members are too few: more than " + std::to_string(d) +
+      ilike::stop("MFDS: " + std::to_string(number_of_ensemble_members) + " ensemble members are too few: more than " + std::to_string(d) +
            " are needed, the number of parameter values in a group.");
   }
 
@@ -1014,7 +1015,7 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
     for (size_t j = 0; j < J; ++j)
       G.col(j) = mean_at(fit->to_model(U.col(j)));
     if (!G.is_finite())
-      stop("MFDS: the data's mean is NaN or infinite at a member of the ensemble. It should be defined wherever the working prior puts mass "
+      ilike::stop("MFDS: the data's mean is NaN or infinite at a member of the ensemble. It should be defined wherever the working prior puts mass "
            "(working_prior sets it).");
     double change = 0.0;
     for (size_t k = 0; k < K; ++k)
@@ -1069,7 +1070,7 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
     if ((tolerance > 0.0) && (below >= 2))
       break;
     if ((iteration % 10) == 0)
-      Rcpp::checkUserInterrupt();
+      ilike::check_user_interrupt();
   }
 
   // the points, their densities q_k and the data's mean at them
@@ -1089,7 +1090,7 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
     std::vector<arma::colvec> centres(1, means[k]);
     std::vector<arma::mat> factors_of(1);
     if (!arma::chol(factors_of[0], arma::symmatu(covariances[k]), "lower"))
-      stop("MFDS: the ensemble of a group of parameters has collapsed: use more members.");
+      ilike::stop("MFDS: the ensemble of a group of parameters has collapsed: use more members.");
     if (unknown_noise && (g.data.n_elem > 0))
     {
       const arma::mat precision = arma::inv_sympd(arma::symmatu(covariances[k])), prior_precision = arma::inv_sympd(arma::symmatu(g.working_covariance));
@@ -1159,7 +1160,7 @@ Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameter
       g.log_weights(i) = std::isfinite(value) ? g.log_weights(i) + value : -arma::datum::inf;
     }
     if ((i % 100) == 0)
-      Rcpp::checkUserInterrupt();
+      ilike::check_user_interrupt();
   }
 
   // the prior's terms as a quadratic function of u, checked at several values
@@ -1308,7 +1309,7 @@ SEXP do_mfds_groups_target_gradient()
 arma::colvec do_mfds_groups_gradient_at(const Rcpp::List &phi)
 {
   if (current_fit == NULL)
-    Rcpp::stop("MFDS: the stored points are not available.");
+    ilike::stop("MFDS: the stored points are not available.");
   return current_fit->gradient(list_to_parameters(phi));
 }
 
@@ -1318,7 +1319,7 @@ arma::colvec do_mfds_groups_gradient_at(const Rcpp::List &phi)
 arma::colvec do_mfds_groups_log_target(const std::vector<std::string> &names, const arma::mat &phi)
 {
   if (current_fit == NULL)
-    Rcpp::stop("MFDS: the stored points are not available.");
+    ilike::stop("MFDS: the stored points are not available.");
   arma::colvec out(phi.n_rows);
   for (arma::uword r = 0; r < phi.n_rows; ++r)
   {
@@ -1341,7 +1342,7 @@ arma::colvec do_mfds_groups_log_target(const std::vector<std::string> &names, co
 Rcpp::List do_mfds_groups_start(const Rcpp::List &model_R, const Rcpp::List &parameters_R, size_t n, size_t seed)
 {
   if (current_fit == NULL)
-    Rcpp::stop("MFDS: the stored points are not available.");
+    ilike::stop("MFDS: the stored points are not available.");
   const RecipeValue model = recipe_from_R(model_R), constants = recipe_from_R(parameters_R);
   std::unique_ptr<IndependentProposalKernel> prior(get_prior_as_simulate_only_proposal(model, constants));
   RandomNumberGenerator rng;
@@ -1359,7 +1360,7 @@ Rcpp::List do_mfds_groups_start(const Rcpp::List &model_R, const Rcpp::List &par
     weights(m) = std::isfinite(value) ? value - own : -arma::datum::inf;
   }
   if (!std::isfinite(weights.max()))
-    Rcpp::stop("MFDS: no draw of the hyperparameters' prior has a finite density: give starting values with initial_values.");
+    ilike::stop("MFDS: no draw of the hyperparameters' prior has a finite density: give starting values with initial_values.");
   const arma::colvec probabilities = arma::exp(weights - log_sum_exp(weights));
   Rcpp::List out(n);
   for (size_t c = 0; c < n; ++c)
@@ -1394,7 +1395,7 @@ Rcpp::List do_mfds_groups_start(const Rcpp::List &model_R, const Rcpp::List &par
 Rcpp::List do_mfds_groups_theta(const std::vector<std::string> &names, const arma::mat &phi, size_t seed)
 {
   if (current_fit == NULL)
-    Rcpp::stop("MFDS: the stored points are not available.");
+    ilike::stop("MFDS: the stored points are not available.");
   const GroupedFit &fit = *current_fit;
   RandomNumberGenerator rng;
   rng.seed(seed);
@@ -1448,7 +1449,7 @@ Rcpp::List do_mfds_groups_theta(const std::vector<std::string> &names, const arm
         out(r, columns[e]) = stacked[chosen](e);
     }
     if ((r % 500) == 0)
-      Rcpp::checkUserInterrupt();
+      ilike::check_user_interrupt();
   }
   return Rcpp::List::create(Rcpp::Named("theta") = out, Rcpp::Named("ess") = std::vector<double>(ess.begin(), ess.end()));
 }

@@ -2,6 +2,7 @@
 #define HIERARCHICALMETRIC_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 #include <string>
 #include <vector>
 #include <map>
@@ -126,7 +127,7 @@ public:
       for (const std::string &name : this->blocks[b].variables)
       {
         if (owner.count(name))
-          Rcpp::stop("metric = hierarchical: " + name + " is in two blocks.");
+          ilike::stop("metric = hierarchical: " + name + " is in two blocks.");
         owner[name] = b;
       }
     std::vector<std::vector<arma::uword>> in(this->blocks.size());
@@ -135,7 +136,7 @@ public:
     {
       const arma::uword size = base[name].n_elem;
       if (!owner.count(name))
-        Rcpp::stop("metric = hierarchical: " + name + " is moved, so it is in one of the metric's blocks.");
+        ilike::stop("metric = hierarchical: " + name + " is moved, so it is in one of the metric's blocks.");
       for (arma::uword k = 0; k < size; ++k)
         in[owner[name]].push_back(offset + k);
       where[name] = std::make_pair(offset, size);
@@ -144,7 +145,7 @@ public:
     }
     for (const auto &o : owner)
       if (!where.count(o.first))
-        Rcpp::stop("metric = hierarchical: a block names " + o.first + ", which the move does not move.");
+        ilike::stop("metric = hierarchical: a block names " + o.first + ", which the move does not move.");
     this->positions.clear();
     this->position.clear();
     this->values.clear();
@@ -172,26 +173,26 @@ public:
             // (C542) an expression: evaluated at each point (position -1, no value)
             for (const std::string &read : f.reads)
               if (!owner.count(read) || (owner[read] == b))
-                Rcpp::stop("metric = hierarchical: a block's features read the variables of other blocks (" + read + " is not one).");
+                ilike::stop("metric = hierarchical: a block's features read the variables of other blocks (" + read + " is not one).");
             continue;
           }
           if (!owner.count(f.variable) || (owner[f.variable] == b))
-            Rcpp::stop("metric = hierarchical: a block's features read the variables of other blocks (" + f.variable + " is not one).");
+            ilike::stop("metric = hierarchical: a block's features read the variables of other blocks (" + f.variable + " is not one).");
           const std::pair<arma::uword, arma::uword> &w = where[f.variable];
           if ((f.kind == 3) && (w.second != 1))
-            Rcpp::stop("metric = hierarchical: the feature " + f.variable + " has " + std::to_string(w.second) +
+            ilike::stop("metric = hierarchical: the feature " + f.variable + " has " + std::to_string(w.second) +
                        " elements; write " + f.variable + "[k], or " + f.variable + "[i] for element i of the block.");
           for (arma::uword i = 0; i < nb; ++i)
           {
             const arma::uword e = (f.kind == 2) ? i : ((f.kind == 1) ? f.element : 0);
             if (e >= w.second)
-              Rcpp::stop("metric = hierarchical: a feature reads element " + std::to_string(e + 1) + " of " + f.variable + ", which has " +
+              ilike::stop("metric = hierarchical: a feature reads element " + std::to_string(e + 1) + " of " + f.variable + ", which has " +
                          std::to_string(w.second) + (f.kind == 2 ? " (with [i], it has one element for each element of the block)." : "."));
             pos(i, k) = (long long)(w.first + e);
           }
         }
         if ((term.phi.n_cols != term.features.size()) || ((term.phi.n_rows != 1) && (term.phi.n_rows != nb)))
-          Rcpp::stop("metric = hierarchical: phi has " + std::to_string(term.phi.n_cols) + " value(s) for " +
+          ilike::stop("metric = hierarchical: phi has " + std::to_string(term.phi.n_cols) + " value(s) for " +
                      std::to_string(term.features.size()) + " feature(s).");
         block_position.push_back(pos);
         block_values.push_back(val);

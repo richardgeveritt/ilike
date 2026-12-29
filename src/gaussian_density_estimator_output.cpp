@@ -1,4 +1,5 @@
 #include "gaussian_density_estimator_output.h"
+#include "hooks.h"
 #include "gaussian_density_estimator.h"
 #include "sample_mean_vector_parameter_estimator.h"
 #include "sample_covariance_matrix_parameter_estimator.h"
@@ -94,7 +95,7 @@ double GaussianDensityEstimatorOutput::evaluate(const Data &point) const
   // covariance) used to be returned in its place, without a message: a
   // different, biased estimator from the one asked for. Now refused.
   if ( (this->estimator->get_unbiased()==true) && !(this->n>d+3) )
-    Rcpp::stop("sl(M, unbiased = true): the unbiased estimate needs more than d + 3 simulations, d the number of summary statistics (here d = " +
+    ilike::stop("sl(M, unbiased = true): the unbiased estimate needs more than d + 3 simulations, d the number of summary statistics (here d = " +
                std::to_string(d) + " and M = " + std::to_string(this->n) + "): use more simulations, or leave out unbiased = true for the ordinary estimate.");
   if ( (this->estimator->get_unbiased()==true) && (this->n>d+3) )
   {

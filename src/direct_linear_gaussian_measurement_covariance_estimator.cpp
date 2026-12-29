@@ -1,4 +1,5 @@
 #include "direct_linear_gaussian_measurement_covariance_estimator.h"
+#include "hooks.h"
 #include "direct_gaussian_measurement_covariance_estimator_output.h"
 #include "transform.h"
 
@@ -58,7 +59,7 @@ DirectLinearGaussianMeasurementCovarianceEstimator::DirectLinearGaussianMeasurem
   this->set_using_parameters = true;
   
   if (this->measurement_variables.size()!=1)
-    Rcpp::stop("DirectGaussianMeasurementCovarianceEstimator - for this EnK likelihood we can only .");
+    ilike::stop("DirectGaussianMeasurementCovarianceEstimator - for this EnK likelihood we can only .");
   
   this->measurement_noise_functions.push_back(measurement_covariance_in);
   this->A_functions.push_back(measurement_matrix_in);

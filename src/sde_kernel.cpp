@@ -1,4 +1,5 @@
 #include "ilike_spectral.h"
+#include "hooks.h"
 #include "ilike_ode.h"
 #include "sde_kernel.h"
 #include "particle.h"
@@ -91,27 +92,27 @@ void SDEKernel::check() const
     // (FN1) one flow per variable, and likewise its inverse and log-Jacobian
     const size_t n = this->variables.size();
     if (this->flows.size() != n)
-      Rcpp::stop("sde: flow lists " + std::to_string(this->flows.size()) + " functions for a state of " + std::to_string(n) +
+      ilike::stop("sde: flow lists " + std::to_string(this->flows.size()) + " functions for a state of " + std::to_string(n) +
                  " variables (one per variable, in the state's order).");
     if ((!this->inverse_flows.empty() && (this->inverse_flows.size() != n)) || (!this->log_jacobians.empty() && (this->log_jacobians.size() != n)))
-      Rcpp::stop("sde: inverse_flow and log_jacobian list one function per variable, as flow does (" + std::to_string(n) + ").");
+      ilike::stop("sde: inverse_flow and log_jacobian list one function per variable, as flow does (" + std::to_string(n) + ").");
     if ((this->flow != NULL) || (this->inverse_flow != NULL) || (this->log_jacobian != NULL))
-      Rcpp::stop("sde: flow, inverse_flow and log_jacobian are all given per variable ([cpp::f, cpp::g]) or all for the whole state.");
+      ilike::stop("sde: flow, inverse_flow and log_jacobian are all given per variable ([cpp::f, cpp::g]) or all for the whole state.");
   }
   if (this->scheme == Scheme::strang)
   {
     const bool joint = (this->flow != NULL) && (this->inverse_flow != NULL) && (this->log_jacobian != NULL);
     const bool separate = this->per_variable() && !this->inverse_flows.empty() && !this->log_jacobians.empty();
     if (!joint && !separate && !this->numerical_flow() && (this->has_nonlinear() || (this->flow != NULL) || this->per_variable()))
-      Rcpp::stop("sde with scheme = strang(): the flow of the nonlinear part, its inverse and the log of the determinant of its Jacobian "
+      ilike::stop("sde with scheme = strang(): the flow of the nonlinear part, its inverse and the log of the determinant of its Jacobian "
                  "are needed. Write the nonlinear part as expressions, nonlinear = [g1, g2, …], and they are worked out; or give them "
                  "(flow = cpp::f, inverse_flow = cpp::g, log_jacobian = cpp::j).");
   }
   if ((this->scheme == Scheme::linear_noise) && (this->jacobian == NULL) && (this->has_nonlinear() || !this->has_A))
-    Rcpp::stop("sde with scheme = linear_noise(): the derivatives of the drift are needed, so write it as expressions: drift = [f1, f2, …], or "
+    ilike::stop("sde with scheme = linear_noise(): the derivatives of the drift are needed, so write it as expressions: drift = [f1, f2, …], or "
                "nonlinear = [g1, g2, …] beside linear = A.");
   if (this->stiff && (this->scheme == Scheme::lie_trotter) && (this->jacobian == NULL))
-    Rcpp::stop("sde with scheme = lie_trotter(stiff = true): the nonlinear part is integrated by a method that needs its derivatives, so write it as expressions: "
+    ilike::stop("sde with scheme = lie_trotter(stiff = true): the nonlinear part is integrated by a method that needs its derivatives, so write it as expressions: "
                "drift = [f1, f2, …] or nonlinear = [g1, g2, …].");
   // (OD5) with exact observations, Strang's step is inverted on the observed
   // variables alone, so no expression of theirs may read a latent one, and
@@ -122,25 +123,25 @@ void SDEKernel::check() const
       for (size_t i = 0; i < this->variables.size(); ++i)
         for (size_t j = 0; j < this->variables.size(); ++j)
           if ((this->reads_state(i, j) != 0.0) && (this->is_observed(this->variables[i]) != this->is_observed(this->variables[j])))
-            Rcpp::stop("sde with exact observations: with scheme = strang() the nonlinear part of " + this->variables[i] + " may not read " +
+            ilike::stop("sde with exact observations: with scheme = strang() the nonlinear part of " + this->variables[i] + " may not read " +
                        this->variables[j] + ", as only one of them is observed: put that term in linear = A, with nonlinear = […] for the rest" +
                        ((this->whole_drift != NULL) ? " (drift = […] counts every term it is written with)" : "") +
                        ", or use lie_trotter(), linear_noise() or euler_maruyama().");
   }
   else if (!this->observed.empty() && (this->scheme == Scheme::strang) && !this->per_variable() && (this->has_nonlinear() || (this->flow != NULL)))
-    Rcpp::stop("sde with exact observations: scheme = strang() needs the flow given per variable (flow = [cpp::f_y, cpp::f_u], "
+    ilike::stop("sde with exact observations: scheme = strang() needs the flow given per variable (flow = [cpp::f_y, cpp::f_u], "
                "and likewise inverse_flow and log_jacobian, each a function of its own variable), so that the step can be "
                "inverted on the observed variables alone; this needs a nonlinear part that acts on each variable separately. "
                "Otherwise use lie_trotter() or euler_maruyama().");
   if ((this->flow != NULL) && (this->drift == NULL) && (this->scheme == Scheme::euler_maruyama))
-    Rcpp::stop("sde with scheme = euler_maruyama(): the nonlinear part of the drift is needed as a function (nonlinear = cpp::gamma), not only its flow.");
+    ilike::stop("sde with scheme = euler_maruyama(): the nonlinear part of the drift is needed as a function (nonlinear = cpp::gamma), not only its flow.");
 }
 
 double SDEKernel::step_length(const Parameters &parameters) const
 {
   const arma::mat* h = parameters.find_vector(this->time_difference);
   if ((h == NULL) || (h->n_elem == 0))
-    Rcpp::stop("sde: the time difference " + this->time_difference + " is not set (the sde needs time = ssm(…)).");
+    ilike::stop("sde: the time difference " + this->time_difference + " is not set (the sde needs time = ssm(…)).");
   return (*h)[0];
 }
 
@@ -152,7 +153,7 @@ arma::mat SDEKernel::A_at(const Parameters &parameters, size_t d) const
   if ((A.n_rows == 1) && (A.n_cols == 1) && (d > 1))
     A = A(0, 0)*arma::eye(d, d);
   if ((A.n_rows != d) || (A.n_cols != d))
-    Rcpp::stop("sde: linear is " + std::to_string(A.n_rows) + " x " + std::to_string(A.n_cols) + ", the state has " + std::to_string(d) + " elements.");
+    ilike::stop("sde: linear is " + std::to_string(A.n_rows) + " x " + std::to_string(A.n_cols) + ", the state has " + std::to_string(d) + " elements.");
   return A;
 }
 
@@ -167,7 +168,7 @@ arma::colvec SDEKernel::gamma_at(const arma::colvec &x, const Parameters &parame
     return arma::colvec(x.n_elem, arma::fill::zeros);
   arma::colvec g = this->drift(x, parameters);
   if (g.n_elem != x.n_elem)
-    Rcpp::stop("sde: nonlinear returned " + std::to_string(g.n_elem) + " values for a state of " + std::to_string(x.n_elem) + ".");
+    ilike::stop("sde: nonlinear returned " + std::to_string(g.n_elem) + " values for a state of " + std::to_string(x.n_elem) + ".");
   return g;
 }
 
@@ -305,7 +306,7 @@ void SDEKernel::linear_noise_moments(const Parameters &parameters, const arma::c
   const arma::uword d = x.n_elem;
   const arma::mat Q = Sigma*Sigma.t();
   if ((Q.n_rows != d) || (Q.n_cols != d))
-    Rcpp::stop("sde: diffusion does not have the state's number of rows.");
+    ilike::stop("sde: diffusion does not have the state's number of rows.");
   auto drift_jacobian = [&](const arma::colvec &m) {
     if (this->jacobian == NULL)
       return A;
@@ -394,7 +395,7 @@ arma::colvec SDEKernel::strang_flow(const arma::colvec &x, double h, const Param
     {
       arma::colvec part = this->flows[j](arma::colvec(x.subvec(b[j].first, b[j].first + b[j].second - 1)), h, like);
       if (part.n_elem != b[j].second)
-        Rcpp::stop("sde: the flow of " + this->variables[j] + " returned " + std::to_string(part.n_elem) + " values for " +
+        ilike::stop("sde: the flow of " + this->variables[j] + " returned " + std::to_string(part.n_elem) + " values for " +
                    std::to_string(b[j].second) + ".");
       y.subvec(b[j].first, b[j].first + b[j].second - 1) = part;
     }
@@ -414,7 +415,7 @@ arma::colvec SDEKernel::strang_inverse(const arma::colvec &x, double h, const Pa
     {
       arma::colvec part = this->inverse_flows[j](arma::colvec(x.subvec(b[j].first, b[j].first + b[j].second - 1)), h, like);
       if (part.n_elem != b[j].second)
-        Rcpp::stop("sde: the inverse flow of " + this->variables[j] + " returned " + std::to_string(part.n_elem) + " values for " +
+        ilike::stop("sde: the inverse flow of " + this->variables[j] + " returned " + std::to_string(part.n_elem) + " values for " +
                    std::to_string(b[j].second) + ".");
       y.subvec(b[j].first, b[j].first + b[j].second - 1) = part;
     }
@@ -461,7 +462,7 @@ void SDEKernel::moments(const Parameters &parameters, const arma::colvec &x, arm
   const arma::mat A = this->A_at(parameters, x.n_elem);
   const arma::mat Sigma = this->Sigma_at(parameters);
   if (Sigma.is_zero())
-    Rcpp::stop("sde: the diffusion is 0, so the state is not random and a step has no density. A state without noise is the solution of "
+    ilike::stop("sde: the diffusion is 0, so the state is not random and a step has no density. A state without noise is the solution of "
                "an ordinary differential equation: x <- ode(drift = [...], initial = [...], times = ...).");
   if (this->scheme == Scheme::linear_noise)
   {
@@ -476,7 +477,7 @@ void SDEKernel::moments(const Parameters &parameters, const arma::colvec &x, arm
       mean = x + h*(A*x + this->gamma_at(x, parameters));
     covariance = h*Sigma*Sigma.t();
     if ((covariance.n_rows != x.n_elem) || (covariance.n_cols != x.n_elem))
-      Rcpp::stop("sde: diffusion does not have the state's number of rows.");
+      ilike::stop("sde: diffusion does not have the state's number of rows.");
     return;
   }
   arma::mat eAh;
@@ -517,7 +518,7 @@ Parameters SDEKernel::shaped(const arma::colvec &x, const Parameters &like) cons
   {
     arma::mat shape = like[v];
     if (at + shape.n_elem > x.n_elem)
-      Rcpp::stop("sde: the state's variables do not match the step's size (internal error).");
+      ilike::stop("sde: the state's variables do not match the step's size (internal error).");
     output[v] = arma::reshape(x.subvec(at, at + shape.n_elem - 1), shape.n_rows, shape.n_cols);
     at += shape.n_elem;
   }
@@ -544,14 +545,14 @@ void SDEKernel::observed_split(const Parameters &like, arma::uvec &o, arma::uvec
 arma::colvec SDEKernel::observed_data() const
 {
   if (this->observed_values == NULL)
-    Rcpp::stop("sde with exact observations: the step has no data (internal error).");
+    ilike::stop("sde with exact observations: the step has no data (internal error).");
   std::vector<double> values;
   for (const std::string &v : this->variables)
     if (std::find(this->observed.begin(), this->observed.end(), v) != this->observed.end())
     {
       const arma::mat* y = this->observed_values->find_vector(v);
       if (y == NULL)
-        Rcpp::stop("sde with exact observations: the data have no " + v + " at this time.");
+        ilike::stop("sde with exact observations: the data have no " + v + " at this time.");
       for (arma::uword k = 0; k < y->n_elem; ++k)
         values.push_back((*y)[k]);
     }
@@ -562,7 +563,7 @@ void SDEKernel::conditioned(const arma::colvec &mean, const arma::mat &covarianc
                             const arma::colvec &y, arma::colvec &latent_mean, arma::mat &latent_covariance) const
 {
   if (y.n_elem != o.n_elem)
-    Rcpp::stop("sde with exact observations: the data have " + std::to_string(y.n_elem) + " values, the observed variables " +
+    ilike::stop("sde with exact observations: the data have " + std::to_string(y.n_elem) + " values, the observed variables " +
                std::to_string(o.n_elem) + ".");
   if (l.n_elem == 0)
     return;
@@ -633,7 +634,7 @@ void SDEKernel::conditioned_step(const Parameters &from, const Data &values, arm
     {
       const arma::mat* value = values.find_vector(v);
       if (value == NULL)
-        Rcpp::stop("sde with exact observations: the data have no " + v + ".");
+        ilike::stop("sde with exact observations: the data have no " + v + ".");
       for (arma::uword k = 0; k < value->n_elem; ++k)
         ys.push_back((*value)[k]);
     }
@@ -677,7 +678,7 @@ bool SDEKernel::observed_step(const Particle &from, arma::uvec &fixed, arma::uve
   if (!this->conditioning())
     return false;
   if (this->observed_values == NULL)
-    Rcpp::stop("sde with exact observations: the step has no data (internal error).");
+    ilike::stop("sde with exact observations: the step has no data (internal error).");
   double log_marginal;
   this->conditioned_step(from.parameters, *this->observed_values, fixed, free, y, mean, covariance, log_marginal);
   return true;
@@ -804,21 +805,21 @@ Parameters SDEKernel::subsample_simulate(RandomNumberGenerator &rng,
                                          const std::string &variable,
                                          const Particle &particle) const
 {
-  Rcpp::stop("sde: a step draws the whole state, not one variable.");
+  ilike::stop("sde: a step draws the whole state, not one variable.");
 }
 
 arma::mat SDEKernel::specific_gradient_of_log(const std::string &variable,
                                               const Particle &proposed_particle,
                                               const Particle &old_particle)
 {
-  Rcpp::stop("sde: the gradient of a scheme's step is not written.");
+  ilike::stop("sde: the gradient of a scheme's step is not written.");
 }
 
 arma::mat SDEKernel::specific_subsample_gradient_of_log(const std::string &variable,
                                                         const Particle &proposed_particle,
                                                         const Particle &old_particle)
 {
-  Rcpp::stop("sde: the gradient of a scheme's step is not written.");
+  ilike::stop("sde: the gradient of a scheme's step is not written.");
 }
 
 void SDEKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

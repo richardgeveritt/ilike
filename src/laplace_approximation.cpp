@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include <cmath>
 #include "laplace_approximation.h"
 #include "stochastic_approximation.h"
@@ -41,12 +42,12 @@ namespace
     arma::colvec values;
     arma::mat vectors;
     if (!arma::eig_sym(values, vectors, 0.5*(S + S.t())))
-      Rcpp::stop("Laplace: the eigenvalues of the conditioned covariance could not be found.");
+      ilike::stop("Laplace: the eigenvalues of the conditioned covariance could not be found.");
     const double top = std::max(values.max(), 0.0);
     for (arma::uword i = 0; i < values.n_elem; ++i)
     {
       if (values(i) < -1e-8*std::max(top, 1.0))
-        Rcpp::stop("Laplace: the conditioned covariance is not positive semidefinite.");
+        ilike::stop("Laplace: the conditioned covariance is not positive semidefinite.");
       values(i) = (values(i) > 0.0) ? std::sqrt(values(i)) : 0.0;
     }
     return vectors*arma::diagmat(values);
@@ -67,7 +68,7 @@ std::vector<double> takahashi(const Eigen::SparseMatrix<double> &L)
   std::vector<double> Z(L.nonZeros(), 0.0);
   for (int i = 0; i < n; ++i)
     if ((outer[i] == outer[i + 1]) || (inner[outer[i]] != i))
-      Rcpp::stop("Laplace: the sparse factor has no diagonal entry first in a column.");
+      ilike::stop("Laplace: the sparse factor has no diagonal entry first in a column.");
   // Z(r, c), r and c both on the factor's pattern of a later column
   auto at = [&](int r, int c) -> double {
     if (r < c)
@@ -76,7 +77,7 @@ std::vector<double> takahashi(const Eigen::SparseMatrix<double> &L)
     const int* end = inner + outer[c + 1];
     const int* found = std::lower_bound(begin, end, r);
     if ((found == end) || (*found != r))
-      Rcpp::stop("Laplace: selected inversion needs an entry off the factor's pattern.");
+      ilike::stop("Laplace: selected inversion needs an entry off the factor's pattern.");
     return Z[found - inner];
   };
   // Takahashi, from the last column back: with l_k = L(k, i)/L(i, i) for the
@@ -225,7 +226,7 @@ void LaplaceApproximation::fit_sparse(const LaplaceTarget &target, const arma::c
   arma::colvec z = z0;
   double f = target.log(z);
   if (!std::isfinite(f))
-    Rcpp::stop("Laplace: the log target is not finite at the starting point.");
+    ilike::stop("Laplace: the log target is not finite at the starting point.");
   const arma::mat &A = target.constraint;
   const arma::uword k = A.n_rows;
   if (k > 0)
@@ -233,7 +234,7 @@ void LaplaceApproximation::fit_sparse(const LaplaceTarget &target, const arma::c
     z = onto_constraint(A, target.constraint_value, z);
     f = target.log(z);
     if (!std::isfinite(f))
-      Rcpp::stop("Laplace: the log target is not finite at the starting point on the constraint.");
+      ilike::stop("Laplace: the log target is not finite at the starting point on the constraint.");
   }
   arma::colvec g = target.gradient(z);
   // the low-rank part U U' added to P: the soft term's u (part of the
@@ -277,7 +278,7 @@ void LaplaceApproximation::fit_sparse(const LaplaceTarget &target, const arma::c
   while (this->iterations < max_iterations)
   {
     if (!g.is_finite())
-      Rcpp::stop("Laplace: the gradient of the log target is not finite.");
+      ilike::stop("Laplace: the gradient of the log target is not finite.");
     if (arma::norm(along_constraint(A, g)) < tolerance)
     {
       this->converged = true;
@@ -295,7 +296,7 @@ void LaplaceApproximation::fit_sparse(const LaplaceTarget &target, const arma::c
         break;
       shift = (shift == 0.0) ? 1e-8*std::max(1.0, Eigen::VectorXd(P.diagonal()).cwiseAbs().maxCoeff()) : 10.0*shift;
       if (shift > 1e12)
-        Rcpp::stop("Laplace: the Hessian of the log target is not finite.");
+        ilike::stop("Laplace: the Hessian of the log target is not finite.");
     }
     const arma::colvec step = constrained_step(A, X);
     // (E) the shared backtracking search, with its test "the log target
@@ -322,10 +323,10 @@ void LaplaceApproximation::fit_sparse(const LaplaceTarget &target, const arma::c
   // ((C587) with a low-rank part, P may be singular on its own: the caller's
   // dense route can then still work)
   if ((llt.info() != Eigen::Success) && (U.n_cols > 0))
-    Rcpp::stop("Laplace (sparse route): the precision without its low-rank part (soft sum-to-zero terms, exact constraints) is not "
+    ilike::stop("Laplace (sparse route): the precision without its low-rank part (soft sum-to-zero terms, exact constraints) is not "
                "definite, which the sparse route cannot use (ilike_sparse_singular).");
   if (llt.info() != Eigen::Success)
-    Rcpp::stop("Laplace: the Hessian of the log target at the mode is not negative definite, so there is no Gaussian "
+    ilike::stop("Laplace: the Hessian of the log target at the mode is not negative definite, so there is no Gaussian "
                "approximation there (the mode may not have been reached: try more iterations, or another start; with an "
                "exact constraint, every connected part of the field needs data).");
   // log|P_c| = 2 sum log diag(L) + log|I + U'P^-1 U| (the determinant lemma);
@@ -347,7 +348,7 @@ void LaplaceApproximation::fit_sparse(const LaplaceTarget &target, const arma::c
       largest = std::max(largest, pivot);
     }
     if ((U.n_cols > 0) && !(smallest > 1e-10*largest))
-      Rcpp::stop("Laplace (sparse route): the precision without its low-rank part (soft sum-to-zero terms, exact constraints) is singular, "
+      ilike::stop("Laplace (sparse route): the precision without its low-rank part (soft sum-to-zero terms, exact constraints) is singular, "
                  "which the sparse route cannot use (ilike_sparse_singular).");
   }
   for (int c = 0; c < L.outerSize(); ++c)
@@ -424,7 +425,7 @@ arma::colvec LaplaceApproximation::covariance_times(const arma::colvec &b) const
   if (this->covariance.n_elem > 0)
     return this->covariance*b;
   if (this->factor == NULL)
-    Rcpp::stop("Laplace: no covariance has been made.");
+    ilike::stop("Laplace: no covariance has been made.");
   const Eigen::SimplicialLLT<Eigen::SparseMatrix<double>> &llt = *this->factor;
   auto solve = [&](const arma::mat &B) {
     Eigen::Map<const Eigen::MatrixXd> rhs(B.memptr(), B.n_rows, B.n_cols);
@@ -452,7 +453,7 @@ arma::colvec LaplaceApproximation::covariance_entries(const std::vector<arma::uw
     return entries;
   }
   if (this->factor == NULL)
-    Rcpp::stop("Laplace: no covariance has been made.");
+    ilike::stop("Laplace: no covariance has been made.");
   typedef Eigen::SparseMatrix<double> Sparse;
   const Eigen::SimplicialLLT<Sparse> &llt = *this->factor;
   Sparse L = llt.matrixL();
@@ -472,7 +473,7 @@ arma::colvec LaplaceApproximation::covariance_entries(const std::vector<arma::uw
     const int* end = inner + outer[c + 1];
     const int* found = std::lower_bound(begin, end, r);
     if ((found == end) || (*found != r))
-      Rcpp::stop("Laplace: an entry of the covariance off the factor's pattern was asked for.");
+      ilike::stop("Laplace: an entry of the covariance off the factor's pattern was asked for.");
     entries(i) = Z[found - inner];
   }
   const arma::mat &U = this->low_rank, &A = this->constraint_rows;
@@ -507,7 +508,7 @@ void LaplaceApproximation::fit(const LaplaceTarget &target, const arma::colvec &
   arma::colvec z = onto_constraint(A, target.constraint_value, z0);
   double f = target.log(z);
   if (!std::isfinite(f))
-    Rcpp::stop("Laplace: the log target is not finite at the starting point.");
+    ilike::stop("Laplace: the log target is not finite at the starting point.");
   arma::colvec g = this->gradient_at(target, z);
   this->converged = false;
   this->iterations = 0;
@@ -534,7 +535,7 @@ void LaplaceApproximation::fit(const LaplaceTarget &target, const arma::colvec &
     while (this->iterations < max_iterations)
     {
       if (!g.is_finite())
-        Rcpp::stop("Laplace: the gradient of the log target is not finite.");
+        ilike::stop("Laplace: the gradient of the log target is not finite.");
       if (arma::norm(g) < tolerance)
       {
         this->converged = true;
@@ -576,7 +577,7 @@ void LaplaceApproximation::fit(const LaplaceTarget &target, const arma::colvec &
   while (!use_lbfgs && (this->iterations < max_iterations))
   {
     if (!g.is_finite())
-      Rcpp::stop("Laplace: the gradient of the log target is not finite. The log target may have no mode: in a hierarchical model the joint density grows without "
+      ilike::stop("Laplace: the gradient of the log target is not finite. The log target may have no mode: in a hierarchical model the joint density grows without "
                  "bound as a scale goes to 0 with its latent variables (integrate them out with integrate x with laplace(…) instead).");
     if (arma::norm(along_constraint(A, g)) < tolerance)
     {
@@ -598,14 +599,14 @@ void LaplaceApproximation::fit(const LaplaceTarget &target, const arma::colvec &
       {
         shift = (shift == 0.0) ? 1e-8*std::max(1.0, arma::abs(P.diag()).max()) : 10.0*shift;
         if (!P.is_finite() || (shift > 1e12))
-          Rcpp::stop("Laplace: the Hessian of the log target is not finite.");
+          ilike::stop("Laplace: the Hessian of the log target is not finite.");
       }
       const arma::mat B = arma::join_rows(g, A.t());
       const arma::mat X = arma::solve(arma::trimatu(R), arma::solve(arma::trimatl(R.t()), B));
       step = constrained_step(A, X);
     }
     else if (!curvature_step(-H, g, CurvatureMap::sqrt, 1e-10, step))
-      Rcpp::stop("Laplace: the Hessian of the log target is not finite. The log target may have no mode: in a hierarchical model the joint density grows without "
+      ilike::stop("Laplace: the Hessian of the log target is not finite. The log target may have no mode: in a hierarchical model the joint density grows without "
                  "bound as a scale goes to 0 with its latent variables (integrate them out with integrate x with laplace(…) instead).");
     // (C556) with derivatives by differences the gradient never reaches a
     // tight tolerance (the differences carry the target's noise): stop when
@@ -644,7 +645,7 @@ void LaplaceApproximation::fit(const LaplaceTarget &target, const arma::colvec &
     const arma::mat P = precision + A.t()*A;
     arma::mat R;
     if (!arma::chol(R, P))
-      Rcpp::stop("Laplace: the Hessian of the log target at the mode is not negative definite along the constraint, so there is no "
+      ilike::stop("Laplace: the Hessian of the log target at the mode is not negative definite along the constraint, so there is no "
                  "Gaussian approximation there (every connected part of the field needs data).");
     const arma::mat inverse = arma::inv_sympd(P);
     const arma::mat W = inverse*A.t();
@@ -662,7 +663,7 @@ void LaplaceApproximation::fit(const LaplaceTarget &target, const arma::colvec &
   }
   arma::mat R;
   if (!arma::chol(R, precision))
-    Rcpp::stop("Laplace: the Hessian of the log target at the mode is not negative definite, so there is no Gaussian "
+    ilike::stop("Laplace: the Hessian of the log target at the mode is not negative definite, so there is no Gaussian "
                "approximation there (the mode may not have been reached: try more iterations, or another start).");
   this->mode = z;
   this->log_target = f;
@@ -680,7 +681,7 @@ const arma::mat& LaplaceApproximation::root() const
   if (this->chol_lower.n_elem == 0)
   {
     if (this->covariance.n_elem == 0)
-      Rcpp::stop("Laplace: the covariance is not formed (more than dense_limit elements), so the Gaussian cannot be drawn from.");
+      ilike::stop("Laplace: the covariance is not formed (more than dense_limit elements), so the Gaussian cannot be drawn from.");
     this->chol_lower = this->constrained ? semidefinite_root(this->covariance) : arma::mat(arma::chol(this->covariance, "lower"));
   }
   return this->chol_lower;
@@ -735,7 +736,7 @@ double LaplaceApproximation::log_gaussian(const arma::colvec &z) const
 double LaplaceApproximation::log_density(const arma::colvec &z) const
 {
   if (this->constrained)
-    Rcpp::stop("Laplace: the density of a Gaussian conditioned on a constraint is not available.");
+    ilike::stop("Laplace: the density of a Gaussian conditioned on a constraint is not available.");
   const arma::colvec w = arma::solve(arma::trimatl(this->root()), z - this->mode);
   return -0.5*double(z.n_elem)*std::log(2.0*M_PI) - 0.5*this->log_det_covariance - 0.5*arma::dot(w, w);
 }
@@ -761,11 +762,11 @@ LaplaceProposalKernel::LaplaceProposalKernel(const std::vector<std::string> &var
 void LaplaceProposalKernel::set_degrees_of_freedom(double degrees_of_freedom_in)
 {
   if (this->source != NULL)
-    Rcpp::stop("LaplaceProposalKernel: degrees of freedom are for a mean and covariance.");
+    ilike::stop("LaplaceProposalKernel: degrees of freedom are for a mean and covariance.");
   const double nu = degrees_of_freedom_in;
   const double d = double(this->mean.n_elem);
   if (!(nu > 0.0) || !std::isfinite(nu))
-    Rcpp::stop("LaplaceProposalKernel: the degrees of freedom must be positive.");
+    ilike::stop("LaplaceProposalKernel: the degrees of freedom must be positive.");
   this->degrees_of_freedom = nu;
   this->log_normaliser = std::lgamma(0.5*(nu + d)) - std::lgamma(0.5*nu) - 0.5*d*std::log(nu*M_PI) - arma::accu(arma::log(this->chol_lower.diag()));
 }
@@ -916,13 +917,13 @@ Parameters LaplaceProposalKernel::subsample_independent_simulate(RandomNumberGen
 
 arma::mat LaplaceProposalKernel::independent_gradient_of_log(const std::string &variable, const Parameters &proposed_particle)
 {
-  Rcpp::stop("The Laplace proposal has no gradient.");
+  ilike::stop("The Laplace proposal has no gradient.");
   return arma::mat();
 }
 
 arma::mat LaplaceProposalKernel::subsample_independent_gradient_of_log(const std::string &variable, const Parameters &proposed_particle)
 {
-  Rcpp::stop("The Laplace proposal has no gradient.");
+  ilike::stop("The Laplace proposal has no gradient.");
   return arma::mat();
 }
 

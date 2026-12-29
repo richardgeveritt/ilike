@@ -1,4 +1,5 @@
 #include "hop_proposal_kernel.h"
+#include "hooks.h"
 #include "gradient_estimator.h"
 #include "gradient_estimator_output.h"
 #include "particle.h"
@@ -25,9 +26,9 @@ HopProposalKernel::HopProposalKernel(const std::string &variable_in, const arma:
 :LangevinProposalKernel(variable_in, covariance_in, lambda_in*lambda_in, gradient_estimator_in), variable(variable_in)
 {
   if (!(lambda_in > 0.0) || !(kappa_in > 0.0))
-    Rcpp::stop("ilike::hop: lambda and kappa must be positive.");
+    ilike::stop("ilike::hop: lambda and kappa must be positive.");
   if (covariance_in.n_rows != covariance_in.n_cols)
-    Rcpp::stop("ilike::hop: cov must be a square matrix.");
+    ilike::stop("ilike::hop: cov must be a square matrix.");
   this->kappa = kappa_in;
 }
 
@@ -72,7 +73,7 @@ void HopProposalKernel::make_copy(const HopProposalKernel &another)
 LocalMetric HopProposalKernel::metric_at(const Particle &particle, const arma::uvec* active) const
 {
   if (particle.factor_variables == NULL)
-    Rcpp::stop("ilike::hop with metric = hessian: the move's factors are not known.");
+    ilike::stop("ilike::hop with metric = hessian: the move's factors are not known.");
   std::vector<std::string> names(1, this->variable);
   arma::mat hessian = particle.factor_variables->direct_get_hessian_of_log_at(this->index.get(), names, particle.parameters);
   if (this->transform != NULL)
@@ -80,7 +81,7 @@ LocalMetric HopProposalKernel::metric_at(const Particle &particle, const arma::u
     std::vector<arma::mat> gradients = particle.factor_variables->direct_get_gradients_of_log_at(this->index.get(), names, particle.parameters);
     if (!this->transform->hessian_to_transformed(this->variable, particle.get_transformed_parameters(this),
                                                  arma::vectorise(gradients[0]), hessian))
-      Rcpp::stop("metric = hessian on a transformed scale is available for the transforms log, logit, lower and upper.");
+      ilike::stop("metric = hessian on a transformed scale is available for the transforms log, logit, lower and upper.");
   }
   if ((active != NULL) && (active->n_elem > 0))
     hessian = arma::mat(hessian.submat(*active, *active)); // (C1771)
@@ -93,7 +94,7 @@ void HopProposalKernel::geometry(const Particle &particle, arma::colvec &x, arma
   active.reset();
   auto found = this->proposal_info.find(this->variable);
   if (found == this->proposal_info.end())
-    Rcpp::stop("ilike::hop: no covariance for " + this->variable + ".");
+    ilike::stop("ilike::hop: no covariance for " + this->variable + ".");
   const GaussianProposalInfo &info = found->second;
   lambda = std::sqrt(info.get_double_scale());
   // (a particle's own multiplier, esjd(scale) in SMC)
@@ -125,14 +126,14 @@ void HopProposalKernel::geometry(const Particle &particle, arma::colvec &x, arma
   {
     local = this->metric_at(particle, &active);
     if (!local.valid)
-      Rcpp::stop("ilike::hop with metric = hessian: the Hessian at the current point is not finite.");
+      ilike::stop("ilike::hop with metric = hessian: the Hessian at the current point is not finite.");
     gt = local.root_transpose_times(g);
   }
   else
     gt = (lower.n_rows == 1) ? arma::colvec(lower(0, 0)*g) : arma::colvec(lower.t()*g);
   double norm = arma::norm(gt);
   if (!std::isfinite(norm))
-    Rcpp::stop("ilike::hop: the gradient at the current point is not finite.");
+    ilike::stop("ilike::hop: the gradient at the current point is not finite.");
   s = std::max(1.0, norm);
   if (norm > 0.0)
     u = gt/norm;
@@ -214,7 +215,7 @@ double HopProposalKernel::specific_evaluate_kernel(const Particle &proposed_part
 double HopProposalKernel::specific_subsample_evaluate_kernel(const Particle &proposed_particle,
                                                              const Particle &old_particle) const
 {
-  Rcpp::stop("ilike::hop with subsampling is not available.");
+  ilike::stop("ilike::hop with subsampling is not available.");
 }
 
 Parameters HopProposalKernel::simulate(RandomNumberGenerator &rng,
@@ -235,14 +236,14 @@ void HopProposalKernel::simulate_into(RandomNumberGenerator &rng,
 Parameters HopProposalKernel::subsample_simulate(RandomNumberGenerator &rng,
                                                  const Particle &particle) const
 {
-  Rcpp::stop("ilike::hop with subsampling is not available.");
+  ilike::stop("ilike::hop with subsampling is not available.");
 }
 
 Parameters HopProposalKernel::subsample_simulate(RandomNumberGenerator &rng,
                                                  const std::string &variable,
                                                  const Particle &particle) const
 {
-  Rcpp::stop("ilike::hop with subsampling is not available.");
+  ilike::stop("ilike::hop with subsampling is not available.");
 }
 
 

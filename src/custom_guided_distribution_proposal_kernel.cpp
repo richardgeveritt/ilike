@@ -1,4 +1,5 @@
 #include "custom_guided_distribution_proposal_kernel.h"
+#include "hooks.h"
 #include "likelihood_estimator_output.h"
 #include "likelihood_estimator.h"
 
@@ -80,7 +81,7 @@ double CustomGuidedDistributionProposalKernel::evaluate_independent_kernel(const
   }
   else
   {
-    Rcpp::stop("CustomGuidedDistributionProposalKernel::specific_evaluate_kernel - data not specified.");
+    ilike::stop("CustomGuidedDistributionProposalKernel::specific_evaluate_kernel - data not specified.");
   }
   
 }
@@ -88,7 +89,7 @@ double CustomGuidedDistributionProposalKernel::evaluate_independent_kernel(const
 double CustomGuidedDistributionProposalKernel::subsample_evaluate_independent_kernel(const Parameters &proposed_particle) const
 {
   // no difference since size of data set does not impact on proposal
-  stop("CustomGuidedDistributionProposalKernel::subsample_evaluate_independent_kernel - not yet written.");
+  ilike::stop("CustomGuidedDistributionProposalKernel::subsample_evaluate_independent_kernel - not yet written.");
 }
 
 Parameters CustomGuidedDistributionProposalKernel::independent_simulate(RandomNumberGenerator &rng) const
@@ -100,7 +101,7 @@ Parameters CustomGuidedDistributionProposalKernel::independent_simulate(RandomNu
   }
   else
   {
-    Rcpp::stop("CustomGuidedDistributionProposalKernel::specific_evaluate_kernel - data not specified.");
+    ilike::stop("CustomGuidedDistributionProposalKernel::specific_evaluate_kernel - data not specified.");
   }
 }
 
@@ -113,7 +114,7 @@ Parameters CustomGuidedDistributionProposalKernel::independent_simulate(RandomNu
 
 Parameters CustomGuidedDistributionProposalKernel::subsample_independent_simulate(RandomNumberGenerator &rng) const
 {
-  stop("CustomGuidedDistributionProposalKernel::subsample_independent_simulate - not yet written.");
+  ilike::stop("CustomGuidedDistributionProposalKernel::subsample_independent_simulate - not yet written.");
   // no difference since size of data set does not impact on proposal
   //return this->proposal_simulate(rng,
   //                               this->proposal_parameters);
@@ -122,7 +123,7 @@ Parameters CustomGuidedDistributionProposalKernel::subsample_independent_simulat
 Parameters CustomGuidedDistributionProposalKernel::subsample_independent_simulate(RandomNumberGenerator &rng,
                                                                                   const Parameters &conditioned_on_parameters) const
 {
-  stop("CustomGuidedDistributionProposalKernel::subsample_independent_simulate - not yet written.");
+  ilike::stop("CustomGuidedDistributionProposalKernel::subsample_independent_simulate - not yet written.");
   // no difference since size of data set does not impact on proposal
   //return this->proposal_simulate(rng,
   //                               this->proposal_parameters.merge(conditioned_on_parameters));
@@ -132,7 +133,7 @@ Parameters CustomGuidedDistributionProposalKernel::subsample_independent_simulat
                                                                                   const std::string &variable) const
 {
   // no difference since size of data set does not impact on proposal
-  Rcpp::stop("CustomGuidedDistributionProposalKernel::subsample_independent_simulate - not written yet.");
+  ilike::stop("CustomGuidedDistributionProposalKernel::subsample_independent_simulate - not written yet.");
 }
 
 Parameters CustomGuidedDistributionProposalKernel::subsample_independent_simulate(RandomNumberGenerator &rng,
@@ -140,19 +141,19 @@ Parameters CustomGuidedDistributionProposalKernel::subsample_independent_simulat
                                                                                   const Parameters &conditioned_on_parameters) const
 {
   // no difference since size of data set does not impact on proposal
-  Rcpp::stop("CustomGuidedDistributionProposalKernel::subsample_independent_simulate - not written yet.");
+  ilike::stop("CustomGuidedDistributionProposalKernel::subsample_independent_simulate - not written yet.");
 }
 
 arma::mat CustomGuidedDistributionProposalKernel::independent_gradient_of_log(const std::string &variable,
                                                                               const Parameters &proposed_particle)
 {
-  Rcpp::stop("CustomGuidedDistributionProposalKernel::independent_gradient_of_log - not written yet.");
+  ilike::stop("CustomGuidedDistributionProposalKernel::independent_gradient_of_log - not written yet.");
 }
 
 arma::mat CustomGuidedDistributionProposalKernel::subsample_independent_gradient_of_log(const std::string &variable,
                                                                                         const Parameters &proposed_particle)
 {
-  Rcpp::stop("CustomGuidedDistributionProposalKernel::subsample_independent_gradient_of_log - not written yet.");
+  ilike::stop("CustomGuidedDistributionProposalKernel::subsample_independent_gradient_of_log - not written yet.");
 }
 
 void CustomGuidedDistributionProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

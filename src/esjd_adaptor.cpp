@@ -1,4 +1,5 @@
 #include "esjd_adaptor.h"
+#include "hooks.h"
 #include "covariance_tools.h"
 #include "proposal_kernel.h"
 #include "smc_output.h"
@@ -79,7 +80,7 @@ void ESJDAdaptor::smc_adapt(SMCOutput* current_state)
 
 void ESJDAdaptor::ensemble_adapt(EnsembleKalmanOutput* current_state)
 {
-  Rcpp::stop("smc_adapt = esjd(…) is for SMC_with_MCMC, not for ensemble Kalman methods.");
+  ilike::stop("smc_adapt = esjd(…) is for SMC_with_MCMC, not for ensemble Kalman methods.");
 }
 
 void ESJDAdaptor::initialise(RandomNumberGenerator &rng, size_t number_of_particles)

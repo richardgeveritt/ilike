@@ -1,4 +1,5 @@
 #include "move_state.h"
+#include "hooks.h"
 #include <algorithm>
 #include <iterator>
 #include "standard_mcmc_output.h"
@@ -361,7 +362,7 @@ void StandardMCMCOutput::replace_current(Particle &&particle_in)
     if (!extras.empty() && (this->current.factor_variables != NULL))
     {
       if (this->current.factor_variables->number_of_compact_values() != extras.size())
-        Rcpp::stop("SMC: a particle's factors changed their number of stored values when it was transformed.");
+        ilike::stop("SMC: a particle's factors changed their number of stored values when it was transformed.");
       this->current.factor_variables->compact_values(extras.data());
     }
     this->store.set_point(n - 1, this->current.parameters, extras.empty() ? NULL : extras.data());
@@ -378,7 +379,7 @@ void StandardMCMCOutput::set_burn_in(size_t burn_in_in)
 void StandardMCMCOutput::set_thin(size_t thin_in)
 {
   if (thin_in < 1)
-    Rcpp::stop("MCMC: thin must be at least 1.");
+    ilike::stop("MCMC: thin must be at least 1.");
   this->thin = thin_in;
 }
 
@@ -707,7 +708,7 @@ size_t StandardMCMCOutput::fill_diagnostics_transposed(arma::mat &destination,
   if (columns == 0)
     return 0;
   if (destination.n_rows != columns)
-    Rcpp::stop("StandardMCMCOutput: chains with different diagnostics cannot be written together.");
+    ilike::stop("StandardMCMCOutput: chains with different diagnostics cannot be written together.");
   size_t rows = this->diagnostics->rows.size()/columns;
   for (size_t r=0; r<rows; ++r)
     for (size_t c=0; c<columns; ++c)
@@ -812,7 +813,7 @@ size_t StandardMCMCOutput::fill_adaptation_trace_transposed(arma::mat &destinati
     return 0;
   size_t rows = this->adaptation_trace.size()/this->adaptation_columns;
   if (destination.n_rows!=this->adaptation_columns)
-    Rcpp::stop("StandardMCMCOutput: chains with different adaptation outputs cannot be written together.");
+    ilike::stop("StandardMCMCOutput: chains with different adaptation outputs cannot be written together.");
   for (size_t r=0; r<rows; ++r)
     for (size_t c=0; c<this->adaptation_columns; ++c)
       destination(c, first_column + r) = this->adaptation_trace[r*this->adaptation_columns + c];
@@ -823,7 +824,7 @@ void StandardMCMCOutput::fill_adaptation_final(arma::mat &destination,
                                                size_t column) const
 {
   if (destination.n_rows!=this->adaptation_final.size())
-    Rcpp::stop("StandardMCMCOutput: chains with different adaptation outputs cannot be written together.");
+    ilike::stop("StandardMCMCOutput: chains with different adaptation outputs cannot be written together.");
   for (size_t c=0; c<this->adaptation_final.size(); ++c)
     destination(c, column) = this->adaptation_final[c];
 }

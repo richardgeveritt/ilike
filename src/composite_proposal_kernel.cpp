@@ -1,4 +1,5 @@
 #include "composite_proposal_kernel.h"
+#include "hooks.h"
 #include "mcmc_adaptor.h"
 #include "likelihood_estimator_output.h"
 #include "likelihood_estimator.h"
@@ -37,7 +38,7 @@ CompositeProposalKernel::CompositeProposalKernel(const std::vector<ProposalKerne
 :CompositeProposalKernel(all_kernels_in)
 {
   if ((variables_in.size() != all_kernels_in.size()) || (given_in.size() != all_kernels_in.size()))
-    Rcpp::stop("CompositeProposalKernel: one variable and one list of given variables per kernel are needed.");
+    ilike::stop("CompositeProposalKernel: one variable and one list of given variables per kernel are needed.");
   this->variables = variables_in;
   this->given = given_in;
 }
@@ -50,7 +51,7 @@ Particle CompositeProposalKernel::reads_of(size_t j, const Particle &old_particl
   {
     const arma::mat* value = new_values.find_vector(g);
     if (value == NULL)
-      Rcpp::stop("transition " + this->variables[j] + ": given = [" + g + "], but " + g + " has no new value.");
+      ilike::stop("transition " + this->variables[j] + ": given = [" + g + "], but " + g + " has no new value.");
     reads.parameters.overwrite_variable(g, *value);
   }
   return reads;
@@ -59,10 +60,10 @@ Particle CompositeProposalKernel::reads_of(size_t j, const Particle &old_particl
 void CompositeProposalKernel::check_output(size_t j, const Parameters &output) const
 {
   if (output.find_vector(this->variables[j]) == NULL)
-    Rcpp::stop("transition " + this->variables[j] + ": its draw does not contain " + this->variables[j] + ".");
+    ilike::stop("transition " + this->variables[j] + ": its draw does not contain " + this->variables[j] + ".");
   for (size_t k = 0; k < this->variables.size(); ++k)
     if ((k != j) && (output.find_vector(this->variables[k]) != NULL))
-      Rcpp::stop("transition " + this->variables[j] + ": its draw also contains " + this->variables[k] +
+      ilike::stop("transition " + this->variables[j] + ": its draw also contains " + this->variables[k] +
                  ", which has a transition statement of its own: each state variable is drawn by one statement.");
 }
 
@@ -244,14 +245,14 @@ arma::mat CompositeProposalKernel::specific_gradient_of_log(const std::string &v
                                                             const Particle &proposed_particle,
                                                             const Particle &old_particle)
 {
-  Rcpp::stop("CompositeProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("CompositeProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 arma::mat CompositeProposalKernel::specific_subsample_gradient_of_log(const std::string &variable,
                                                                       const Particle &proposed_particle,
                                                                       const Particle &old_particle)
 {
-  Rcpp::stop("CompositeProposalKernel::specific_subsample_gradient_of_log - not written yet.");
+  ilike::stop("CompositeProposalKernel::specific_subsample_gradient_of_log - not written yet.");
 }
 
 void CompositeProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

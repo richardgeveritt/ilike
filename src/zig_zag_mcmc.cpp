@@ -1,4 +1,5 @@
 #include <cmath>
+#include "hooks.h"
 #include "distributions.h"
 #include "utils.h"
 #include "zig_zag_mcmc.h"
@@ -77,13 +78,13 @@ void ZigZagMCMC::make_copy(const ZigZagMCMC &another)
 Particle ZigZagMCMC::move(RandomNumberGenerator &rng,
                           const Particle &particle) const
 {
-  Rcpp::stop("ZigZagMCMC::move - not yet implemented.");
+  ilike::stop("ZigZagMCMC::move - not yet implemented.");
 }
 
 Particle ZigZagMCMC::subsample_move(RandomNumberGenerator &rng,
                                     const Particle &particle) const
 {
-  Rcpp::stop("ZigZagMCMC::move - not yet implemented.");
+  ilike::stop("ZigZagMCMC::move - not yet implemented.");
 }
 
 MoveOutput* ZigZagMCMC::run(RandomNumberGenerator &rng,

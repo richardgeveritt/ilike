@@ -1,4 +1,5 @@
 #include "proposal_kernel.h"
+#include "hooks.h"
 #include "exact_likelihood_estimator.h"
 #include "exact_likelihood_estimator_output.h"
 #include "independent_proposal_kernel.h"
@@ -370,7 +371,7 @@ arma::mat ExactLikelihoodEstimator::evaluate_gradient(const std::string &variabl
        ++i)
   {
     if (!(*i)->has_parameter_gradient(variable))
-      Rcpp::stop("The gradient in " + variable + " of a Gaussian data model (linear_gaussian or nonlinear_gaussian) is not "
+      ilike::stop("The gradient in " + variable + " of a Gaussian data model (linear_gaussian or nonlinear_gaussian) is not "
                  "available: write its matrix, function and covariance in C++ as templates on the number type, or use "
                  "moves that do not need gradients.");
     result = result + (*i)->parameter_gradient_of_log(variable, *this->current_data, parameters);
@@ -396,7 +397,7 @@ arma::mat ExactLikelihoodEstimator::evaluate_second_gradient(const std::string &
     if (third)
     {
       if (!factor->has_third_gradient())
-        Rcpp::stop("third derivatives are not available for this factor (only for model statements whose code ilike generates).");
+        ilike::stop("third derivatives are not available for this factor (only for model statements whose code ilike generates).");
       result = result + factor->evaluate_second_gradient(variable1, variable2, parameters);
     }
     else if (!directional || factor->has_directional_second_gradient())
@@ -409,7 +410,7 @@ arma::mat ExactLikelihoodEstimator::evaluate_second_gradient(const std::string &
   for (const auto &factor : this->numerator_likelihood_factors)
     add(factor.get());
   if (!this->numerator_proposals.empty() || !this->numerator_likelihood_proposals.empty())
-    Rcpp::stop("Second derivatives (a Hessian) are not available for a factor that is a proposal or a Gaussian data model.");
+    ilike::stop("Second derivatives (a Hessian) are not available for a factor that is a proposal or a Gaussian data model.");
   return result;
 }
 

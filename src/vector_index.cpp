@@ -1,4 +1,5 @@
 #include <iterator>
+#include "hooks.h"
 #include "vector_index.h"
 
 namespace ilike
@@ -19,7 +20,7 @@ VectorIndex::VectorIndex(size_t start_in,
 :Index()
 {
   if (start_in>end_in)
-    Rcpp::stop("RangeIndex(size_t start_in, size_t end_in): start is greater than end.");
+    ilike::stop("RangeIndex(size_t start_in, size_t end_in): start is greater than end.");
   this->indices.reserve(end_in-start_in);
   for (size_t i=start_in; i<end_in; ++i)
   {

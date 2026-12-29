@@ -1,4 +1,5 @@
 #include "categorical_transition_kernel.h"
+#include "hooks.h"
 #include "distributions.h"
 
 namespace ilike
@@ -58,7 +59,7 @@ arma::mat CategoricalTransitionKernel::transition_matrix(const Parameters &param
 {
   arma::mat P = this->matrix(parameters);
   if ((P.n_rows != P.n_cols) || (P.n_rows == 0))
-    Rcpp::stop("transition " + this->variable + " = categorical(matrix = P): P is " + std::to_string(P.n_rows) + " x " +
+    ilike::stop("transition " + this->variable + " = categorical(matrix = P): P is " + std::to_string(P.n_rows) + " x " +
                std::to_string(P.n_cols) + "; it is square, one row and one column per value of " + this->variable + ".");
   if (valid != NULL)
     *valid = true;
@@ -67,7 +68,7 @@ arma::mat CategoricalTransitionKernel::transition_matrix(const Parameters &param
       if (!(P(i, j) >= 0.0) || !(P(i, j) <= 1.0))
       {
         if (valid == NULL)
-          Rcpp::stop("transition " + this->variable + " = categorical(matrix = P): P[" + std::to_string(i + 1) + ", " +
+          ilike::stop("transition " + this->variable + " = categorical(matrix = P): P[" + std::to_string(i + 1) + ", " +
                      std::to_string(j + 1) + "] is " + std::to_string(P(i, j)) + " at these parameters; each entry is a "
                      "probability, between 0 and 1.");
         *valid = false;
@@ -77,7 +78,7 @@ arma::mat CategoricalTransitionKernel::transition_matrix(const Parameters &param
   {
     const double total = arma::accu(P.row(i));
     if (std::abs(total - 1.0) > 1e-8)
-      Rcpp::stop("transition " + this->variable + " = categorical(matrix = P): row " + std::to_string(i + 1) + " of P sums to " +
+      ilike::stop("transition " + this->variable + " = categorical(matrix = P): row " + std::to_string(i + 1) + " of P sums to " +
                  std::to_string(total) + "; each row is the distribution of the next value, so it sums to 1.");
   }
   return P;
@@ -87,11 +88,11 @@ size_t CategoricalTransitionKernel::value_of(const Parameters &parameters, size_
 {
   const arma::mat x = parameters[this->variable];
   if (x.n_elem != 1)
-    Rcpp::stop("transition " + this->variable + " = categorical(…): the state " + this->variable + " has " +
+    ilike::stop("transition " + this->variable + " = categorical(…): the state " + this->variable + " has " +
                std::to_string(x.n_elem) + " elements; it is one value, 1 to K.");
   const double v = x(0);
   if ((v < 1.0) || (v > double(K)) || (v != std::floor(v)))
-    Rcpp::stop("transition " + this->variable + " = categorical(…): the " + which + " value of " + this->variable + " is " +
+    ilike::stop("transition " + this->variable + " = categorical(…): the " + which + " value of " + this->variable + " is " +
                std::to_string(v) + "; it is a whole number from 1 to " + std::to_string(K) + " (the size of the matrix).");
   return size_t(v);
 }
@@ -163,7 +164,7 @@ Parameters CategoricalTransitionKernel::subsample_simulate(RandomNumberGenerator
                                                            const Particle &particle) const
 {
   if (variable_in != this->variable)
-    Rcpp::stop("transition " + this->variable + " = categorical(…) draws " + this->variable + " only, not " + variable_in + ".");
+    ilike::stop("transition " + this->variable + " = categorical(…) draws " + this->variable + " only, not " + variable_in + ".");
   return this->simulate(rng, particle);
 }
 
@@ -171,7 +172,7 @@ arma::mat CategoricalTransitionKernel::specific_gradient_of_log(const std::strin
                                                                 const Particle &proposed_particle,
                                                                 const Particle &old_particle)
 {
-  Rcpp::stop("transition " + this->variable + " = categorical(…): the state takes values 1 to K, so the transition "
+  ilike::stop("transition " + this->variable + " = categorical(…): the state takes values 1 to K, so the transition "
              "has no gradient in it.");
 }
 
@@ -211,7 +212,7 @@ arma::mat CategoricalTransitionKernel::weighted_parameter_gradient_of_log(const 
   if (this->numeric)
     return arma::mat(theta.n_rows, theta.n_cols, arma::fill::zeros);
   if (this->vjp == NULL)
-    Rcpp::stop("transition " + this->variable + " = categorical(matrix = P): P has no exact gradient in " + variable_in +
+    ilike::stop("transition " + this->variable + " = categorical(matrix = P): P has no exact gradient in " + variable_in +
                " (write it as numbers, an expression of the parameters, or a C++ template on the number type).");
   const arma::mat P = this->transition_matrix(old_parameters);
   arma::mat adjoint(P.n_rows, P.n_cols, arma::fill::zeros);
@@ -228,7 +229,7 @@ arma::mat CategoricalTransitionKernel::adjoint_gradient(const std::string &varia
   if (this->numeric)
     return arma::mat(theta.n_rows, theta.n_cols, arma::fill::zeros);
   if (this->vjp == NULL)
-    Rcpp::stop("transition " + this->variable + " = categorical(matrix = P): P has no exact gradient in " + variable_in + ".");
+    ilike::stop("transition " + this->variable + " = categorical(matrix = P): P has no exact gradient in " + variable_in + ".");
   return this->vjp(variable_in, adjoint, old_parameters);
 }
 
@@ -241,7 +242,7 @@ std::vector<arma::colvec> CategoricalTransitionKernel::parameter_gradients_of_lo
   if (this->numeric)
     return out;
   if (this->vjp == NULL)
-    Rcpp::stop("transition " + this->variable + " = categorical(matrix = P): P has no exact gradient in " + variable_in + ".");
+    ilike::stop("transition " + this->variable + " = categorical(matrix = P): P has no exact gradient in " + variable_in + ".");
   for (arma::uword k = 0; k < P.n_elem; ++k)
     if (P(k) > 0.0)
     {
@@ -260,7 +261,7 @@ arma::mat CategoricalTransitionKernel::weighted_parameter_hessian_of_log(const s
   if (this->numeric)
     return H;
   if ((this->vjp == NULL) || (this->hvp == NULL))
-    Rcpp::stop("transition " + this->variable + " = categorical(matrix = P): P has no exact second derivatives (write it as "
+    ilike::stop("transition " + this->variable + " = categorical(matrix = P): P has no exact second derivatives (write it as "
                "numbers, an expression of the parameters, or a C++ template on the number type).");
   const arma::mat P = this->transition_matrix(old_parameters);
   arma::mat adjoint(P.n_rows, P.n_cols, arma::fill::zeros);

@@ -1,5 +1,6 @@
 // Include the class definition.
 #include "mileometer.h"
+#include "hooks.h"
 
 namespace ilike
 {
@@ -127,7 +128,7 @@ bool Mileometer::at_start() const
 std::vector<double> Mileometer::get_current_values(const std::vector< std::vector<double> > &values) const
 {
   if (this->current_index.size()!=values.size())
-    Rcpp::stop("Mileometer::get_current_value - index different length to values.");
+    ilike::stop("Mileometer::get_current_value - index different length to values.");
   std::vector<double> current_value;
   current_value.reserve(values.size());
   for (size_t i=0; i<values.size(); ++i)

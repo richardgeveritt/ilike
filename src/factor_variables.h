@@ -2,6 +2,7 @@
 #define FACTORVARIABLES_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 #include <map>
 using namespace Rcpp;
 
@@ -97,7 +98,7 @@ public:
                                                                         RandomNumberGenerator &rng,
                                                                         const Parameters &x) const
   {
-    Rcpp::stop("Minibatch gradients (subsample = m) are not available for these factors.");
+    ilike::stop("Minibatch gradients (subsample = m) are not available for these factors.");
   }
   // (C533, Q4 T3) with control variates: each subsampling factor k's estimate
   // centred at centre, with full[k] its gradient there; and those gradients
@@ -110,14 +111,14 @@ public:
                                                                              const Parameters &centre,
                                                                              const std::map<std::string, std::map<size_t, arma::mat>> &full) const
   {
-    Rcpp::stop("Control variates are not available for these factors.");
+    ilike::stop("Control variates are not available for these factors.");
   }
   virtual std::map<size_t, arma::mat> subsampled_gradients_at(const Index* index,
                                                               const std::string &variable,
                                                               size_t m,
                                                               const Parameters &centre) const
   {
-    Rcpp::stop("Control variates are not available for these factors.");
+    ilike::stop("Control variates are not available for these factors.");
   }
 
   // the gradients of several variables at a point other than the particle's
@@ -127,7 +128,7 @@ public:
                                                                 const std::vector<std::string> &variables,
                                                                 const Parameters &at) const
   {
-    Rcpp::stop("Gradients at other points are not available for this model's factors (needed by hmc).");
+    ilike::stop("Gradients at other points are not available for this model's factors (needed by hmc).");
   }
 
   // (engine.md 3.10b, C501) the Hessian of the factors in the index at a
@@ -136,7 +137,7 @@ public:
                                                  const std::vector<std::string> &variables,
                                                  const Parameters &at) const
   {
-    Rcpp::stop("Second derivatives are not available for this model's factors (needed by metric = hessian).");
+    ilike::stop("Second derivatives are not available for this model's factors (needed by metric = hessian).");
   }
 
   // the factors in the index evaluated at the particle's parameters (as
@@ -228,7 +229,7 @@ public:
                                           const double* values,
                                           const Parameters &parameters) const
   {
-    Rcpp::stop("FactorVariables::smcadaptive_from_summary: not available.");
+    ilike::stop("FactorVariables::smcadaptive_from_summary: not available.");
   }
   // the same for n points whose summaries are `stride` numbers apart; when
   // summaries_need_points (dev/efficiency.md W5, route F: a factor of index is
@@ -283,7 +284,7 @@ public:
                                     const std::string &index,
                                     const double *values) const
   {
-    Rcpp::stop("FactorVariables::write_compact_values: no compact records.");
+    ilike::stop("FactorVariables::write_compact_values: no compact records.");
   }
   // (SMC² memory, 2026-12-16) a chain's last stored state, when it is the
   // current one, called on the current state's factor variables: as

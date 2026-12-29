@@ -1,4 +1,5 @@
 #include <iterator>
+#include "hooks.h"
 #include "gamma_distribution_factor.h"
 #include "distributions.h"
 
@@ -60,7 +61,7 @@ void GammaDistributionFactor::make_copy(const GammaDistributionFactor &another)
 static double gamma_value(const arma::mat &x, const std::string &variable)
 {
   if (x.n_elem != 1)
-    Rcpp::stop("The prior " + variable + " ~ gamma(...) is of one number, but " + variable + " has " + std::to_string(x.n_elem) +
+    ilike::stop("The prior " + variable + " ~ gamma(...) is of one number, but " + variable + " has " + std::to_string(x.n_elem) +
                " elements: write for (i in 1:" + std::to_string(x.n_elem) + ") " + variable + "[i] ~ gamma(...).");
   return x(0);
 }

@@ -1,4 +1,5 @@
 #include "twisted_kernel.h"
+#include "hooks.h"
 #include "quadratic_policy.h"
 #include "particle.h"
 #include "distributions.h"
@@ -61,9 +62,9 @@ void TwistedKernel::moments(const Particle &from, arma::colvec &mean, arma::mat 
   arma::colvec m;
   arma::mat S;
   if (!this->base->coordinate_moments(from, variables, m, S))
-    Rcpp::stop("twisting needs a Gaussian transition model (linear_gaussian, nonlinear_gaussian, or an sde with scheme = lie_trotter() or euler_maruyama(); without a transform).");
+    ilike::stop("twisting needs a Gaussian transition model (linear_gaussian, nonlinear_gaussian, or an sde with scheme = lie_trotter() or euler_maruyama(); without a transform).");
   if (variables != this->policy->get_variables())
-    Rcpp::stop("twisting: the transition's variables are not the policy's (internal error).");
+    ilike::stop("twisting: the transition's variables are not the policy's (internal error).");
   this->policy->twisted_moments(this->policy->step_of(from.parameters), m, S, mean, covariance);
 }
 
@@ -162,21 +163,21 @@ Parameters TwistedKernel::subsample_simulate(RandomNumberGenerator &rng,
                                              const std::string &variable,
                                              const Particle &particle) const
 {
-  Rcpp::stop("twisting: a twisted kernel draws the whole state, not one variable.");
+  ilike::stop("twisting: a twisted kernel draws the whole state, not one variable.");
 }
 
 arma::mat TwistedKernel::specific_gradient_of_log(const std::string &variable,
                                                   const Particle &proposed_particle,
                                                   const Particle &old_particle)
 {
-  Rcpp::stop("twisting: the gradient of a twisted kernel is not written.");
+  ilike::stop("twisting: the gradient of a twisted kernel is not written.");
 }
 
 arma::mat TwistedKernel::specific_subsample_gradient_of_log(const std::string &variable,
                                                             const Particle &proposed_particle,
                                                             const Particle &old_particle)
 {
-  Rcpp::stop("twisting: the gradient of a twisted kernel is not written.");
+  ilike::stop("twisting: the gradient of a twisted kernel is not written.");
 }
 
 void TwistedKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

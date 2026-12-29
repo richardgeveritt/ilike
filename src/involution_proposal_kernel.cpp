@@ -1,4 +1,5 @@
 #include "involution_proposal_kernel.h"
+#include "hooks.h"
 
 namespace ilike
 {
@@ -69,14 +70,14 @@ arma::mat InvolutionProposalKernel::specific_gradient_of_log(const std::string &
                                                              const Particle &proposed_particle,
                                                              const Particle &old_particle)
 {
-  Rcpp::stop("involution(…): the gradient of a proposal's log density is not available.");
+  ilike::stop("involution(…): the gradient of a proposal's log density is not available.");
 }
 
 arma::mat InvolutionProposalKernel::specific_subsample_gradient_of_log(const std::string &variable,
                                                                        const Particle &proposed_particle,
                                                                        const Particle &old_particle)
 {
-  Rcpp::stop("involution(…): the gradient of a proposal's log density is not available.");
+  ilike::stop("involution(…): the gradient of a proposal's log density is not available.");
 }
 
 void InvolutionProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

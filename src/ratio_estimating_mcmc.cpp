@@ -1,4 +1,5 @@
 #include <typeinfo>
+#include "hooks.h"
 #include <cmath>
 #include "ratio_estimating_mcmc.h"
 #include "zero_target.h"
@@ -352,7 +353,7 @@ void RatioEstimatingMCMC::adaptive_move_in_place(RandomNumberGenerator &rng,
 Particle RatioEstimatingMCMC::subsample_move(RandomNumberGenerator &rng,
                                       const Particle &particle) const
 {
-  Rcpp::stop("Moves with estimated acceptance ratios (exchange) are not available with subsampling.");
+  ilike::stop("Moves with estimated acceptance ratios (exchange) are not available with subsampling.");
 }
 
 }

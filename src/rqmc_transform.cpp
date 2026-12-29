@@ -1,4 +1,5 @@
 #include "rqmc_transform.h"
+#include "hooks.h"
 #include "rqmc_points.h"
 
 namespace ilike
@@ -13,10 +14,10 @@ std::vector<arma::mat> rqmc_transformed_points(SimulateIndependentProposalPtr tr
   Parameters trial = transform(rng, given);
   const arma::mat* used = static_cast<const Parameters&>(trial).find_vector("ilike_standard_normals_used");
   if ((used == NULL) || (used->n_elem != 1))
-    Rcpp::stop(who + ": the draw of " + variable + " did not say how many standard normals it takes.");
+    ilike::stop(who + ": the draw of " + variable + " did not say how many standard normals it takes.");
   const size_t D = size_t((*used)(0));
   if (D > RQMCPoints::maximum_coordinates())
-    Rcpp::stop(who + ": a draw of " + variable + " takes " + std::to_string(D) + " standard normals, more than the " +
+    ilike::stop(who + ": a draw of " + variable + " takes " + std::to_string(D) + " standard normals, more than the " +
                std::to_string(RQMCPoints::maximum_coordinates()) + " coordinates of the quasi-random points.");
   RQMCPoints points;
   points.key = key;
@@ -31,7 +32,7 @@ std::vector<arma::mat> rqmc_transformed_points(SimulateIndependentProposalPtr tr
     Parameters drawn = transform(rng, given);
     const arma::mat* value = static_cast<const Parameters&>(drawn).find_vector(variable);
     if (value == NULL)
-      Rcpp::stop(who + ": a draw of " + variable + " from its distribution has no value.");
+      ilike::stop(who + ": a draw of " + variable + " from its distribution has no value.");
     out[n] = *value;
   }
   return out;
@@ -43,7 +44,7 @@ void RQMCNoiseSimulator::independent_simulate_many(RandomNumberGenerator &rng,
                                                    std::vector<Parameters> &output) const
 {
   if (this->dimension > RQMCPoints::maximum_coordinates())
-    Rcpp::stop("sbi(…, noise = normal(d), random_numbers = rqmc): a simulation takes " + std::to_string(this->dimension) +
+    ilike::stop("sbi(…, noise = normal(d), random_numbers = rqmc): a simulation takes " + std::to_string(this->dimension) +
                " standard normals (d, times the rows of the covariates when there are covariates), and at most " +
                std::to_string(RQMCPoints::maximum_coordinates()) + " can be quasi-random.");
   RQMCPoints points;

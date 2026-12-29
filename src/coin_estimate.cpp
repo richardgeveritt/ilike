@@ -1,4 +1,5 @@
 #include "coin_estimate.h"
+#include "hooks.h"
 #include "importance_sampler.h"
 #include "exact_likelihood_estimator.h"
 #include "vector_index.h"
@@ -24,14 +25,14 @@ double CoinFlipProposalKernel::draw(RandomNumberGenerator &rng, const Parameters
   {
     flips = flips + 1.0;
     if (std::fmod(flips, 65536.0) == 0.0)
-      Rcpp::checkUserInterrupt();
+      ilike::check_user_interrupt();
   }
   return flips;
 }
 
 Parameters CoinFlipProposalKernel::independent_simulate(RandomNumberGenerator &rng) const
 {
-  Rcpp::stop("bernoulli_factory(…, points = m): the coin needs the parameters it is flipped at.");
+  ilike::stop("bernoulli_factory(…, points = m): the coin needs the parameters it is flipped at.");
 }
 
 Parameters CoinFlipProposalKernel::independent_simulate(RandomNumberGenerator &rng,
@@ -78,7 +79,7 @@ double CoinWeightFactor::log_maximum(const Parameters &input) const
 
 arma::mat CoinWeightFactor::likelihood_evaluate_gradient(const std::string &variable, const Parameters &input) const
 {
-  Rcpp::stop("bernoulli_factory(…, points = m): the estimate has no gradient; use a move without gradients.");
+  ilike::stop("bernoulli_factory(…, points = m): the estimate has no gradient; use a move without gradients.");
 }
 
 LikelihoodEstimator *make_coin_likelihood_estimator(RandomNumberGenerator *rng_in, size_t *seed_in, Data *data_in,

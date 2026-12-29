@@ -1,4 +1,5 @@
 #include "custom_independent_proposal_kernel.h"
+#include "hooks.h"
 #include "likelihood_estimator_output.h"
 #include "likelihood_estimator.h"
 
@@ -84,7 +85,7 @@ double CustomIndependentProposalKernel::evaluate_independent_kernel(const Parame
   }
   else
   {
-    stop("CustomIndependentProposalKernel::evaluate_independent_kernel - proposal parameters not set.");
+    ilike::stop("CustomIndependentProposalKernel::evaluate_independent_kernel - proposal parameters not set.");
   }
 }
 
@@ -98,7 +99,7 @@ double CustomIndependentProposalKernel::subsample_evaluate_independent_kernel(co
   }
   else
   {
-    stop("CustomIndependentProposalKernel::evaluate_independent_kernel - proposal parameters not set.");
+    ilike::stop("CustomIndependentProposalKernel::evaluate_independent_kernel - proposal parameters not set.");
   }
 }
 
@@ -111,7 +112,7 @@ Parameters CustomIndependentProposalKernel::independent_simulate(RandomNumberGen
   }
   else
   {
-    stop("CustomIndependentProposalKernel::evaluate_independent_kernel - proposal parameters not set.");
+    ilike::stop("CustomIndependentProposalKernel::evaluate_independent_kernel - proposal parameters not set.");
   }
 }
 
@@ -125,7 +126,7 @@ Parameters CustomIndependentProposalKernel::independent_simulate(RandomNumberGen
   }
   else
   {
-    stop("CustomIndependentProposalKernel::evaluate_independent_kernel - proposal parameters not set.");
+    ilike::stop("CustomIndependentProposalKernel::evaluate_independent_kernel - proposal parameters not set.");
   }
 }
 
@@ -139,7 +140,7 @@ Parameters CustomIndependentProposalKernel::subsample_independent_simulate(Rando
   }
   else
   {
-    stop("CustomIndependentProposalKernel::evaluate_independent_kernel - proposal parameters not set.");
+    ilike::stop("CustomIndependentProposalKernel::evaluate_independent_kernel - proposal parameters not set.");
   }
 }
 
@@ -149,7 +150,7 @@ void CustomIndependentProposalKernel::independent_simulate_many(RandomNumberGene
                                                                 std::vector<Parameters> &output) const
 {
   if (this->proposal_parameters==NULL)
-    stop("CustomIndependentProposalKernel::independent_simulate_many - proposal parameters not set.");
+    ilike::stop("CustomIndependentProposalKernel::independent_simulate_many - proposal parameters not set.");
   // the merged parameters are the same for every draw: build them once
   // (independent_simulate merged them again for every draw)
   Parameters merged = this->proposal_parameters->merge(conditioned_on_parameters);
@@ -168,7 +169,7 @@ Parameters CustomIndependentProposalKernel::subsample_independent_simulate(Rando
   }
   else
   {
-    stop("CustomIndependentProposalKernel::evaluate_independent_kernel - proposal parameters not set.");
+    ilike::stop("CustomIndependentProposalKernel::evaluate_independent_kernel - proposal parameters not set.");
   }
 }
 
@@ -176,7 +177,7 @@ Parameters CustomIndependentProposalKernel::subsample_independent_simulate(Rando
                                                                            const std::string &variable) const
 {
   // no difference since size of data set does not impact on proposal
-  Rcpp::stop("CustomIndependentProposalKernel::subsample_independent_simulate - not written yet.");
+  ilike::stop("CustomIndependentProposalKernel::subsample_independent_simulate - not written yet.");
   return this->proposal_simulate(rng,
                                  *this->proposal_parameters);
 }
@@ -186,7 +187,7 @@ Parameters CustomIndependentProposalKernel::subsample_independent_simulate(Rando
                                                                            const Parameters &conditioned_on_parameters) const
 {
   // no difference since size of data set does not impact on proposal
-  Rcpp::stop("CustomIndependentProposalKernel::subsample_independent_simulate - not written yet.");
+  ilike::stop("CustomIndependentProposalKernel::subsample_independent_simulate - not written yet.");
   return this->proposal_simulate(rng,
                                  this->proposal_parameters->merge(conditioned_on_parameters));
 }
@@ -194,13 +195,13 @@ Parameters CustomIndependentProposalKernel::subsample_independent_simulate(Rando
 arma::mat CustomIndependentProposalKernel::independent_gradient_of_log(const std::string &variable,
                                                                        const Parameters &proposed_particle)
 {
-  Rcpp::stop("CustomIndependentProposalKernel::independent_gradient_of_log - not written yet.");
+  ilike::stop("CustomIndependentProposalKernel::independent_gradient_of_log - not written yet.");
 }
 
 arma::mat CustomIndependentProposalKernel::subsample_independent_gradient_of_log(const std::string &variable,
                                                                                  const Parameters &proposed_particle)
 {
-  Rcpp::stop("CustomIndependentProposalKernel::subsample_independent_gradient_of_log - not written yet.");
+  ilike::stop("CustomIndependentProposalKernel::subsample_independent_gradient_of_log - not written yet.");
 }
 
 GradientEstimatorOutput* CustomIndependentProposalKernel::simulate_gradient_estimator_output() const

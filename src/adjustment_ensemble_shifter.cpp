@@ -1,4 +1,5 @@
 #include "adjustment_ensemble_shifter.h"
+#include "hooks.h"
 #include "ensemble_factors.h"
 #include "ensemble_factor_variables.h"
 #include "ensemble.h"
@@ -71,7 +72,7 @@ void AdjustmentEnsembleShifter::setup(Ensemble* ensemble,
     singular_values.max() * double(std::max(this->Zf.n_rows, this->Zf.n_cols)) * arma::datum::eps : 0.0;
   arma::uword rank = arma::accu(singular_values > tolerance);
   if (rank == 0)
-    Rcpp::stop("AdjustmentEnsembleShifter: the ensemble has no spread.");
+    ilike::stop("AdjustmentEnsembleShifter: the ensemble has no spread.");
   this->P = U_full.cols(0, rank - 1);
   this->Vtranspose = V_full.cols(0, rank - 1).t();
   this->Dhathalf = arma::diagmat(singular_values.subvec(0, rank - 1));
@@ -92,7 +93,7 @@ void AdjustmentEnsembleShifter::setup(Ensemble* ensemble,
                                                          this->Yhats,
                                                          inverse_incremental_temperature);
   if (this->As.size() != 1)
-    Rcpp::stop("AdjustmentEnsembleShifter: the measurements must be updated together or one at a time.");
+    ilike::stop("AdjustmentEnsembleShifter: the measurements must be updated together or one at a time.");
   
 }
 

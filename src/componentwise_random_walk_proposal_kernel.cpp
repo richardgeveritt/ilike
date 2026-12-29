@@ -1,4 +1,5 @@
 #include <cmath>
+#include "hooks.h"
 #include "componentwise_random_walk_proposal_kernel.h"
 #include "distributions.h"
 
@@ -106,19 +107,19 @@ Parameters ComponentwiseRandomWalkProposalKernel::subsample_simulate(RandomNumbe
 double ComponentwiseRandomWalkProposalKernel::specific_evaluate_kernel(const Particle &proposed_particle,
                                                                        const Particle &old_particle) const
 {
-  Rcpp::stop("ilike::componentwise_rw: its density is singular (one component moves); use it in an m_proposal, where it cancels.");
+  ilike::stop("ilike::componentwise_rw: its density is singular (one component moves); use it in an m_proposal, where it cancels.");
 }
 
 double ComponentwiseRandomWalkProposalKernel::specific_evaluate_kernel_from_parameters(const Parameters &proposed_parameters,
                                                                                        const Parameters &old_parameters) const
 {
-  Rcpp::stop("ilike::componentwise_rw: its density is singular (one component moves); use it in an m_proposal, where it cancels.");
+  ilike::stop("ilike::componentwise_rw: its density is singular (one component moves); use it in an m_proposal, where it cancels.");
 }
 
 double ComponentwiseRandomWalkProposalKernel::specific_subsample_evaluate_kernel(const Particle &proposed_particle,
                                                                                  const Particle &old_particle) const
 {
-  Rcpp::stop("ilike::componentwise_rw: its density is singular (one component moves); use it in an m_proposal, where it cancels.");
+  ilike::stop("ilike::componentwise_rw: its density is singular (one component moves); use it in an m_proposal, where it cancels.");
 }
 
 }

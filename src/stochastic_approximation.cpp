@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include "stochastic_approximation.h"
 #include "particle.h"
 #include "factor_variables.h"
@@ -95,7 +96,7 @@ arma::colvec perturbation_gradient(RandomNumberGenerator &rng, const Simultaneou
 {
   const arma::uword n = z.n_elem;
   if ((given != NULL) && (given->n_rows != n))
-    Rcpp::stop("zeroth_order: the directions do not match the size of the variable.");
+    ilike::stop("zeroth_order: the directions do not match the size of the variable.");
   const size_t count = (given != NULL) ? size_t(given->n_cols) : perturbation_count(perturbation, n);
   const bool spread = (perturbation.directions == SimultaneousPerturbation::Directions::sphere) ||
                       (perturbation.directions == SimultaneousPerturbation::Directions::coordinates);

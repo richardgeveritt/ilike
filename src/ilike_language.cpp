@@ -3,6 +3,7 @@
 // tree (RecipeValue). See ilike_language.h for the tree's form.
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 
 #include <cctype>
 #include <cmath>
@@ -58,7 +59,7 @@ public:
 
   [[noreturn]] void error(size_t line, size_t column, const std::string &message) const
   {
-    Rcpp::stop(this->file + ":" + std::to_string(line) + ":" + std::to_string(column) + ": " + message);
+    ilike::stop(this->file + ":" + std::to_string(line) + ":" + std::to_string(column) + ": " + message);
   }
 
   // After the opening brace of a code section (with nothing read ahead):

@@ -1,4 +1,5 @@
 #include <iterator>
+#include "hooks.h"
 #include "normal_source.h"
 #include "nonlinear_gaussian_noise_function_proposal_kernel.h"
 #include "likelihood_estimator_output.h"
@@ -163,14 +164,14 @@ arma::mat NonLinearGaussianNoiseFunctionProposalKernel::specific_gradient_of_log
                                                                                  const Particle &proposed_particle,
                                                                                  const Particle &old_particle)
 {
-  Rcpp::stop("NonLinearGaussianNoiseFunctionProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("NonLinearGaussianNoiseFunctionProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 arma::mat NonLinearGaussianNoiseFunctionProposalKernel::specific_subsample_gradient_of_log(const std::string &variable,
                                                                                            const Particle &proposed_particle,
                                                                                            const Particle &old_particle)
 {
-  Rcpp::stop("NonLinearGaussianNoiseFunctionProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("NonLinearGaussianNoiseFunctionProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 void NonLinearGaussianNoiseFunctionProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

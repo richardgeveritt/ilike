@@ -1,4 +1,5 @@
 #include "complete_data_ssm_factor.h"
+#include "hooks.h"
 #include "exact_gradient_required.h"
 #include <algorithm>
 #include <cmath>
@@ -27,7 +28,7 @@ CompleteDataSSMFactor::CompleteDataSSMFactor(ParticleFilter* filter_in, const st
 const std::string& CompleteDataSSMFactor::get_path_variable() const
 {
   if (this->path_variables.size() != 1)
-    Rcpp::stop("ssm(inner, path = " + this->label() + "): this step takes a path of one state variable.");
+    ilike::stop("ssm(inner, path = " + this->label() + "): this step takes a path of one state variable.");
   return this->path_variables[0];
 }
 
@@ -101,10 +102,10 @@ double CompleteDataSSMFactor::draw_missing(RandomNumberGenerator &rng, Parameter
   const std::string who = "ssm(inner, path = " + this->label() + ")";
   for (const std::string &v : this->path_variables)
     if (parameters.find_vector(v) != NULL)
-      Rcpp::stop(who + ": " + v + " has a value but the rest of the path does not: give all of " + this->label() +
+      ilike::stop(who + ": " + v + " has a value but the rest of the path does not: give all of " + this->label() +
                  " in initial_values, or none (a first path is then drawn).");
   if (this->start_particles == 0)
-    Rcpp::stop(who + ": " + this->label() + " has no value: give it in initial_values, or give the number of particles of "
+    ilike::stop(who + ": " + this->label() + " has no value: give it in initial_values, or give the number of particles of "
                "the filter that draws a first path (ssm(inner, path = " + this->label() + ", particles = N), or particles = N "
                "in the inner file's filter).");
   Parameters conditioned = this->conditioned_on(parameters);
@@ -116,7 +117,7 @@ double CompleteDataSSMFactor::draw_missing(RandomNumberGenerator &rng, Parameter
   start->set_lag(start->number_of_times() + 1);
   std::unique_ptr<SMCOutput> run(start->run(conditioned));
   if (run->number_of_stored_generations() != start->number_of_times())
-    Rcpp::stop(who + ": the filter's run kept " + std::to_string(run->number_of_stored_generations()) + " generations, not " +
+    ilike::stop(who + ": the filter's run kept " + std::to_string(run->number_of_stored_generations()) + " generations, not " +
                std::to_string(start->number_of_times()) + ".");
   run->write_to_file_flag = false;
   this->write_path(*run, run->select_path(rng, false, conditioned), parameters, who);
@@ -137,9 +138,9 @@ std::vector<Parameters> CompleteDataSSMFactor::states_of(const Parameters &input
   {
     const arma::mat* path = input.find_vector(v);
     if (path == NULL)
-      Rcpp::stop("ssm(inner, path = " + this->label() + "): " + v + " has no value (give it in initial_values, or a number of particles to draw a first path).");
+      ilike::stop("ssm(inner, path = " + this->label() + "): " + v + " has no value (give it in initial_values, or a number of particles to draw a first path).");
     if (path->n_rows != T)
-      Rcpp::stop("ssm(…, path = " + this->label() + "): " + v + " has " + std::to_string(path->n_rows) +
+      ilike::stop("ssm(…, path = " + this->label() + "): " + v + " has " + std::to_string(path->n_rows) +
                  " rows; the model has " + std::to_string(T) + " times (one row per time, one column per element of the state).");
     for (size_t t = 0; t < T; ++t)
       states[t][v] = arma::mat(path->row(t).t());
@@ -175,9 +176,9 @@ void CompleteDataSSMFactor::check_state(const Parameters &conditioned) const
     for (const std::string &n : names)
       list += (list.empty() ? "" : ", ") + n;
     if (names.size() > 1)
-      Rcpp::stop("ssm(inner, path = " + this->label() + "): the path takes the names of the inner file's state variables, which are " +
+      ilike::stop("ssm(inner, path = " + this->label() + "): the path takes the names of the inner file's state variables, which are " +
                  list + " (give path = [" + list + "]).");
-    Rcpp::stop("ssm(inner, path = " + this->label() + "): the path takes the name of the inner file's state, which is " +
+    ilike::stop("ssm(inner, path = " + this->label() + "): the path takes the name of the inner file's state, which is " +
                (list.empty() ? std::string("not found") : list) + ".");
   }
   this->state_checked = true;
@@ -202,7 +203,7 @@ double CompleteDataSSMFactor::likelihood_evaluate(const Parameters &input) const
 arma::mat CompleteDataSSMFactor::likelihood_evaluate_gradient(const std::string &variable, const Parameters &input) const
 {
   if (std::find(this->path_variables.begin(), this->path_variables.end(), variable) != this->path_variables.end())
-    Rcpp::stop("ssm(…, path = " + this->label() + "): gradients in the path " + variable +
+    ilike::stop("ssm(…, path = " + this->label() + "): gradients in the path " + variable +
                " are not available (move the path with conditional_smc(" + variable + ", …)).");
   Parameters conditioned = this->conditioned_on(input);
   this->check_state_once(conditioned);
@@ -213,13 +214,13 @@ arma::mat CompleteDataSSMFactor::likelihood_evaluate_gradient(const std::string 
     for (size_t k = 0; k < differenced.size(); ++k)
       list += (k == 0 ? "" : (k + 1 == differenced.size() ? " and " : ", ")) + differenced[k];
     if (!this->block_differences)
-      Rcpp::stop("the gradient of ssm(…, path = " + this->label() + ") in " + variable + " is not available: in its inner model, " +
+      ilike::stop("the gradient of ssm(…, path = " + this->label() + ") in " + variable + " is not available: in its inner model, " +
                  list + " " + (differenced.size() > 1 ? "have" : "has") + " no exact gradient. Give " +
                  (differenced.size() > 1 ? "them" : "it") + " one (in an inner file: for a transition, density(…, gradient = …) "
                  "or gradient = autodiff; Gaussian matrices written as expressions, or as C++ templates on the number type; "
                  "in model statements: a statement not reading a C++ node), or use moves without gradients on " + variable + ".");
     if (exact_gradient_required())
-      Rcpp::stop("unadjusted moves need exact gradients, but the gradient of ssm(…, path = " + this->label() + ") in " + variable +
+      ilike::stop("unadjusted moves need exact gradients, but the gradient of ssm(…, path = " + this->label() + ") in " + variable +
                  " is computed in part by finite differences (" + list + "); give those blocks gradients (for the transition, "
                  "density(…, gradient = …) or its functions written as templates on the number type), or use metropolis_hastings.");
     inform_once("The gradient of the complete-data density of ssm(…, path = " + this->label() + ") in " + variable +

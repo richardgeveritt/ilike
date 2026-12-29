@@ -1,4 +1,5 @@
 #include "subspace_basis.h"
+#include "hooks.h"
 #include "smc_output.h"
 #include "particles.h"
 #include "particle.h"
@@ -29,7 +30,7 @@ SubspaceBasis::SubspaceBasis(const std::string &name_in,
   if (this->k_spec.empty())
     this->k_spec.push_back(0.9);
   if ((this->draws > 0) && !this->gaussian_prior)
-    Rcpp::stop("subspace " + this->name + ": draws = n needs " + this->variable + "'s prior to be a Gaussian known when compiling.");
+    ilike::stop("subspace " + this->name + ": draws = n needs " + this->variable + "'s prior to be a Gaussian known when compiling.");
   // (AS8) the prior's factorisation: a diagonal covariance (the papers'
   // isotropic priors) needs only its diagonal
   if (this->gaussian_prior && (this->prior_covariance.n_elem > 0))
@@ -73,7 +74,7 @@ double SubspaceBasis::active_prior_log_density(const arma::colvec &x) const
 void SubspaceBasis::need_active_conditional()
 {
   if (!this->gaussian_prior || (this->prior_covariance.n_elem == 0))
-    Rcpp::stop("subspace " + this->name + ": the active part drawn given the inactive one needs " + this->variable +
+    ilike::stop("subspace " + this->name + ": the active part drawn given the inactive one needs " + this->variable +
                "'s prior to be a Gaussian known when compiling.");
   this->active_conditional_needed = true;
   if (this->k > 0)
@@ -94,7 +95,7 @@ void SubspaceBasis::make_active_conditional()
 arma::colvec SubspaceBasis::active_conditional_draw(RandomNumberGenerator &rng, const arma::colvec &x, double rho) const
 {
   if (!this->active_conditional_needed || (this->active_given_root.n_rows != this->k))
-    Rcpp::stop("subspace " + this->name + ": the draw of the active part given the inactive one was not prepared.");
+    ilike::stop("subspace " + this->name + ": the draw of the active part given the inactive one was not prepared.");
   arma::colvec a = this->A.t()*(x - this->centre);
   arma::colvec r = x - this->A*a - this->prior_mean;
   arma::colvec z(this->k);
@@ -135,7 +136,7 @@ static arma::colvec likelihood_gradient(const Parameters &point, Factors* factor
   particle.evaluate_smcadaptive_part_given_smcfixed_likelihoods(index);
   VectorFactorVariables *factor_variables = dynamic_cast<VectorFactorVariables*>(particle.factor_variables.get());
   if (factor_variables == NULL)
-    Rcpp::stop("active_subspace in an SMC: not available for this model.");
+    ilike::stop("active_subspace in an SMC: not available for this model.");
   const arma::mat &value = static_cast<const Parameters&>(particle.parameters)[variable];
   arma::mat gradient(arma::size(value), arma::fill::zeros);
   for (auto i = index->begin(); i != index->end(); ++i)
@@ -266,7 +267,7 @@ arma::mat SubspaceBasis::gradient_outer_products(size_t m_points,
       this->cols = theta.n_cols;
       G.zeros(m_points, theta.n_elem);
       if (this->gaussian_prior && (this->prior_mean.n_elem != theta.n_elem))
-        Rcpp::stop("subspace " + this->name + ": " + this->variable + "'s prior has " + std::to_string(this->prior_mean.n_elem) +
+        ilike::stop("subspace " + this->name + ": " + this->variable + "'s prior has " + std::to_string(this->prior_mean.n_elem) +
                    " elements, but " + this->variable + " has " + std::to_string(theta.n_elem) + ".");
     }
     if (this->draws > 0)
@@ -303,7 +304,7 @@ void SubspaceBasis::estimate_from_prior_draws(const Parameters &template_paramet
                                               const std::string &annealing_variable)
 {
   if (this->adaptive || (this->draws == 0) || !this->gaussian_prior)
-    Rcpp::stop("subspace " + this->name + ": estimated before the run only from draws from a Gaussian prior (estimate = prior, draws = n).");
+    ilike::stop("subspace " + this->name + ": estimated before the run only from draws from a Gaussian prior (estimate = prior, draws = n).");
   const bool first = !this->estimated;
   const size_t this_step = this->step++;
   auto point_of = [&template_parameters](size_t) -> Parameters { return template_parameters.deep_copy(); };
@@ -330,7 +331,7 @@ void SubspaceBasis::decompose(const arma::mat &C)
   arma::colvec values;
   arma::mat vectors;
   if (!arma::eig_sym(values, vectors, arma::symmatu(C)))
-    Rcpp::stop("subspace " + this->name + ": the eigendecomposition of the gradients' outer products failed.");
+    ilike::stop("subspace " + this->name + ": the eigendecomposition of the gradients' outer products failed.");
   // decreasing, each vector with its largest element positive
   this->eigenvalues = arma::flipud(values);
   this->eigenvectors = arma::fliplr(vectors);
@@ -347,7 +348,7 @@ void SubspaceBasis::decompose(const arma::mat &C)
 void SubspaceBasis::set_ess_rule(const SubspaceEssRule &rule)
 {
   if (!this->gaussian_prior)
-    Rcpp::stop("subspace " + this->name + ": k = ess(…) draws the inactive directions from " + this->variable +
+    ilike::stop("subspace " + this->name + ": k = ess(…) draws the inactive directions from " + this->variable +
                "'s prior given the active ones, so it needs that prior to be a Gaussian known when compiling.");
   this->ess_rule = rule;
 }
@@ -370,7 +371,7 @@ size_t SubspaceBasis::choose_k_by_ess(const SubspacePopulation &population)
   const size_t d = this->eigenvectors.n_rows;
   const size_t M = population.points.n_rows;
   if ((population.rng == NULL) || (M == 0))
-    Rcpp::stop("subspace " + this->name + ": k = ess(…) has no population to choose k from.");
+    ilike::stop("subspace " + this->name + ": k = ess(…) has no population to choose k from.");
   // k < d, and k < N (the covariance of a needs more particles than its size)
   const size_t cap = std::max<size_t>(1, std::min(d - 1, M - 1));
   std::vector<size_t> grid;
@@ -459,7 +460,7 @@ size_t SubspaceBasis::choose_k_by_ess(const SubspacePopulation &population)
       double best = 0.0;
       for (auto &kv : found)
         best = std::max(best, kv.second);
-      Rcpp::warning("subspace " + this->name + ": k = ess(" + std::to_string(rule.floor) + "): no k on the grid up to " +
+      ilike::warning("subspace " + this->name + ": k = ess(" + std::to_string(rule.floor) + "): no k on the grid up to " +
                     std::to_string(grid.back()) + " reached the floor (the best median ESS fraction was " + std::to_string(best) +
                     "); k = " + std::to_string(grid.back()) + " was used. (Warned once per run.)");
       this->warned_floor = true;
@@ -481,7 +482,7 @@ void SubspaceBasis::choose_k(size_t this_step, bool first, const SubspacePopulat
     if (population == NULL)
     {
       if (first)
-        Rcpp::stop("subspace " + this->name + ": k = ess(…) needs the particles to choose k.");
+        ilike::stop("subspace " + this->name + ": k = ess(…) needs the particles to choose k.");
       if (this->adaptive)
         this->set_basis(this->k);
       return;
@@ -538,7 +539,7 @@ void SubspaceBasis::set_basis(size_t k_in)
 void SubspaceBasis::block_prior(const std::string &block, arma::mat &gain, arma::mat &covariance) const
 {
   if (!this->gaussian_prior)
-    Rcpp::stop("subspace " + this->name + ": a move from the prior on a block needs " + this->variable + "'s prior to be a Gaussian known when compiling.");
+    ilike::stop("subspace " + this->name + ": a move from the prior on a block needs " + this->variable + "'s prior to be a Gaussian known when compiling.");
   const arma::mat &Q = (block == "active") ? this->A : this->B;
   const arma::mat &R = (block == "active") ? this->B : this->A;
   arma::mat s_qq = Q.t()*this->prior_covariance*Q;

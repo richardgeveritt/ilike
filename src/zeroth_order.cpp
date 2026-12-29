@@ -1,4 +1,5 @@
 #include <map>
+#include "hooks.h"
 #include <utility>
 #include "zeroth_order.h"
 #include "particle.h"
@@ -37,7 +38,7 @@ void split_zeroth_order_factors(const Particle &particle, const Index* index, co
   if (with.empty())
     return;
   if (without.empty())
-    Rcpp::stop("zeroth_order/spsa: every factor of the move has an exact gradient of " + variable + ", so there is nothing to estimate: "
+    ilike::stop("zeroth_order/spsa: every factor of the move has an exact gradient of " + variable + ", so there is nothing to estimate: "
                "use the gradient (no gradient = ...), or give factors = all to estimate it from evaluations anyway.");
   estimated.reset(new VectorIndex(without));
   exact.reset(new VectorIndex(with));
@@ -56,7 +57,7 @@ arma::colvec zeroth_order_gradient(RandomNumberGenerator &rng, const Simultaneou
   if (perturbation.estimated_only)
     split_zeroth_order_factors(particle, index, transform, variable, estimated, known);
   if ((known != NULL) && (points != NULL))
-    Rcpp::stop("newton: hessian = stein() estimates the Hessian of the differenced factors only, but some of the move's factors have an exact "
+    ilike::stop("newton: hessian = stein() estimates the Hessian of the differenced factors only, but some of the move's factors have an exact "
                "gradient: give the gradient factors = all (zeroth_order(..., factors = all)).");
   const Index* differenced = (estimated != NULL) ? estimated.get() : index;
   auto f = [&](const arma::colvec &point) { return objective(point, differenced); };
@@ -65,7 +66,7 @@ arma::colvec zeroth_order_gradient(RandomNumberGenerator &rng, const Simultaneou
   {
     const arma::colvec part = exact(known.get());
     if (part.n_elem != gradient.n_elem)
-      Rcpp::stop("zeroth_order: the exact gradient does not match the size of " + variable + ".");
+      ilike::stop("zeroth_order: the exact gradient does not match the size of " + variable + ".");
     gradient = gradient + part;
     if (per_direction != NULL)
       per_direction->each_col() += part;
@@ -77,7 +78,7 @@ arma::colvec zeroth_order_gradient(RandomNumberGenerator &rng, const Simultaneou
   {
     const arma::colvec part = transform_jacobian_gradient(particle, transform, variable, *jacobian_at, "zeroth_order");
     if (part.n_elem != gradient.n_elem)
-      Rcpp::stop("zeroth_order: the transform's gradient does not match the size of " + variable + ".");
+      ilike::stop("zeroth_order: the transform's gradient does not match the size of " + variable + ".");
     gradient = gradient + part;
     if (per_direction != NULL)
       per_direction->each_col() += part;
@@ -93,7 +94,7 @@ arma::colvec transform_jacobian_gradient(const Particle &particle, const Transfo
   arma::mat zero = is_stacked_name(model_variable) ? arma::mat(arma::zeros(particle.parameters.get_colvec(model_variable).n_elem, 1))
                                                    : arma::mat(arma::zeros(arma::size(static_cast<const Parameters&>(particle.parameters)[model_variable])));
   if (!transform->gradient_to_transformed(variable, point, zero))
-    Rcpp::stop(kernel + " with an estimated gradient (subsample = m, or gradient = zeroth_order(...) or spsa(...)) and a transform written by "
+    ilike::stop(kernel + " with an estimated gradient (subsample = m, or gradient = zeroth_order(...) or spsa(...)) and a transform written by "
                "the user is not available: the built-in transforms are (log, logit, lower, upper, simplex, cov, corr).");
   return arma::vectorise(zero);
 }

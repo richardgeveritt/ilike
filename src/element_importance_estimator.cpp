@@ -1,4 +1,5 @@
 #include <cmath>
+#include "hooks.h"
 #include "element_importance_estimator.h"
 #include "element_importance_estimator_output.h"
 #include "factors.h"
@@ -114,7 +115,7 @@ double ElementImportanceEstimator::log_estimate(const Parameters &parameters, co
     T = candidates[0].n_elem;
     for (size_t n = 1; n < N; ++n)
       if (candidates[n].n_elem != T)
-        Rcpp::stop(who + ": the draws of " + this->variable + " from its distribution differ in size.");
+        ilike::stop(who + ": the draws of " + this->variable + " from its distribution differ in size.");
   }
   for (size_t k = 0; (k < K) && (this->random_numbers == 0); ++k)
   {
@@ -125,7 +126,7 @@ double ElementImportanceEstimator::log_estimate(const Parameters &parameters, co
       Parameters drawn = this->simulate(block, given);
       const arma::mat* value = static_cast<const Parameters&>(drawn).find_vector(this->variable);
       if (value == NULL)
-        Rcpp::stop(who + ": a draw of " + this->variable + " from its distribution has no value.");
+        ilike::stop(who + ": a draw of " + this->variable + " from its distribution has no value.");
       if ((k == 0) && (n == 0))
       {
         T = value->n_elem;
@@ -133,7 +134,7 @@ double ElementImportanceEstimator::log_estimate(const Parameters &parameters, co
           candidates[m].set_size(value->n_rows, value->n_cols);
       }
       if (value->n_elem != T)
-        Rcpp::stop(who + ": the draws of " + this->variable + " from its distribution differ in size.");
+        ilike::stop(who + ": the draws of " + this->variable + " from its distribution differ in size.");
       // block k: the elements t with floor(t K / T) = k
       const size_t first = (k*T + K - 1)/K, last = ((k + 1)*T + K - 1)/K;
       for (size_t t = first; t < std::min(last, T); ++t)
@@ -148,7 +149,7 @@ double ElementImportanceEstimator::log_estimate(const Parameters &parameters, co
   if (!std::isfinite(first))
   {
     if (first == -arma::datum::inf)
-      Rcpp::stop(who + ": the data's density at the first point drawn is zero, which the estimate made element by element cannot "
+      ilike::stop(who + ": the data's density at the first point drawn is zero, which the estimate made element by element cannot "
                  "start from (it needs the data's density positive wherever " + this->variable + "'s distribution puts mass).");
     return first;
   }

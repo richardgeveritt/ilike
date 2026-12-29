@@ -1,4 +1,5 @@
 #include "particles.h"
+#include "hooks.h"
 #include "nan_weights.h"
 #include "sequential_smc_worker.h"
 #include "smc.h"
@@ -76,12 +77,12 @@ void Particles::setup(std::vector<Parameters> &initial_values_in,
 {
   if (initial_values_in.size()!=log_probabilities_of_initial_values_in.n_rows)
   {
-    Rcpp::stop("Particles(initial_values,probs) constructor: values and probabilities need to be of the same length.");
+    ilike::stop("Particles(initial_values,probs) constructor: values and probabilities need to be of the same length.");
   }
   
   if (factors_in==NULL)
   {
-    Rcpp::stop("Particles(initial_values,probs) constructor: factors need to be non-null.");
+    ilike::stop("Particles(initial_values,probs) constructor: factors need to be non-null.");
   }
   
   size_t number_of_particles_in = initial_values_in.size();
@@ -118,12 +119,12 @@ void Particles::setup(std::vector<Parameters> &initial_values_in,
 {
   if (initial_values_in.size()!=log_probabilities_of_initial_values_in.n_rows)
   {
-    Rcpp::stop("Particles(initial_values,probs) constructor: values and probabilities need to be of the same length.");
+    ilike::stop("Particles(initial_values,probs) constructor: values and probabilities need to be of the same length.");
   }
   
   if (factors_in==NULL)
   {
-    Rcpp::stop("Particles(initial_values,probs) constructor: factors need to be non-null.");
+    ilike::stop("Particles(initial_values,probs) constructor: factors need to be non-null.");
   }
   
   size_t number_of_particles_in = initial_values_in.size();
@@ -558,7 +559,7 @@ void Particles::make_copy(Particles &&another)
 static void stop_if_flat(bool flat)
 {
   if (flat)
-    Rcpp::stop("Particles: this generation is stored flat (as numbers); its particles cannot be accessed one by one.");
+    ilike::stop("Particles: this generation is stored flat (as numbers); its particles cannot be accessed one by one.");
 }
 
 MoveOutput* Particles::operator[](const size_t &i)
@@ -657,7 +658,7 @@ void Particles::update_weights(const arma::colvec &latest_unnormalised_log_incre
   if ( (latest_unnormalised_log_incremental_weights.size()>0) && (this->normalised_log_weights.size()>0) && (latest_unnormalised_log_incremental_weights.size()==this->normalised_log_weights.size()) )
     this->unnormalised_log_weights = this->previous_normalised_log_weights + latest_unnormalised_log_incremental_weights;
   else
-    Rcpp::stop("SMCOutput::update_unnormalised_log_weights: weights have the wrong length.");
+    ilike::stop("SMCOutput::update_unnormalised_log_weights: weights have the wrong length.");
 
   this->incremental_log_weights = std::move(latest_unnormalised_log_incremental_weights);
   // (C570) a NaN target is zero density: weight -inf, counted for a warning

@@ -1,4 +1,5 @@
 #include "sample_store.h"
+#include "hooks.h"
 
 namespace ilike
 {
@@ -20,7 +21,7 @@ SampleStore& SampleStore::operator=(SampleStore &&another) = default;
 void SampleStore::set_number_of_extra_columns(size_t number_of_extra_columns_in)
 {
   if (this->number_of_points > 0)
-    Rcpp::stop("SampleStore::set_number_of_extra_columns: the store already holds points.");
+    ilike::stop("SampleStore::set_number_of_extra_columns: the store already holds points.");
   this->number_of_extra_columns = number_of_extra_columns_in;
 }
 
@@ -141,7 +142,7 @@ void SampleStore::append(const Parameters &parameters,
     // element order of get_colvec/get_rowvec: column by column
     const arma::mat &m = this->find_vector_variable(parameters, k);
     if ((m.n_rows != this->vector_n_rows[k]) || (m.n_cols != this->vector_n_cols[k]))
-      Rcpp::stop("SampleStore::append: variable '" + this->vector_names[k] + "' changed size.");
+      ilike::stop("SampleStore::append: variable '" + this->vector_names[k] + "' changed size.");
     size_t offset = this->vector_offsets[k];
     for (arma::uword c = 0; c < m.n_cols; ++c)
       for (arma::uword r = 0; r < m.n_rows; ++r)
@@ -199,14 +200,14 @@ void SampleStore::set_point(size_t i,
                             const double *extra_values)
 {
   if (i >= this->number_of_points)
-    Rcpp::stop("SampleStore::set_point: index out of range.");
+    ilike::stop("SampleStore::set_point: index out of range.");
   double *column = this->values.colptr(i);
   for (size_t k = 0; k < this->vector_names.size(); ++k)
   {
     // element order of get_colvec/get_rowvec: column by column
     const arma::mat &m = this->lookup_vector_variable(parameters, k);
     if ((m.n_rows != this->vector_n_rows[k]) || (m.n_cols != this->vector_n_cols[k]))
-      Rcpp::stop("SampleStore::set_point: variable '" + this->vector_names[k] + "' changed size.");
+      ilike::stop("SampleStore::set_point: variable '" + this->vector_names[k] + "' changed size.");
     size_t offset = this->vector_offsets[k];
     for (arma::uword c = 0; c < m.n_cols; ++c)
       for (arma::uword r = 0; r < m.n_rows; ++r)
@@ -255,7 +256,7 @@ arma::mat SampleStore::matrix_of(const std::vector<std::string> &variables) cons
   {
     auto found = std::find(this->vector_names.begin(), this->vector_names.end(), *v);
     if (found == this->vector_names.end())
-      Rcpp::stop("SampleStore::matrix_of: variable '" + *v + "' not found in the stored points.");
+      ilike::stop("SampleStore::matrix_of: variable '" + *v + "' not found in the stored points.");
     size_t k = size_t(found - this->vector_names.begin());
     which.push_back(k);
     number_of_columns += this->vector_n_rows[k]*this->vector_n_cols[k];
@@ -285,7 +286,7 @@ void SampleStore::fill_transposed(const std::vector<std::string> &variables,
   {
     auto found = std::find(this->vector_names.begin(), this->vector_names.end(), *v);
     if (found == this->vector_names.end())
-      Rcpp::stop("SampleStore::fill_transposed: variable '" + *v + "' not found in the stored points.");
+      ilike::stop("SampleStore::fill_transposed: variable '" + *v + "' not found in the stored points.");
     size_t k = size_t(found - this->vector_names.begin());
     size_t n = this->vector_n_rows[k]*this->vector_n_cols[k];
     destination.submat(destination_row, first_column,
@@ -307,7 +308,7 @@ void SampleStore::reserve_after_first(size_t number_of_points_in)
 Parameters SampleStore::parameters_at(size_t i) const
 {
   if (i >= this->number_of_points)
-    Rcpp::stop("SampleStore::parameters_at: index out of range.");
+    ilike::stop("SampleStore::parameters_at: index out of range.");
   Parameters output;
   const double *column = this->values.colptr(i);
   for (size_t k = 0; k < this->vector_names.size(); ++k)
@@ -375,7 +376,7 @@ std::vector<size_t> SampleStore::variable_positions(const std::vector<std::strin
 void SampleStore::assign_positions_into(size_t i, Parameters &target, const std::vector<size_t> &positions) const
 {
   if (i >= this->number_of_points)
-    Rcpp::stop("SampleStore::assign_positions_into: index out of range.");
+    ilike::stop("SampleStore::assign_positions_into: index out of range.");
   for (size_t k : positions)
     this->assign_vector_into(i, k, target);
 }
@@ -383,7 +384,7 @@ void SampleStore::assign_positions_into(size_t i, Parameters &target, const std:
 void SampleStore::assign_into(size_t i, Parameters &target) const
 {
   if (i >= this->number_of_points)
-    Rcpp::stop("SampleStore::assign_into: index out of range.");
+    ilike::stop("SampleStore::assign_into: index out of range.");
   const double *column = this->values.colptr(i);
   for (size_t k = 0; k < this->vector_names.size(); ++k)
   {
@@ -427,7 +428,7 @@ void SampleStore::assign_into(size_t i, Parameters &target) const
 void SampleStore::set_extras(size_t i, const double *extra_values)
 {
   if (i >= this->number_of_points)
-    Rcpp::stop("SampleStore::set_extras: index out of range.");
+    ilike::stop("SampleStore::set_extras: index out of range.");
   double *extra_column = this->extras.colptr(i);
   for (size_t j = 0; j < this->number_of_extra_columns; ++j)
     extra_column[j] = extra_values[j];
@@ -439,7 +440,7 @@ void SampleStore::keep_points(const std::vector<size_t> &rows)
   {
     size_t i = rows[j];
     if ((i >= this->number_of_points) || ((j > 0) && (i <= rows[j - 1])))
-      Rcpp::stop("SampleStore::keep_points: the points to keep are not increasing indices of stored points.");
+      ilike::stop("SampleStore::keep_points: the points to keep are not increasing indices of stored points.");
     if (i == j)
       continue;
     // (j < i: column j was already copied from, or is not kept)
@@ -458,14 +459,14 @@ void SampleStore::keep_points(const std::vector<size_t> &rows)
 double SampleStore::extra_at(size_t i, size_t j) const
 {
   if ((i >= this->number_of_points) || (j >= this->number_of_extra_columns))
-    Rcpp::stop("SampleStore::extra_at: index out of range.");
+    ilike::stop("SampleStore::extra_at: index out of range.");
   return this->extras(j, i);
 }
 
 const double* SampleStore::extras_of(size_t i) const
 {
   if ((i >= this->number_of_points) || (this->number_of_extra_columns == 0))
-    Rcpp::stop("SampleStore::extras_of: index out of range.");
+    ilike::stop("SampleStore::extras_of: index out of range.");
   return this->extras.colptr(i);
 }
 

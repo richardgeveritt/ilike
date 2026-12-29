@@ -1,4 +1,5 @@
 #include "hmm_factor_variables.h"
+#include "hooks.h"
 #include "hmm_factors.h"
 #include "index.h"
 #include "likelihood_estimator_output.h"
@@ -65,7 +66,7 @@ void HMMFactorVariables::operator=(const HMMFactorVariables &another)
 FactorVariables* HMMFactorVariables::copy_with_new_outputs(const Parameters &new_parameters,
                                                           const Index* new_outputs_index) const
 {
-  Rcpp::stop("HMMFactorVariables::copy_with_new_outputs - not written yet.");
+  ilike::stop("HMMFactorVariables::copy_with_new_outputs - not written yet.");
 }
 
 FactorVariables* HMMFactorVariables::duplicate() const
@@ -195,23 +196,23 @@ double HMMFactorVariables::subsample_evaluate_smcadaptive_part_given_smcfixed_li
 
 std::vector<size_t> HMMFactorVariables::find_changed_exact_factors(const Index* new_outputs_index) const
 {
-  Rcpp::stop("HMMFactorVariables::find_changed_exact_factors - not written yet.");
+  ilike::stop("HMMFactorVariables::find_changed_exact_factors - not written yet.");
 }
 
 FactorVariables* HMMFactorVariables::subsample_copy_with_new_outputs(const Parameters &new_parameters,
                                                                     const Index* new_outputs_index) const
 {
-  Rcpp::stop("HMMFactorVariables::subsample_copy_with_new_outputs - not written yet.");
+  ilike::stop("HMMFactorVariables::subsample_copy_with_new_outputs - not written yet.");
 }
 
 double HMMFactorVariables::subsample_get_cached_likelihoods(const Index* index) const
 {
-  Rcpp::stop("HMMFactorVariables::subsample_get_cached_likelihoods - not written yet.");
+  ilike::stop("HMMFactorVariables::subsample_get_cached_likelihoods - not written yet.");
 }
 
 double HMMFactorVariables::get_cached_likelihoods(const Index* index) const
 {
-  Rcpp::stop("HMMFactorVariables::get_cached_likelihoods - not written yet.");
+  ilike::stop("HMMFactorVariables::get_cached_likelihoods - not written yet.");
 }
 
 double HMMFactorVariables::evaluate_likelihoods(const Index* index) const
@@ -293,7 +294,7 @@ const Parameters* HMMFactorVariables::parameters_for(size_t i, Parameters &scrat
 arma::mat HMMFactorVariables::direct_subsample_get_gradient_of_log(const Index* index,
                                                                    const std::string &variable) const
 {
-  Rcpp::stop("HMMFactorVariables::direct_get_gradient_of_log - not written yet.");
+  ilike::stop("HMMFactorVariables::direct_get_gradient_of_log - not written yet.");
   
 }
 

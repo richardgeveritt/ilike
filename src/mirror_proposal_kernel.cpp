@@ -1,4 +1,5 @@
 #include <iterator>
+#include "hooks.h"
 #include "mirror_proposal_kernel.h"
 #include "likelihood_estimator_output.h"
 #include "likelihood_estimator.h"
@@ -212,14 +213,14 @@ arma::mat MirrorProposalKernel::specific_gradient_of_log(const std::string &vari
                                                          const Particle &proposed_particle,
                                                          const Particle &old_particle)
 {
-  Rcpp::stop("MirrorProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("MirrorProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 arma::mat MirrorProposalKernel::specific_subsample_gradient_of_log(const std::string &variable,
                                                                    const Particle &proposed_particle,
                                                                    const Particle &old_particle)
 {
-  Rcpp::stop("MirrorProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("MirrorProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 void MirrorProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

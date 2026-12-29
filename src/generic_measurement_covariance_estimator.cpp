@@ -1,4 +1,5 @@
 #include "generic_measurement_covariance_estimator.h"
+#include "hooks.h"
 #include "generic_measurement_covariance_estimator_output.h"
 #include "transform.h"
 
@@ -149,7 +150,7 @@ arma::mat GenericMeasurementCovarianceEstimator::get_sqrt_adjustment(const arma:
                                                                      const arma::mat &Cyy,
                                                                      double inverse_incremental_temperature) const
 {
-  Rcpp::stop("GenericMeasurementCovarianceEstimator::get_sqrt_adjustment - not yet implemented.");
+  ilike::stop("GenericMeasurementCovarianceEstimator::get_sqrt_adjustment - not yet implemented.");
   
 }
 

@@ -1,4 +1,5 @@
 #include <iterator>
+#include "hooks.h"
 #include "transformed_independent_proposal_kernel.h"
 #include "smc_adaptor.h"
 #include "likelihood_estimator_output.h"
@@ -29,7 +30,7 @@ TransformedIndependentProposalKernel::TransformedIndependentProposalKernel(Indep
   
   if (this->transform==NULL)
   {
-    Rcpp::stop("TransformedIndependentProposalKernel::TransformedIndependentProposalKernel - transform is NULL.");
+    ilike::stop("TransformedIndependentProposalKernel::TransformedIndependentProposalKernel - transform is NULL.");
   }
 }
 
@@ -188,13 +189,13 @@ Parameters TransformedIndependentProposalKernel::subsample_independent_simulate(
 arma::mat TransformedIndependentProposalKernel::independent_gradient_of_log(const std::string &variable,
                                                                             const Parameters &proposed_particle)
 {
-  Rcpp::stop("TransformedIndependentProposalKernel::independent_gradient_of_log - not written yet.");
+  ilike::stop("TransformedIndependentProposalKernel::independent_gradient_of_log - not written yet.");
 }
 
 arma::mat TransformedIndependentProposalKernel::subsample_independent_gradient_of_log(const std::string &variable,
                                                                                       const Parameters &proposed_particle)
 {
-  Rcpp::stop("TransformedIndependentProposalKernel::independent_gradient_of_log - not written yet.");
+  ilike::stop("TransformedIndependentProposalKernel::independent_gradient_of_log - not written yet.");
 }
 
 void TransformedIndependentProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

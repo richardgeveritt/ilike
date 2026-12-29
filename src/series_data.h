@@ -2,6 +2,7 @@
 #define SERIESDATA_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 using namespace Rcpp;
 
 #include <set>
@@ -47,7 +48,7 @@ inline Data rows_of_series(const Data &all, const arma::uvec &indices, size_t la
     if (series->count(i->first))
     {
       if (values.n_rows <= last_index)
-        Rcpp::stop("the data " + i->first + " are read at each time of a state-space model with " + std::to_string(last_index + 1) +
+        ilike::stop("the data " + i->first + " are read at each time of a state-space model with " + std::to_string(last_index + 1) +
                    " times, but have " + std::to_string(values.n_rows) + " rows.");
       output[i->first] = arma::mat(values.rows(indices));
     }

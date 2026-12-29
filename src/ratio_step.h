@@ -2,6 +2,7 @@
 #define RATIOSTEP_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 using namespace Rcpp;
 
 #include "distributions.h"
@@ -59,7 +60,7 @@ public:
                             const Particle &current,
                             Particle &proposed) const
   {
-    Rcpp::stop("RatioStep::draw_state: this step does not change the state.");
+    ilike::stop("RatioStep::draw_state: this step does not change the state.");
   }
   // (C312) A state step that uses the direction c of the averaged
   // construction (MHAAR-RB: c = 1 or 2, drawn by the move with probability

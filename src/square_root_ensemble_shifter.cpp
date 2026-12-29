@@ -1,4 +1,5 @@
 #include "square_root_ensemble_shifter.h"
+#include "hooks.h"
 #include "ensemble_factors.h"
 #include "ensemble_factor_variables.h"
 #include "ensemble.h"
@@ -54,7 +55,7 @@ void SquareRootEnsembleShifter::setup(Ensemble* ensemble,
                                                               ensemble->Cyys,
                                                               inverse_incremental_temperature);
   if (this->As.size() != 1)
-    Rcpp::stop("SquareRootEnsembleShifter: the measurements must be updated together or one at a time.");
+    ilike::stop("SquareRootEnsembleShifter: the measurements must be updated together or one at a time.");
   
 }
 

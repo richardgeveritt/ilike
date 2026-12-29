@@ -1,4 +1,5 @@
 #include "factor_needs.h"
+#include "hooks.h"
 #include "esjd_adaptor.h"
 #include "annealed_likelihood_estimator.h"
 #include "transport_plan.h"
@@ -93,16 +94,16 @@ std::vector<Parameters> make_initial_points(const Rcpp::List &initial_values) {
             arma::mat param = list_params[Rcpp::as<std::string>(names[i])];
             current_parameters[Rcpp::as<std::string>(names[i])] = param;
           } else {
-            stop("Initial value must be a float/double, vector or matrix.");
+            ilike::stop("Initial value must be a float/double, vector or matrix.");
           }
         }
       } else {
-        Rcpp::stop("List of initial values has empty entries.");
+        ilike::stop("List of initial values has empty entries.");
       }
 
       output.push_back(current_parameters);
     } else {
-      Rcpp::stop("List of initial values must be a list (over chains) of "
+      ilike::stop("List of initial values must be a list (over chains) of "
                  "lists, each of which contain the initial parameters.");
     }
   }
@@ -126,7 +127,7 @@ static void refuse_unknown_normaliser(const RecipeValue &model, const std::strin
   std::string list;
   for (size_t i = 0; i < names.size(); ++i)
     list += (i ? ", " : "") + names[i];
-  stop(algorithm + ": the parameter(s) " + list + " of an unnormalised distribution's normalising constant vary between "
+  ilike::stop(algorithm + ": the parameter(s) " + list + " of an unnormalised distribution's normalising constant vary between "
        "particles, and the constant is not known, so the weights would be wrong. Fix them (as data or constants), "
        "or use MCMC with moves that do not change them; doubly intractable methods are planned.");
 }
@@ -145,7 +146,7 @@ static void refuse_estimates_annealed_inside(const std::vector<LikelihoodEstimat
     return;
   for (LikelihoodEstimator *estimator : likelihood_estimators)
     if ((estimator != NULL) && estimator->value_is_estimated())
-      stop("integrate … with " + method + "(…, anneal = inside): a term of the integrated variable is itself an estimate "
+      ilike::stop("integrate … with " + method + "(…, anneal = inside): a term of the integrated variable is itself an estimate "
            "(for example of a normalising constant, 1/Z, or a particle filter or synthetic likelihood). With the power inside, "
            "that estimate would be raised to the power, and a power of an unbiased estimate is not an unbiased estimate of the "
            "power, so the intermediate targets would not be the tempered posteriors (only the final one would be exact). "
@@ -296,7 +297,7 @@ static void reset_nan_weight_count() {
 
 static void warn_if_nan_weights() {
   if (nan_weight_count().exchange(0) > 0)
-    Rcpp::warning("the target was NaN at some weighted points (in MCMC, a chain's starting point); they were given "
+    ilike::warning("the target was NaN at some weighted points (in MCMC, a chain's starting point); they were given "
                   "weight zero, as if their density were zero. This is expected where a factor is NaN outside the "
                   "prior's support (a prior of -Inf plus NaN is NaN); anywhere else, a factor returning NaN is likely "
                   "an error in the model.");
@@ -305,7 +306,7 @@ static void warn_if_nan_weights() {
 // After a run with parallel = TRUE (dev/plan.md 2.6a, G4).
 static void warn_if_parallel_refused(const SMC *alg) {
   if (alg->parallel_was_refused())
-    Rcpp::warning("parallel = TRUE: part of this run was done sequentially, because "
+    ilike::warning("parallel = TRUE: part of this run was done sequentially, because "
                   "it was not on the chunked path or a factor estimates its likelihood "
                   "with an inner algorithm. The results are the same as a sequential run.");
 }
@@ -327,10 +328,10 @@ static void write_mcmc_output(SMCOutput *output, const RecipeValue &model, const
     const size_t thin = model.contains("mcmc_thin") ? (model["mcmc_thin"]).as_size_t() : 1;
     const size_t burn_in = model.contains("mcmc_burn_in") ? (model["mcmc_burn_in"]).as_size_t() : 0;
     if (burn_in == 0)
-      Rcpp::warning("MCMC: no iteration was stored, so no output was written: thin = " + std::to_string(thin) + " is larger than the number of "
+      ilike::warning("MCMC: no iteration was stored, so no output was written: thin = " + std::to_string(thin) + " is larger than the number of "
                     "iterations the run made (every thin-th iteration is stored). Use a smaller thin, or run for longer.");
     else // (IF3, C420)
-      Rcpp::warning("MCMC: no iteration was stored, so no output was written: burn_in + thin = " + std::to_string(burn_in) + " + " +
+      ilike::warning("MCMC: no iteration was stored, so no output was written: burn_in + thin = " + std::to_string(burn_in) + " + " +
                     std::to_string(thin) + " is more than the number of iterations the run made (the first burn_in iterations are "
                     "not stored, then every thin-th). Use a smaller burn_in or thin, or run for longer.");
     return;
@@ -393,7 +394,7 @@ static void warn_if_divergent(const SMCOutput *output, bool smc = false) {
   size_t violations = 0;
   output->count_bound_violations(violations);
   if (violations > 0)
-    Rcpp::warning("zig_zag, bps or boomerang: the event rate passed its bound at " + std::to_string(violations) + " proposed event time" +
+    ilike::warning("zig_zag, bps or boomerang: the event rate passed its bound at " + std::to_string(violations) + " proposed event time" +
                   std::string(violations == 1 ? "" : "s") + std::string(smc ? " in the moves of the last SMC generation" : " after warm-up") +
                   ", so the process there was not simulated exactly. Try a shorter t_max, a larger safety, or bound = user(…). "
                   "See column bound_violations of " + std::string(smc ? "load_smc_diagnostics()." : "load_mcmc_diagnostics()."));
@@ -408,7 +409,7 @@ static void warn_if_divergent(const SMCOutput *output, bool smc = false) {
   std::string counted = smc ? " transitions in the moves of the last SMC generation were divergent (load_smc_diagnostics() has "
                               "the last transition of each particle's move). The particles"
                             : " transitions after warm-up were divergent. The chain";
-  Rcpp::warning("hmc or nuts: " + std::to_string(divergent) + " of " + std::to_string(iterations) + counted +
+  ilike::warning("hmc or nuts: " + std::to_string(divergent) + " of " + std::to_string(iterations) + counted +
                 " may miss regions of high curvature: try a smaller step, a transform, or reparameterising "
                 "the model. See " + std::string(smc ? "load_smc_diagnostics()." : "load_mcmc_diagnostics()."));
 }
@@ -432,7 +433,7 @@ static Rcpp::NumericVector evidence_result(const SMCOutput* output)
   result.attr("sign") = sign;
   result.attr("mean_sign") = mean_sign;
   if (!(mean_sign > 0.0))
-    Rcpp::warning("The signed estimate of the evidence is not positive (weighted mean sign " + std::to_string(mean_sign) +
+    ilike::warning("The signed estimate of the evidence is not positive (weighted mean sign " + std::to_string(mean_sign) +
                   "): its log absolute value is returned, with attribute sign. More particles or a more precise estimate of 1/Z keep the signs positive.");
   return result;
 }
@@ -657,7 +658,7 @@ static void refuse_drawn_held_variables(const SMC *alg, const Parameters &held, 
   const std::vector<std::string> drawn = alg->variables_drawn_by_proposal(held);
   for (const std::string &name : held.get_vector_variables())
     if (std::find(drawn.begin(), drawn.end(), name) != drawn.end())
-      stop(who + ": a value is held for " + name + ", but " + name + " is drawn from its prior (or by the proposal) with the "
+      ilike::stop(who + ": a value is held for " + name + ", but " + name + " is drawn from its prior (or by the proposal) with the "
            "other variables, so they would not be conditioned on the value given. To hold " + name + " at a value, give it in the "
            "data section (its density then counts in the evidence), or make it a constant (in the constants section, "
            "without a distribution).");
@@ -722,16 +723,16 @@ static std::map<std::string, std::shared_ptr<SubspaceBasis>> make_mcmc_subspaces
     const RecipeValue &entry = list[k];
     const std::string who = "subspace " + entry["name"].as_string() + " = active_subspace(" + entry["variable"].as_string() + ", …)";
     if (entry["estimate"].as_string() == "adaptive")
-      stop(who + ": in MCMC a subspace is estimated once, before the chain: estimate = prior, draws = n (estimate = adaptive is for SMC).");
+      ilike::stop(who + ": in MCMC a subspace is estimated once, before the chain: estimate = prior, draws = n (estimate = adaptive is for SMC).");
     if (entry.contains("k_ess"))
-      stop(who + ": k = ess(…) chooses k from an SMC's particles; in MCMC give k (a whole number, or a fraction of the eigenvalues' sum).");
+      ilike::stop(who + ": k = ess(…) chooses k from an SMC's particles; in MCMC give k (a whole number, or a fraction of the eigenvalues' sum).");
     std::vector<double> k_spec = entry["k"];
     if (k_spec.size() != 1)
-      stop(who + ": a schedule of k is for the targets of an SMC; in MCMC give one k.");
+      ilike::stop(who + ": a schedule of k is for the targets of an SMC; in MCMC give one k.");
     if (!(entry["draws"].as_double() >= 1.0))
-      stop(who + ": in MCMC the subspace is estimated from prior draws: give draws = n (e.g. draws = 1000).");
+      ilike::stop(who + ": in MCMC the subspace is estimated from prior draws: give draws = n (e.g. draws = 1000).");
     if (!entry.contains("prior_mean"))
-      stop(who + ": the prior draws need " + entry["variable"].as_string() + "'s prior to be a Gaussian known when compiling.");
+      ilike::stop(who + ": the prior draws need " + entry["variable"].as_string() + "'s prior to be a Gaussian known when compiling.");
   }
   return make_subspaces(model);
 }
@@ -813,7 +814,7 @@ static void check_starts_on_scale(const RecipeValue &model, const std::vector<Pa
                                : (kind == "simplex_rows") ? "rows of positive numbers that sum to 1"
                                : (kind == "ordered") ? "increasing values, strictly within any limits"
                                : (kind == "corr") ? "a positive definite correlation matrix" : "a positive definite matrix";
-      stop("initial_values (chain " + std::to_string(chain + 1) + "): " + where + value + ", but it has to start strictly inside its limits (" +
+      ilike::stop("initial_values (chain " + std::to_string(chain + 1) + "): " + where + value + ", but it has to start strictly inside its limits (" +
            inside + "). Its moves work on a transformed scale, which is infinite or undefined there, so the chain could never leave this point.");
     }
   }
@@ -886,7 +887,7 @@ void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   // proposal, which there is none of here: this crashed)
   if (model.contains("ilike_held_annealing") && !sequencer_types.empty() && factors_affected_by_smc_sequence.empty() &&
       (iequals(sequencer_types[0], "annealing") || iequals(sequencer_types[0], "tempering")))
-    stop("sequence = annealing(…): with this algorithm, list the factors to anneal, factors = […] (the likelihood's, for a path from the prior to the posterior).");
+    ilike::stop("sequence = annealing(…): with this algorithm, list the factors to anneal, factors = […] (the likelihood's, for a path from the prior to the posterior).");
   refuse_no_model(model, "MCMC()"); // (C5170)
   refuse_prior_without_density(model, "MCMC()"); // (C4950)
   std::vector<LikelihoodEstimator *> likelihood_estimators;
@@ -964,7 +965,7 @@ void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   // (AS13) estimated once, before the first move (SMCMCMCMove::estimate_subspaces)
   if (!subspaces.empty()) {
     if (without_priors_index == NULL)
-      stop("subspace: the model's likelihood factors are not known.");
+      ilike::stop("subspace: the model's likelihood factors are not known.");
     alg->set_subspaces(subspaces, without_priors_index->duplicate(), "");
     // (AS13) a subspace of the points T of integrate … with is(…, as = T):
     // its integrated factor gives the per-point gradients (as in SMC, AS11)
@@ -977,7 +978,7 @@ void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
             if (candidate->has_points_variable() && (candidate->get_points_variable() == T))
               sampler = candidate;
         if (sampler == NULL)
-          stop("subspace " + kv.first + " = active_subspace(" + T + ", …): " + T + " is not the points of an integrate … with is(…, as = " + T + ").");
+          ilike::stop("subspace " + kv.first + " = active_subspace(" + T + ", …): " + T + " is not the points of an integrate … with is(…, as = " + T + ").");
         alg->add_prior_points_subspace(kv.second, sampler);
       }
     // the other variables' values for the prior draws: a draw from the
@@ -1012,7 +1013,7 @@ void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   size_t chains = 0;
   const size_t stuck = chains_at_zero(output, full_index, 1, chains);
   if (stuck > 0)
-    Rcpp::warning("MCMC: " + std::to_string(stuck) + " of " + std::to_string(chains) + (chains == 1 ? " chain" : " chains") + " ended at a point where the "
+    ilike::warning("MCMC: " + std::to_string(stuck) + " of " + std::to_string(chains) + (chains == 1 ? " chain" : " chains") + " ended at a point where the "
                   "target's density is zero, so it has not reached the posterior and its states are not draws from it. Start nearer the data "
                   "(initial_values), use larger steps, or, for ABC, a larger tolerance.");
   delete full_index; // MCMC moves keep their own copies of it
@@ -1039,9 +1040,9 @@ Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List
   RecipeValue mcmc_termination_method = recipe_from_R(mcmc_termination_method_R);
   RecipeValue mcmc_weights_method = recipe_from_R(mcmc_weights_method_R);
   if (number_of_pairs < 1)
-    stop("unbiased_MCMC: pairs is at least 1.");
+    ilike::stop("unbiased_MCMC: pairs is at least 1.");
   if (model.contains("subspaces") && !model["subspaces"].is_null() && (model["subspaces"].size() > 0))
-    stop("unbiased_MCMC: subspaces are not available in unbiased MCMC yet.");
+    ilike::stop("unbiased_MCMC: subspaces are not available in unbiased MCMC yet.");
 
   RandomNumberGenerator rng;
   Data the_data = get_data(model);
@@ -1077,7 +1078,7 @@ Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List
   // proposal, which there is none of here: this crashed)
   if (model.contains("ilike_held_annealing") && !sequencer_types.empty() && factors_affected_by_smc_sequence.empty() &&
       (iequals(sequencer_types[0], "annealing") || iequals(sequencer_types[0], "tempering")))
-    stop("sequence = annealing(…): with this algorithm, list the factors to anneal, factors = […] (the likelihood's, for a path from the prior to the posterior).");
+    ilike::stop("sequence = annealing(…): with this algorithm, list the factors to anneal, factors = […] (the likelihood's, for a path from the prior to the posterior).");
   std::vector<LikelihoodEstimator *> likelihood_estimators;
   refuse_no_model(model, "unbiased_MCMC()"); // (C5170)
   refuse_prior_without_density(model, "unbiased_MCMC()"); // (C4950)
@@ -1110,7 +1111,7 @@ Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List
   } else {
     std::vector<Parameters> initial_points = make_initial_points(initial_values);
     if (initial_points.size() != number_of_chains)
-      stop("unbiased_MCMC: the initial values are one per chain (two per pair).");
+      ilike::stop("unbiased_MCMC: the initial values are one per chain (two per pair).");
     check_starts_on_scale(model, initial_points);
     arma::colvec log_probabilities_of_initial_values(initial_points.size());
     alg = new SMCMCMCMove(&rng, &seed, &the_data, algorithm_parameters, 2, 2,
@@ -1149,7 +1150,7 @@ Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List
   size_t pairs = 0;
   const size_t stuck = chains_at_zero(output, full_index, 2, pairs);
   if (stuck > 0)
-    Rcpp::warning("unbiased_MCMC: " + std::to_string(stuck) + " of " + std::to_string(pairs) + (pairs == 1 ? " pair" : " pairs") + " ended at a point where the "
+    ilike::warning("unbiased_MCMC: " + std::to_string(stuck) + " of " + std::to_string(pairs) + (pairs == 1 ? " pair" : " pairs") + " ended at a point where the "
                   "target's density is zero, so they have not reached the posterior. Two chains that start at the same such point and never move "
                   "count as having met, and the estimate is then the starting point, with a standard error of 0. Start nearer the data "
                   "(initial_values), use larger steps, or, for ABC, a larger tolerance.");
@@ -1229,9 +1230,9 @@ static void refuse_chain_adaptation(const RecipeValue &model, bool inside_a_move
         "visits there, and while it adapts it does not leave the target unchanged, so the estimate of the evidence is wrong, however many "
         "particles there are. ";
       if (!inside_a_move)
-        stop("adapt = ... on a move of SMC is not available: " + reason + "Use smc_adapt = ... (such as gaussian()), which sets the move from all "
+        ilike::stop("adapt = ... on a move of SMC is not available: " + reason + "Use smc_adapt = ... (such as gaussian()), which sets the move from all "
              "the particles before the step. adapt = ... is for MCMC(), which runs this section as it is.");
-      Rcpp::warning("adapt = ... on a move used as the kernel of a path inside another move: " + reason + "Name a move without adapt as the kernel.");
+      ilike::warning("adapt = ... on a move used as the kernel of a path inside another move: " + reason + "Name a move without adapt as the kernel.");
       return;
     }
   }
@@ -1255,7 +1256,7 @@ SMCMCMCMove *get_smc_mcmc_move(
   // (TW-S3) MCMC moves cannot be twisted (their rejection makes K(psi)
   // intractable), and this sampler's weight assumes they leave the target invariant
   if (model.contains("twisting"))
-    stop("SMC with MCMC moves (weighting = invariant): twisting is not available (an MCMC kernel cannot be twisted); "
+    ilike::stop("SMC with MCMC moves (weighting = invariant): twisting is not available (an MCMC kernel cannot be twisted); "
          "use SMC() with weighting = backward and kernel = langevin(…) (controlled SMC, Heng et al.).");
   std::vector<LikelihoodEstimator *> likelihood_estimators;
   IndependentProposalKernel *proposal_in;
@@ -1270,7 +1271,7 @@ SMCMCMCMove *get_smc_mcmc_move(
     // the outer power, the SMC^2 of the active subspace paper
     const bool annealing = (nested->types.size() == 1) && iequals(nested->types[0], "annealing");
     if ((nested->types.size() != 1) || !(iequals(nested->types[0], "parameter") || annealing))
-      stop("integrate ... with smc(...): the outer SMC's sequence must be one parameter sequence (e.g. "
+      ilike::stop("integrate ... with smc(...): the outer SMC's sequence must be one parameter sequence (e.g. "
            "parameter(epsilon, ...)), or an annealing with anneal = inside, for the inner SMC to follow it.");
     // the outer variable, with a placeholder schedule (each output's targets
     // are set as it follows the outer ones: SMCMCMCMove::follow_from_start)
@@ -1316,7 +1317,7 @@ SMCMCMCMove *get_smc_mcmc_move(
   std::map<std::string, std::shared_ptr<SubspaceBasis>> subspaces;
   if (model.contains("subspaces") && !model["subspaces"].is_null()) {
     if (follows || (nested != NULL))
-      stop("subspace s = active_subspace(…) goes in the algorithm section of an SMC on the model, not inside integrate.");
+      ilike::stop("subspace s = active_subspace(…) goes in the algorithm section of an SMC on the model, not inside integrate.");
     subspaces = make_subspaces(model);
     // (AS13 step 3) AS-MwPG's conditional sampler on a subspace is checked in
     // MCMC only (an SMC's basis may change between its steps): refused until tested
@@ -1324,7 +1325,7 @@ SMCMCMCMove *get_smc_mcmc_move(
       for (size_t j = 0; j < model["mh_proposal"].size(); ++j)
         if (model["mh_proposal"][j].is_list() && model["mh_proposal"][j].contains("conditional_smc") &&
             model["mh_proposal"][j]["conditional_smc"].contains("subspace"))
-          stop("conditional_smc(…, subspace = …) is for MCMC (AS-MwPG); in an SMC algorithm it is not yet checked.");
+          ilike::stop("conditional_smc(…, subspace = …) is for MCMC (AS-MwPG); in an SMC algorithm it is not yet checked.");
   }
   // (AS13 step 3) a nested SMC with no subspaces of its own (an annealed or
   // conditional path built while the outer algorithm's moves are) keeps the
@@ -1349,7 +1350,7 @@ SMCMCMCMove *get_smc_mcmc_move(
   }
   if (model.contains("is_proposal")) {
     if (model.contains("tsmc") && !model["tsmc"].is_null())
-      stop("sequence = models(…): the first generation is drawn from the first model's prior; an importance proposal is not written yet.");
+      ilike::stop("sequence = models(…): the first generation is drawn from the first model's prior; an importance proposal is not written yet.");
     proposal_in = get_proposal(model, parameters, the_data);
 
     likelihood_estimators = get_likelihood_estimators(
@@ -1423,7 +1424,7 @@ SMCMCMCMove *get_smc_mcmc_move(
   if ((sequencer_info.length() >= 6) && !data_tempering.anneal &&
       adaptive_target_method.contains("method") &&
       (adaptive_target_method["method"].as_string() != "positive"))
-    stop("data(..., anneal = false) adds whole data points, between which an adaptive target (target = ...) "
+    ilike::stop("data(..., anneal = false) adds whole data points, between which an adaptive target (target = ...) "
          "cannot choose; use anneal = true (each data point annealed in), or a fixed schedule without target.");
 
   // (dev/plan.md 3.21 (c2''), F1) SMC^2 with each observation annealed in: a
@@ -1464,7 +1465,7 @@ SMCMCMCMove *get_smc_mcmc_move(
       } else {
         for (double point : points)
           if (!in_schedule(point))
-            stop("SMC^2: data(..., anneal = true) with a particle filter takes in at most one observation per step: a fixed "
+            ilike::stop("SMC^2: data(..., anneal = true) with a particle filter takes in at most one observation per step: a fixed "
                  "schedule must contain every whole observation j/n (missing: " + std::to_string(point) +
                  "); or give an adaptive target (target = ...), which stops at each of them.");
       }
@@ -1512,7 +1513,7 @@ SMCMCMCMove *get_smc_mcmc_move(
     const bool remaining = (smc_termination_method.length() > 0) && smc_termination_method.contains("method") &&
       (bind_builtin(smc_termination_method, BuiltinRole::SMCTermination, parameters).builtin() == "remaining");
     if (remaining && nested_variable.empty())
-      stop("termination = remaining(…) is the stopping rule of sequence = nested_sampling(…).");
+      ilike::stop("termination = remaining(…) is the stopping rule of sequence = nested_sampling(…).");
     // an adaptive level-set run with no SMC termination never ends: its level
     // approaches the maximum but never reaches the schedule's end
     bool level_sets = !nested_variable.empty();
@@ -1522,19 +1523,19 @@ SMCMCMCMove *get_smc_mcmc_move(
     const bool adaptive = level_sets && adaptive_target_method.contains("method") &&
       (bind_builtin(adaptive_target_method, BuiltinRole::AdaptiveTarget, parameters).builtin() != "positive");
     if (level_sets && adaptive && (smc_termination_method.length() == 0))
-      stop("sequence = level_set(…) or nested_sampling(…) with an adaptive target needs a termination: remaining(epsilon) "
+      ilike::stop("sequence = level_set(…) or nested_sampling(…) with an adaptive target needs a termination: remaining(epsilon) "
            "for nested sampling (e.g. remaining(1e-4)), stable(threshold, k) for level sets (e.g. stable(1e-6, 3)).");
     // (NS-E) estimator = product | path | corrected_path (the names shared
     // with EnKI; gaussian and unbiased_gaussian are EnKI's only)
     const std::string estimator = model.contains("smc_estimator") ? model["smc_estimator"].as_string() : std::string("product");
     if ((estimator == "gaussian") || (estimator == "unbiased_gaussian"))
-      stop("SMC_with_MCMC: estimator = " + estimator + " is an estimator of IENKI (its ensemble's Gaussian quantities); "
+      ilike::stop("SMC_with_MCMC: estimator = " + estimator + " is an estimator of IENKI (its ensemble's Gaussian quantities); "
            "SMC's are product, path and corrected_path.");
     if ((estimator != "product") && (estimator != "path") && (estimator != "corrected_path"))
-      stop("SMC_with_MCMC: estimator = " + estimator + " is not known (product, path or corrected_path).");
+      ilike::stop("SMC_with_MCMC: estimator = " + estimator + " is not known (product, path or corrected_path).");
     if (!nested_variable.empty()) {
       if (estimator != "product")
-        stop("estimator = " + estimator + ": a nested-sampling section's evidence is nested sampling's.");
+        ilike::stop("estimator = " + estimator + ": a nested-sampling section's evidence is nested sampling's.");
       NestedSamplingRecord* record = new NestedSamplingRecord();
       record->level_variable = nested_variable;
       alg->set_estimator_record(record, remaining);
@@ -1545,7 +1546,7 @@ SMCMCMCMove *get_smc_mcmc_move(
         if (iequals(sequencer_types[k], "annealing") || iequals(sequencer_types[k], "tempering"))
           annealed = true;
       if (!annealed)
-        stop("estimator = " + estimator + " (path sampling) needs sequence = annealing(…).");
+        ilike::stop("estimator = " + estimator + " (path sampling) needs sequence = annealing(…).");
       alg->set_estimator_record(new PathSamplingRecord(estimator == "corrected_path"), false);
     }
   }
@@ -1565,7 +1566,7 @@ SMCMCMCMove *get_smc_mcmc_move(
       if (iequals(sequencer_types[k], "annealing"))
         annealing_variable = sequencer_variables[k];
     if (without_priors_index == NULL)
-      stop("subspace: the model's likelihood factors are not known.");
+      ilike::stop("subspace: the model's likelihood factors are not known.");
     alg->set_subspaces(subspaces, without_priors_index->duplicate(), annealing_variable);
     // the integrated factor whose points are T (NULL if none)
     auto points_sampler = [&likelihood_estimators](const std::string &T) -> ImportanceSampler* {
@@ -1583,14 +1584,14 @@ SMCMCMCMove *get_smc_mcmc_move(
       for (size_t k = 0; k < list.size(); ++k) {
         const RecipeValue &entry = list[k];
         if (entry["type"].as_string() != "reproject")
-          stop("transformation: only reproject(T, s) is available.");
+          ilike::stop("transformation: only reproject(T, s) is available.");
         const std::string T = entry["variable"].as_string();
         auto found = subspaces.find(entry["subspace"].as_string());
         if (found == subspaces.end())
-          stop("transformation = reproject(" + T + ", " + entry["subspace"].as_string() + "): no such subspace in the algorithm.");
+          ilike::stop("transformation = reproject(" + T + ", " + entry["subspace"].as_string() + "): no such subspace in the algorithm.");
         ImportanceSampler* sampler = points_sampler(T);
         if (sampler == NULL)
-          stop("transformation = reproject(" + T + ", …): " + T + " is not the points of an integrate … with is(…, as = " + T + ").");
+          ilike::stop("transformation = reproject(" + T + ", …): " + T + " is not the points of an integrate … with is(…, as = " + T + ").");
         alg->add_reprojection(found->second, sampler, annealing_variable,
                               !entry.contains("order") || (entry["order"].as_string() == "before_weighting"));
         reprojected.insert(found->first);
@@ -1603,11 +1604,11 @@ SMCMCMCMove *get_smc_mcmc_move(
       if ((kv.second->points() > 0) && (reprojected.count(kv.first) == 0)) {
         const std::string &T = kv.second->get_variable();
         if (kv.second->is_adaptive())
-          stop("subspace " + kv.first + " = active_subspace(" + T + ", …, estimate = adaptive) is estimated again at each target by "
+          ilike::stop("subspace " + kv.first + " = active_subspace(" + T + ", …, estimate = adaptive) is estimated again at each target by "
                "transformation = reproject(" + T + ", " + kv.first + "): add it, or use estimate = prior (once, at the start).");
         ImportanceSampler* sampler = points_sampler(T);
         if (sampler == NULL)
-          stop("subspace " + kv.first + " = active_subspace(" + T + ", …): " + T + " is not the points of an integrate … with is(…, as = " + T + ").");
+          ilike::stop("subspace " + kv.first + " = active_subspace(" + T + ", …): " + T + " is not the points of an integrate … with is(…, as = " + T + ").");
         alg->add_prior_points_subspace(kv.second, sampler);
       }
   }
@@ -1660,19 +1661,19 @@ static void attach_held_update(SMCMCMCMove *alg, const Rcpp::List &entry, const 
                                bool parallel_in, const RecipeValue &recipe_entry)
 {
   if (!entry.containsElementNamed("start"))
-    stop(kind + ": no starting values: run the algorithm with maximise(…, initial_values = list(list(…))).");
+    ilike::stop(kind + ": no starting values: run the algorithm with maximise(…, initial_values = list(list(…))).");
   Parameters start = list_to_parameters(Rcpp::as<Rcpp::List>(entry["start"]));
   std::vector<std::string> variables = Rcpp::as<std::vector<std::string>>(entry["variables"]);
   std::vector<std::string> families = entry.containsElementNamed("families") ? Rcpp::as<std::vector<std::string>>(entry["families"])
                                                                              : std::vector<std::string>(variables.size(), "normal");
   if (families.size() != variables.size())
-    stop(kind + ": one family per variable is needed.");
+    ilike::stop(kind + ": one family per variable is needed.");
   std::vector<HeldParameterUpdate::Element> elements;
   for (size_t v = 0; v < variables.size(); ++v)
   {
     const arma::mat* value = start.find_vector(variables[v]);
     if (value == NULL)
-      stop(kind + ": no starting value for " + variables[v] + " (give it in maximise(…, initial_values = list(list(" + variables[v] + " = …))).");
+      ilike::stop(kind + ": no starting value for " + variables[v] + " (give it in maximise(…, initial_values = list(list(" + variables[v] + " = …))).");
     ConjugateFamily family = ConjugateFamily::normal;
     if (families[v] == "gamma")
       family = ConjugateFamily::gamma;
@@ -1687,13 +1688,13 @@ static void attach_held_update(SMCMCMCMove *alg, const Rcpp::List &entry, const 
     else if (families[v] == "nig_variance")
       family = ConjugateFamily::nig_variance;
     else if (families[v] != "normal")
-      stop(kind + ": unknown family " + families[v] + ".");
+      ilike::stop(kind + ": unknown family " + families[v] + ".");
     // (ML2b) the normal-inverse-gamma pair: two scalars, the mean then the
     // variance (the language writes them so)
     if (((family == ConjugateFamily::nig_mean) || (family == ConjugateFamily::nig_variance)) && (value->n_elem != 1))
-      stop(kind + ": " + variables[v] + " is in a normal-inverse-gamma pair, so its starting value is one number.");
+      ilike::stop(kind + ": " + variables[v] + " is in a normal-inverse-gamma pair, so its starting value is one number.");
     if ((family == ConjugateFamily::nig_mean) && ((v + 1 >= variables.size()) || (families[v + 1] != "nig_variance")))
-      stop(kind + ": the mean of a normal-inverse-gamma pair is followed by its variance.");
+      ilike::stop(kind + ": the mean of a normal-inverse-gamma pair is followed by its variance.");
     for (arma::uword c = 0; c < value->n_cols; ++c)
       for (arma::uword r = 0; r < value->n_rows; ++r)
       {
@@ -1742,10 +1743,10 @@ static void attach_held_update(SMCMCMCMove *alg, const Rcpp::List &entry, const 
             elements[j].family = ConjugateFamily::dirichlet;
           }
           else
-            stop(kind + ": unknown mirror map " + mirror_kind + ".");
+            ilike::stop(kind + ": unknown mirror map " + mirror_kind + ".");
         }
       if (!found)
-        stop(kind + ": mirror = …: " + variable + " is not one of the variables it sets.");
+        ilike::stop(kind + ": mirror = …: " + variable + " is not one of the variables it sets.");
     }
   }
   // (C916) a probability vector moved by pgd on transform = [simplex(w)]: its
@@ -1764,11 +1765,11 @@ static void attach_held_update(SMCMCMCMove *alg, const Rcpp::List &entry, const 
   for (double number : numbers)
   {
     if ((number < 1) || (number != std::floor(number)) || (size_t(number) > number_of_factors))
-      stop(kind + ": " + std::to_string(number) + " is not the number of a factor in the model.");
+      ilike::stop(kind + ": " + std::to_string(number) + " is not the number of a factor in the model.");
     positions.push_back(size_t(number) - 1);
   }
   if (positions.empty())
-    stop(kind + ": no factor reads the variables it updates.");
+    ilike::stop(kind + ": no factor reads the variables it updates.");
   HeldParameterUpdate* update = NULL;
   if (kind == "saem")
     update = new SAEMUpdate(elements, new VectorIndex(positions), size_t(Rcpp::as<double>(entry["burnin"])),
@@ -1820,7 +1821,7 @@ static void attach_held_update(SMCMCMCMove *alg, const Rcpp::List &entry, const 
     if (entry.containsElementNamed("noise") && Rcpp::as<bool>(entry["noise"]))
     {
       delete update;
-      stop(kind + ": noise = true is not available with weights = ratio (the step is shortened to keep the effective sample size, "
+      ilike::stop(kind + ": noise = true is not available with weights = ratio (the step is shortened to keep the effective sample size, "
                   "which would change the noise's scale).");
     }
     update->set_ratio_weights(Rcpp::as<double>(entry["cess"]));
@@ -1921,12 +1922,12 @@ Rcpp::NumericVector do_smc_mcmc_move(
   if (model_R.containsElementNamed("adaptation_source")) {
     Rcpp::XPtr<AdaptationRecord> source(Rcpp::as<SEXP>(model_R["adaptation_source"]));
     if (source.get() == NULL)
-      Rcpp::stop("SMC_with_MCMC with rounds: the previous round's populations are no longer available (an external pointer does not survive saving and reloading).");
+      ilike::stop("SMC_with_MCMC with rounds: the previous round's populations are no longer available (an external pointer does not survive saving and reloading).");
     Rcpp::IntegerVector map_R = model_R.containsElementNamed("adaptation_map") ? Rcpp::IntegerVector(model_R["adaptation_map"]) : Rcpp::IntegerVector();
     std::vector<size_t> map;
     for (R_xlen_t k = 0; k < map_R.size(); ++k) {
       if ((map_R[k] == NA_INTEGER) || (map_R[k] < 1))
-        Rcpp::stop("SMC_with_MCMC with rounds: the steps' matching to the previous round's populations must be positive integers.");
+        ilike::stop("SMC_with_MCMC with rounds: the steps' matching to the previous round's populations must be positive integers.");
       map.push_back(size_t(map_R[k] - 1));
     }
     alg->replay_adaptation(source.get(), map);
@@ -2190,7 +2191,7 @@ static ControlledSettings::WarmStart controlled_warm_start(const BuiltinArgument
     return ControlledSettings::WarmStart::fixed;
   if (w == "previous")
     return ControlledSettings::WarmStart::previous;
-  Rcpp::stop("controlled(warm_start = \"" + w + "\"): warm_start is \"none\", \"fixed\" or \"previous\".");
+  ilike::stop("controlled(warm_start = \"" + w + "\"): warm_start is \"none\", \"fixed\" or \"previous\".");
 }
 
 // (M1, dev/algorithms/unnormalised.md) marginal SMC from a recipe: the
@@ -2276,7 +2277,7 @@ static void refuse_esjd_outside_mcmc_moves(const std::vector<const ProposalKerne
       adaptors.push_back(adaptor);
     for (SMCAdaptor *a : adaptors)
       if (dynamic_cast<ESJDAdaptor *>(a) != NULL)
-        stop(who + ": smc_adapt = esjd(…) is for SMC with MCMC moves (weighting = invariant), which tunes each particle's move from trial "
+        ilike::stop(who + ": smc_adapt = esjd(…) is for SMC with MCMC moves (weighting = invariant), which tunes each particle's move from trial "
              "moves; with weighting = backward or marginal it would have no effect. Use smc_adapt = gaussian(…), or leave it out.");
   }
 }
@@ -2292,12 +2293,12 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
                                      const RecipeValue &mcmc_termination_method,
                                      const RecipeValue &mcmc_weights_method) {
   if ((weighting != "marginal") && (weighting != "backward"))
-    stop("SMC: weighting " + weighting + " is not built by the kernel sampler (internal error).");
+    ilike::stop("SMC: weighting " + weighting + " is not built by the kernel sampler (internal error).");
   const bool backward = (weighting == "backward");
   const std::string who = backward ? "SMC (weighting = backward)" : "SMC_marginal";
   refuse_unknown_normaliser(model, who);
   if (!model.contains("smc_kernel") || !model.contains("mh_proposal") || (model["mh_proposal"].size() < 1))
-    stop(who + ": the algorithm section needs kernel = … (e.g. kernel = mvnorm_rw(theta, smc_adapt = gaussian())).");
+    ilike::stop(who + ": the algorithm section needs kernel = … (e.g. kernel = mvnorm_rw(theta, smc_adapt = gaussian())).");
   // (TW-S2) moves beside the kernel rejuvenate the particles; the kernel's
   // move is the last (the lowering puts it there)
   std::vector<double> order_of_moves;
@@ -2307,19 +2308,19 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
   // (TW-S3) twisting = controlled(…): the backward sampler with a fixed schedule
   const bool twisting = model.contains("twisting");
   if (twisting && !backward)
-    stop(who + ": twisting is for weighting = backward (marginal SMC's mixture weight is not a path model that a policy can twist).");
+    ilike::stop(who + ": twisting is for weighting = backward (marginal SMC's mixture weight is not a path model that a policy can twist).");
   if (rejuvenate && !backward)
-    stop(who + ": moves beside the kernel (rejuvenation) are for weighting = backward; with marginal weighting the mixture would be over the "
+    ilike::stop(who + ": moves beside the kernel (rejuvenation) are for weighting = backward; with marginal weighting the mixture would be over the "
                "rejuvenated particles, which is not written yet.");
   // (M1) not yet written or checked with marginal SMC. (MIS-5, P3) an
   // importance proposal is allowed with marginal weighting: nothing then
   // cancels in the weights, and the correction reads the target's factors
   if (model.contains("is_proposal") && backward)
-    stop(who + ": the first generation is drawn from the prior; an importance proposal (proposal = …) is not written yet with weighting = backward.");
+    ilike::stop(who + ": the first generation is drawn from the prior; an importance proposal (proposal = …) is not written yet with weighting = backward.");
   if (model.contains("tsmc") && !model["tsmc"].is_null())
-    stop(who + ": sequence = models(…) is for SMC_with_MCMC.");
+    ilike::stop(who + ": sequence = models(…) is for SMC_with_MCMC.");
   if (model.contains("subspaces") && !model["subspaces"].is_null())
-    stop(who + ": subspaces are for SMC_with_MCMC.");
+    ilike::stop(who + ": subspaces are for SMC_with_MCMC.");
 
   RecipeValue sequencer_info = get_smc_sequencer_info(model, parameters, smc_sequencer_method);
   std::vector<std::string> sequencer_types = sequencer_info[0];
@@ -2327,7 +2328,7 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
   std::vector<std::vector<double>> sequencer_schedules = sequencer_info[2];
   for (const std::string &type : sequencer_types)
     if (!iequals(type, "annealing"))
-      stop(who + ": sequence = annealing(…) only, for now (" + type + " sequences are not yet checked with marginal SMC).");
+      ilike::stop(who + ": sequence = annealing(…) only, for now (" + type + " sequences are not yet checked with marginal SMC).");
   std::vector<int> factors_affected_by_smc_sequence;
   if (sequencer_info.length() >= 5) {
     std::vector<int> affected = sequencer_info[4];
@@ -2402,7 +2403,7 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
       if (!moved.count(i->first))
         left += (left.empty() ? "" : ", ") + i->first;
     if (!left.empty())
-      stop(SMCMarginal::unmoved_message(who, left));
+      ilike::stop(SMCMarginal::unmoved_message(who, left));
   }
 
   SMCGeneric *alg;
@@ -2485,24 +2486,24 @@ SMCGeneric *get_smc_marginal(RandomNumberGenerator *rng, Data *the_data, const R
   {
     // one psi per move: a fixed schedule of one sequence (S + 1 values, S - 1 moves)
     if (dynamic_cast<PositiveSMCCriterion*>(adaptive_target_criterion) == NULL)
-      stop(who + ": twisting needs a fixed schedule (one policy step per move): remove target = … (the paper's schedule is fixed too).");
+      ilike::stop(who + ": twisting needs a fixed schedule (one policy step per move): remove target = … (the paper's schedule is fixed too).");
     if (sequencer_schedules.size() != 1)
-      stop(who + ": twisting with several sequences is not written yet.");
+      ilike::stop(who + ": twisting with several sequences is not written yet.");
     RecipeValue entry = model["twisting"];
     if (!entry.contains("builtin"))
-      stop(who + ": twisting is controlled(…).");
+      ilike::stop(who + ": twisting is controlled(…).");
     BuiltinArguments a = bind_builtin(entry["builtin"], BuiltinRole::Twisting, parameters);
     if (a.builtin() != "controlled")
-      stop(who + ": twisting = " + a.builtin() + "(…) is for particle filters; an SMC sampler takes controlled(…).");
+      ilike::stop(who + ": twisting = " + a.builtin() + "(…) is for particle filters; an SMC sampler takes controlled(…).");
     ControlledSettings settings;
     std::string refine = a.string("refine");
     if (refine != "incremental")
-      stop(who + ": controlled(refine = " + refine + "): an SMC sampler refines incrementally.");
+      ilike::stop(who + ": controlled(refine = " + refine + "): an SMC sampler refines incrementally.");
     settings.iterations = size_t(a.integer("iterations"));
     settings.diagonal = a.logical("diagonal");
     settings.warm_start = controlled_warm_start(a);
     if (a.string("start") != "none")
-      stop(who + ": controlled(start = \"" + a.string("start") + "\"): the coarse start is for particle filters with bridges.");
+      ilike::stop(who + ": controlled(start = \"" + a.string("start") + "\"): the coarse start is for particle filters with bridges.");
     if (a.given("ess")) {
       settings.rule = ControlledSettings::Rule::ess;
       settings.ess = a.real("ess");
@@ -2593,7 +2594,7 @@ static void refuse_square_root_without_matrix(const EnsembleShifter *shifter, co
     return;
   for (const MeasurementCovarianceEstimator *estimator : estimators)
     if (!estimator->has_sqrt_adjustment())
-      stop("shifter = sqrt(): the square-root update needs the matrix of a linear measurement, linear_gaussian(...); this model has a "
+      ilike::stop("shifter = sqrt(): the square-root update needs the matrix of a linear measurement, linear_gaussian(...); this model has a "
            "nonlinear_gaussian(...) measurement or a simulator. Use shifter = stochastic() or adjustment().");
 }
 
@@ -2778,7 +2779,7 @@ do_enki(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
 // ensemble's scale)
 static Parameters mfds_no_transform_to_ensemble_scale(const Parameters &parameters)
 {
-  Rcpp::stop("MFDS: internal: no map from the model's scale to the ensemble's.");
+  ilike::stop("MFDS: internal: no map from the model's scale to the ensemble's.");
 }
 
 // (dev/algorithms/kalman.md MA) the covariance of the Gaussian ABC kernels of
@@ -2806,16 +2807,16 @@ static arma::mat mfds_kernel_noise(const RecipeValue &model, const RecipeValue &
     const std::string scale_variable = info[4];
     const arma::colvec scale = info[5];
     if (!(tolerance > 0.0) || !std::isfinite(tolerance))
-      stop("MFDS: the tolerance of gaussian_abc must be positive and finite (noise = estimated uses the simulator alone).");
+      ilike::stop("MFDS: the tolerance of gaussian_abc must be positive and finite (noise = estimated uses the simulator alone).");
     if (scale.is_empty() && !scale_variable.empty())
-      stop("MFDS: gaussian_abc has scale_variable = " + scale_variable + " but no scale, so the kernel's width is not known: give scale "
+      ilike::stop("MFDS: gaussian_abc has scale_variable = " + scale_variable + " but no scale, so the kernel's width is not known: give scale "
            "(noise = estimated uses the simulator alone).");
     const std::vector<std::string> names = split(factors[i]["data_variable"].function_pointer<StringPtr>()(), ';');
     size_t size = 0;
     for (const std::string &name : names)
       size = size + observed[name].n_elem;
     if (!scale.is_empty() && (scale.n_elem != size))
-      stop("MFDS: the scale of gaussian_abc has " + std::to_string(scale.n_elem) + " values, but its data" +
+      ilike::stop("MFDS: the scale of gaussian_abc has " + std::to_string(scale.n_elem) + " values, but its data" +
            (summaries ? std::string("'s summaries") : std::string("")) + " have " + std::to_string(size) + ".");
     size_t offset = 0;
     for (const std::string &name : names) {
@@ -2823,7 +2824,7 @@ static arma::mat mfds_kernel_noise(const RecipeValue &model, const RecipeValue &
       if (!scale.is_empty())
         sd = tolerance*scale.subvec(offset, offset + sd.n_elem - 1);
       if (!sd.is_finite() || !(arma::abs(sd).min() > 0.0))
-        stop("MFDS: the scale of gaussian_abc must be positive.");
+        ilike::stop("MFDS: the scale of gaussian_abc must be positive.");
       offset = offset + sd.n_elem;
       variances[name] = arma::square(sd);
     }
@@ -2837,7 +2838,7 @@ static arma::mat mfds_kernel_noise(const RecipeValue &model, const RecipeValue &
   for (const std::string &name : data_variables) {
     auto found = variances.find(name);
     if ((found == variances.end()) && all)
-      stop("MFDS: noise = known needs a known noise for all the data, but " + name + " is simulated without a Gaussian ABC kernel "
+      ilike::stop("MFDS: noise = known needs a known noise for all the data, but " + name + " is simulated without a Gaussian ABC kernel "
            "(noise = auto adds the noise of the simulators, estimated from the ensemble).");
     diagonal = arma::join_cols(diagonal, (found == variances.end()) ? arma::colvec(observed[name].n_elem, arma::fill::zeros) : found->second);
   }
@@ -2864,11 +2865,11 @@ void do_enkmfds(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   RecipeValue parameters = recipe_from_R(parameters_R);
 
   if (!((delta_t > 0.0) && (delta_t < 1.0)))
-    stop("MFDS: delta_t must be between 0 and 1.");
+    ilike::stop("MFDS: delta_t must be between 0 and 1.");
   if (number_of_iterations < 1)
-    stop("MFDS: number_of_iterations must be at least 1.");
+    ilike::stop("MFDS: number_of_iterations must be at least 1.");
   if (number_of_ensemble_members < 2)
-    stop("MFDS: at least two ensemble members are needed.");
+    ilike::stop("MFDS: at least two ensemble members are needed.");
 
   RandomNumberGenerator rng;
   rng.seed(seed); // (C2510) for the noise of the perturbed observations
@@ -2900,7 +2901,7 @@ void do_enkmfds(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
     }
   } else {
     if (has_mfds && mfds.contains("prior_reason"))
-      stop("MFDS needs a Gaussian prior (or a log-normal one, or a transformation of a Gaussian), but " +
+      ilike::stop("MFDS needs a Gaussian prior (or a log-normal one, or a transformation of a Gaussian), but " +
            mfds["prior_reason"].as_string() + ".");
     get_gaussian_prior_moments(model, parameters, prior_means, prior_covariances, log_variables);
   }
@@ -2915,7 +2916,7 @@ void do_enkmfds(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
     data_variables = split(mfds["data_variable"].function_pointer<StringPtr>()(), ';');
   } else {
     if (has_mfds && mfds.contains("simulate_reason"))
-      stop("MFDS needs a likelihood it can simulate, but " + mfds["simulate_reason"].as_string() + ".");
+      ilike::stop("MFDS needs a likelihood it can simulate, but " + mfds["simulate_reason"].as_string() + ".");
     if (model.contains("factor")) {
       RecipeValue factors = model["factor"];
       for (size_t i = 0; i < factors.size(); ++i) {
@@ -2923,11 +2924,11 @@ void do_enkmfds(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
         if (!current_factor.contains("simulate_data_model"))
           continue;
         if (simulate_data_model != NULL)
-          stop("MFDS: only one simulate_data_model is allowed.");
+          ilike::stop("MFDS: only one simulate_data_model is allowed.");
         simulate_data_model =
             current_factor["simulate_data_model"].function_pointer<SimulateModelPtr>();
         if (!current_factor.contains("data_variable"))
-          stop("MFDS: the factor with simulate_data_model must also have data_variable.");
+          ilike::stop("MFDS: the factor with simulate_data_model must also have data_variable.");
         data_variables = split(current_factor["data_variable"].function_pointer<StringPtr>()(), ';');
         if (current_factor.contains("summary_statistics"))
           summary_statistics = std::make_shared<Transform>(
@@ -2936,7 +2937,7 @@ void do_enkmfds(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
     }
   }
   if (simulate_data_model == NULL)
-    stop("MFDS: the model needs a simulate_data_model (and data_variable) for the likelihood.");
+    ilike::stop("MFDS: the model needs a simulate_data_model (and data_variable) for the likelihood.");
   // (C2860) with summaries, the simulations' are compared with the data's
   // (before, with the data themselves)
   if (summary_statistics != NULL)
@@ -2947,17 +2948,17 @@ void do_enkmfds(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   // statements give the Gaussian itself)
   TransformPtr to_model = NULL;
   if (model.contains("algorithm_transform"))
-    stop("MFDS: transform = auto (or a list) is not available: the prior must be Gaussian on the scale the ensemble "
+    ilike::stop("MFDS: transform = auto (or a list) is not available: the prior must be Gaussian on the scale the ensemble "
          "moves on, which log-normal priors already are on the log scale; for other cases give your own transformation "
          "(transform = cpp::f, from the Gaussian scale to the model's).");
   if (model.contains("mfds_transform")) {
     if (!log_variables.empty())
-      stop("MFDS: with transform = …, the prior gives the Gaussian on the scale the ensemble moves on, so it must be "
+      ilike::stop("MFDS: with transform = …, the prior gives the Gaussian on the scale the ensemble moves on, so it must be "
            "norm or mvnorm (" + log_variables[0] + " has a log-normal prior).");
     to_model = model["mfds_transform"].function_pointer<TransformPtr>();
   } else if (!log_variables.empty()) {
     if (!has_mfds || !mfds.contains("log_transform"))
-      stop("MFDS: log-normal priors need a recipe in the ilike language.");
+      ilike::stop("MFDS: log-normal priors need a recipe in the ilike language.");
     to_model = mfds["log_transform"].function_pointer<TransformPtr>();
   }
   std::shared_ptr<Transform> transform = NULL;
@@ -3002,11 +3003,11 @@ void do_enkmfds(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
     const Data a = simulate_data_model(other, point), b = simulate_data_model(other, point);
     for (const std::string &name : data_variables)
       if (!arma::approx_equal(a[name], b[name], "absdiff", 0.0))
-        stop("MFDS: with an ABC kernel, noise = known takes the kernel's noise as all there is, for a simulator with no randomness, but two simulations of " +
+        ilike::stop("MFDS: with an ABC kernel, noise = known takes the kernel's noise as all there is, for a simulator with no randomness, but two simulations of " +
              name + " at the same parameters differ. Use noise = auto, which adds the simulator's noise, estimated from the ensemble.");
   }
   if ((noise == "known") && !noise_available && !simulator_deterministic)
-    stop("MFDS: noise = known needs Gaussian data whose covariance depends on no parameter, but " + noise_reason +
+    ilike::stop("MFDS: noise = known needs Gaussian data whose covariance depends on no parameter, but " + noise_reason +
          " (noise = estimated estimates it from the ensemble).");
   bool noise_known = noise_available && (noise != "estimated");
   std::shared_ptr<Transform> known_measurement = NULL;
@@ -3020,10 +3021,10 @@ void do_enkmfds(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
     for (const std::string &name : data_variables) {
       arma::mat covariance = covariances[name], factor;
       if ((covariance.n_rows != the_data[name].n_elem) || (covariance.n_cols != covariance.n_rows))
-        stop("MFDS: the noise covariance of " + name + " is " + std::to_string(covariance.n_rows) + " x " +
+        ilike::stop("MFDS: the noise covariance of " + name + " is " + std::to_string(covariance.n_rows) + " x " +
              std::to_string(covariance.n_cols) + ", but " + name + " has " + std::to_string(the_data[name].n_elem) + " values.");
       if (!covariance.is_finite() || !arma::chol(factor, arma::symmatu(covariance)))
-        stop("MFDS: the noise covariance of " + name + " is not positive definite (every value of " + name +
+        ilike::stop("MFDS: the noise covariance of " + name + " is not positive definite (every value of " + name +
              " needs a distribution with positive noise).");
       known_noise.push_back(covariance);
     }
@@ -3048,7 +3049,7 @@ void do_enkmfds(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
     shifter = get_enk_shifter_method(model, parameters);
   if (dynamic_cast<SquareRootEnsembleShifter*>(shifter) != NULL) {
     delete shifter;
-    stop("MFDS: enk_shifter ilike::sqrt is not available for MFDS; use ilike::stochastic or ilike::adjustment.");
+    ilike::stop("MFDS: enk_shifter ilike::sqrt is not available for MFDS; use ilike::stochastic or ilike::adjustment.");
   }
 
   // (MS) the stopping rule needs an ensemble that settles: no noise from
@@ -3060,8 +3061,8 @@ void do_enkmfds(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
                                  : "the noise covariance is estimated from simulated data at every iteration" +
                                    ((noise == "estimated") ? std::string(" (noise = known does not)") : ", since " + noise_reason);
     if (tolerance_given)
-      stop("MFDS: tolerance is not available here: " + why + ", so the ensemble never settles. Give number_of_iterations instead.");
-    stop("MFDS: number_of_iterations is needed: without it, MFDS stops when the ensemble has settled, but here " + why + ", so it never does.");
+      ilike::stop("MFDS: tolerance is not available here: " + why + ", so the ensemble never settles. Give number_of_iterations instead.");
+    ilike::stop("MFDS: number_of_iterations is needed: without it, MFDS stops when the ensemble has settled, but here " + why + ", so it never does.");
   }
 
   std::unique_ptr<EnsembleKalmanMFDS> alg(new EnsembleKalmanMFDS(
@@ -3083,7 +3084,7 @@ void do_enkmfds(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
     else {
       char left[32];
       std::snprintf(left, sizeof(left), "%.2g", alg->get_distance_left());
-      Rcpp::warning("MFDS: the ensemble had not settled after " + std::to_string(number_of_iterations) + " iterations: it is about " +
+      ilike::warning("MFDS: the ensemble had not settled after " + std::to_string(number_of_iterations) + " iterations: it is about " +
                     std::string(left) + " posterior standard deviations from where it is going (tolerance " +
                     [&]() { char t[32]; std::snprintf(t, sizeof(t), "%g", tolerance); return std::string(t); }() +
                     "). Use more iterations (number_of_iterations is the most made).");
@@ -3101,7 +3102,7 @@ static void refuse_latent_measurement(const RecipeValue &model, const std::strin
   const RecipeValue &factors = model["factor"];
   for (size_t i = 0; i < factors.size(); ++i)
     if (factors[i].is_list() && factors[i].contains("latent_measurement"))
-      stop(filter + ": the data's density reads " + factors[i]["latent_measurement"].as_string() + ", the data of a Gaussian measurement "
+      ilike::stop(filter + ": the data's density reads " + factors[i]["latent_measurement"].as_string() + ", the data of a Gaussian measurement "
            "factor that are not data (a latent Gaussian observation); such a model is filtered by enkf(…) only.");
 }
 
@@ -3114,7 +3115,7 @@ static void refuse_missing_observations(const Data &data, const std::string &var
     return;
   for (size_t t = first; (t <= last) && (t < y->n_rows); ++t)
     if (y->row(t).has_nan())
-      stop(who + ": row " + std::to_string(t + 1) + " of the data " + variable + " is NaN, and missing observations are not available: "
+      ilike::stop(who + ": row " + std::to_string(t + 1) + " of the data " + variable + " is NaN, and missing observations are not available: "
            "remove that time (with ssm(...) giving the time step), or fill it in.");
 }
 
@@ -3157,17 +3158,17 @@ KalmanFilter *get_kalman_filter(Data *the_data, const RecipeValue &model,
   size_t predictions_per_update_in = filtering_info[7];
 
   if (first_index_in > last_index_in)
-    stop("Cannot construct a filter where the first index is bigger than the "
+    ilike::stop("Cannot construct a filter where the first index is bigger than the "
          "last.");
 
   for (auto i = updaters_in.begin(); i != updaters_in.end(); ++i) {
     if (((*i)->get_measurement_variable() == "") &&
         (last_index_in >= the_data->min_n_rows()))
-      stop("Last index goes past the end of the data.");
+      ilike::stop("Last index goes past the end of the data.");
 
     if (((*i)->get_measurement_variable() != "") &&
         (last_index_in >= (*the_data)[(*i)->get_measurement_variable()].n_rows))
-      stop("Last index goes past the end of the data.");
+      ilike::stop("Last index goes past the end of the data.");
   }
 
   // KalmanPredictor* predictor_in = new
@@ -3271,7 +3272,7 @@ EnsembleKalmanFilter *get_ensemble_kalman_filter(
   size_t predictions_per_update_in = filtering_info[7];
 
   if (first_index_in > last_index_in)
-    stop("Cannot construct a filter where the first index is bigger than the "
+    ilike::stop("Cannot construct a filter where the first index is bigger than the "
          "last.");
 
   ProposalKernel *transition = get_transition_model(model, parameters);
@@ -3298,14 +3299,14 @@ EnsembleKalmanFilter *get_ensemble_kalman_filter(
       if (!factors[i].is_list() || !factors[i].contains("latent_measurement"))
         continue;
       if (latent_log_density != NULL)
-        stop("enkf: the data's statements read latent Gaussian observations from more than one factor; one is available.");
+        ilike::stop("enkf: the data's statements read latent Gaussian observations from more than one factor; one is available.");
       if (!factors[i].contains("evaluate_log_likelihood"))
-        stop("enkf: the data's statement that reads " + factors[i]["latent_measurement"].as_string() + " has no log density.");
+        ilike::stop("enkf: the data's statement that reads " + factors[i]["latent_measurement"].as_string() + " has no log density.");
       latent_variable = factors[i]["latent_measurement"].as_string();
       latent_log_density = factors[i]["evaluate_log_likelihood"].function_pointer<EvaluateLogLikelihoodPtr>();
       const std::string data_name = factors[i]["latent_data"].as_string();
       if (the_data->find_vector(data_name) == NULL)
-        stop("enkf: the data " + data_name + " are not given.");
+        ilike::stop("enkf: the data " + data_name + " are not given.");
       if (the_data->find_vector(latent_variable) == NULL)
         (*the_data)[latent_variable] = arma::mat(arma::size((*the_data)[data_name]), arma::fill::zeros);
     }
@@ -3325,10 +3326,10 @@ EnsembleKalmanFilter *get_ensemble_kalman_filter(
     for (auto j = measurement_variables.begin();
          j != measurement_variables.end(); ++j) {
       if ((*j == "") && (last_index_in >= the_data->min_n_rows()))
-        stop("Last index goes past the end of the data.");
+        ilike::stop("Last index goes past the end of the data.");
 
       if ((*j != "") && (last_index_in >= (*the_data)[*j].n_rows))
-        stop("Last index goes past the end of the data.");
+        ilike::stop("Last index goes past the end of the data.");
       if (*j != "")
         refuse_missing_observations(*the_data, *j, first_index_in, last_index_in, "The ensemble Kalman filter");
     }
@@ -3347,7 +3348,7 @@ EnsembleKalmanFilter *get_ensemble_kalman_filter(
     if (dynamic_cast<StochasticEnsembleShifter*>(shifter) == NULL)
     {
       delete filter;
-      stop("enkf with data whose density reads the latent Gaussian observation " + latent_variable + ": the update draws a "
+      ilike::stop("enkf with data whose density reads the latent Gaussian observation " + latent_variable + ": the update draws a "
            "pseudo-observation for each member, which needs the stochastic shifter (shifter = stochastic).");
     }
     filter->set_latent_measurement(latent_variable, latent_log_density);
@@ -3457,11 +3458,11 @@ ParticleFilter *get_particle_filter(
   const bool twisting = model.contains("twisting");
   if (twisting) {
     if (model.contains("is_proposal"))
-      stop("twisting: the initial proposal is the state's prior twisted by the policy; a proposal of its own is not available with it.");
+      ilike::stop("twisting: the initial proposal is the state's prior twisted by the policy; a proposal of its own is not available with it.");
     if (model.contains("transition_proposal"))
-      stop("twisting: the transition proposal is the transition model twisted by the policy; a transition proposal of its own is not available with it.");
+      ilike::stop("twisting: the transition proposal is the transition model twisted by the policy; a transition proposal of its own is not available with it.");
     if (model.contains("lookahead"))
-      stop("twisting: the policy gives the look-ahead; lookahead is not available with it.");
+      ilike::stop("twisting: the policy gives the look-ahead; lookahead is not available with it.");
   }
 
   if (model.contains("is_proposal") || twisting) {
@@ -3527,7 +3528,7 @@ ParticleFilter *get_particle_filter(
   size_t predictions_per_update_in = filtering_info[7];
 
   if (first_index_in > last_index_in)
-    stop("Cannot construct a filter where the first index is bigger than the "
+    ilike::stop("Cannot construct a filter where the first index is bigger than the "
          "last.");
 
   // Commented out with the intention to replace - issue is that we no longer
@@ -3553,12 +3554,12 @@ ParticleFilter *get_particle_filter(
     transition_proposal_is_evaluated_in = kernel_density_is_evaluated(KernelDeclaration());
 
     if (!transition_model->can_be_evaluated()) {
-      stop("No method supplied for the evaluation of the transition model.");
+      ilike::stop("No method supplied for the evaluation of the transition model.");
     }
     // (C3810) the particles went through the proposal once for each
     // transition, but were weighted as if by one: the likelihood was wrong
     if (predictions_per_update_in > 1)
-      stop("transition_proposal: a proposal for the state needs one transition between two observations (predictions_per_update = 1), not " +
+      ilike::stop("transition_proposal: a proposal for the state needs one transition between two observations (predictions_per_update = 1), not " +
            std::to_string(predictions_per_update_in) + ": the weights would have to follow every transition, which is not written. Leave the "
            "proposal out (the particles are then drawn from the transition).");
   }
@@ -3603,7 +3604,7 @@ ParticleFilter *get_particle_filter(
     {
       const RecipeValue &t = transforms[i];
       if (t["kind"].as_string() != "recursive_spectrum")
-        Rcpp::stop("internal: unknown data transform " + t["kind"].as_string() + ".");
+        ilike::stop("internal: unknown data transform " + t["kind"].as_string() + ".");
       filter->add_transform(new RecursiveSpectrumTransform(t["name"].as_string(), t["factor"].as_string(), t["signal"].as_string(),
                                                            t["forgetting"].as_double(), t["lag_window"].as_double(),
                                                            t["frequencies"].as_size_t(), t["hop"].as_size_t()));
@@ -3628,10 +3629,10 @@ ParticleFilter *get_particle_filter(
       if (a.builtin() == "predictive_mean")
         filter->set_predictive_mean_lookahead();
       else
-        stop("lookahead: the built-in " + a.builtin() + " is not built here (internal error).");
+        ilike::stop("lookahead: the built-in " + a.builtin() + " is not built here (internal error).");
     }
     else if (!entry.contains("evaluate_log_lookahead"))
-      stop("lookahead: a function is needed (lookahead = cpp::f).");
+      ilike::stop("lookahead: a function is needed (lookahead = cpp::f).");
     else {
     LikelihoodFactor *lookahead_factor = new CustomLikelihoodFactor(
         entry["evaluate_log_lookahead"].function_pointer<EvaluateLogLikelihoodPtr>(), the_data);
@@ -3647,7 +3648,7 @@ ParticleFilter *get_particle_filter(
       ControlledSettings settings;
       std::string refine = a.string("refine");
       if ((refine != "incremental") && (refine != "direct"))
-        stop(a.builtin() + "(refine = " + refine + "): refine is incremental or direct.");
+        ilike::stop(a.builtin() + "(refine = " + refine + "): refine is incremental or direct.");
       settings.direct = (refine == "direct");
       if (a.builtin() == "controlled") {
         settings.iterations = size_t(a.integer("iterations"));
@@ -3658,7 +3659,7 @@ ParticleFilter *get_particle_filter(
           if (start == "coarse")
             settings.start = ControlledSettings::Start::coarse;
           else if (start != "none")
-            stop("controlled(start = \"" + start + "\"): start is \"none\" or \"coarse\".");
+            ilike::stop("controlled(start = \"" + start + "\"): start is \"none\" or \"coarse\".");
         }
         settings.rule = ControlledSettings::Rule::iterations;
         if (a.given("ess")) {
@@ -3671,7 +3672,7 @@ ParticleFilter *get_particle_filter(
         settings.tau = a.real("tau");
         settings.iterations = size_t(a.integer("max_iterations"));
       } else
-        stop("twisting: the built-in " + a.builtin() + " is not built here (internal error).");
+        ilike::stop("twisting: the built-in " + a.builtin() + " is not built here (internal error).");
       filter->set_controlled(settings, number_of_particles);
     }
   }
@@ -3720,7 +3721,7 @@ double do_particle_filter_with_policy(const Rcpp::List &model_R, const Rcpp::Lis
   RecipeValue model = recipe_from_R(model_R);
   RecipeValue parameters = recipe_from_R(parameters_R);
   if (!model.contains("twisting"))
-    stop("do_particle_filter_with_policy: the recipe must ask for twisting.");
+    ilike::stop("do_particle_filter_with_policy: the recipe must ask for twisting.");
   Parameters algorithm_parameters = make_algorithm_parameters(algorithm_parameter_list_R);
   RandomNumberGenerator rng;
   Data the_data = get_data(model);
@@ -3735,7 +3736,7 @@ double do_particle_filter_with_policy(const Rcpp::List &model_R, const Rcpp::Lis
   std::shared_ptr<QuadraticPolicy> policy = alg->get_policy();
   if ((size_t(A_R.size()) != policy->number_of_steps()) || (size_t(b_R.size()) != policy->number_of_steps()) ||
       (size_t(c_R.size()) != policy->number_of_steps()))
-    stop("do_particle_filter_with_policy: one A, b and c for each of the " + std::to_string(policy->number_of_steps()) + " times.");
+    ilike::stop("do_particle_filter_with_policy: one A, b and c for each of the " + std::to_string(policy->number_of_steps()) + " times.");
   for (size_t k = 0; k < policy->number_of_steps(); ++k)
     policy->set_step(k, Rcpp::as<arma::mat>(A_R[k]), Rcpp::as<arma::colvec>(b_R[k]), c_R[k]);
   check_section_keys(model, "PF");
@@ -3753,7 +3754,7 @@ static void set_pf_random_numbers(const RecipeValue &model, ParticleFilter* alg,
                                            model.contains("pf_scramble") ? model["pf_scramble"].as_string() : std::string("owen"),
                                            "The particle filter");
   if ((random_numbers != 0) && parallel)
-    Rcpp::stop("PF(…, random_numbers = \"rqmc\") runs its particles in turn: parallel = TRUE is not available with it yet.");
+    ilike::stop("PF(…, random_numbers = \"rqmc\") runs its particles in turn: parallel = TRUE is not available with it yet.");
   alg->set_random_numbers(random_numbers);
 }
 
@@ -3817,7 +3818,7 @@ VectorIndex* user_factor_index(const IntegerVector &index_in,
   for (R_xlen_t k = 0; k < index_in.size(); ++k) {
     if ((index_in[k] == NA_INTEGER) || (index_in[k] < 1) ||
         (size_t(index_in[k]) > number_of_factors))
-      Rcpp::stop("evaluate_log: index must contain factor numbers between 1 and " +
+      ilike::stop("evaluate_log: index must contain factor numbers between 1 and " +
                  std::to_string(number_of_factors) + ".");
     indices_in.push_back(size_t(index_in[k] - 1));
   }
@@ -3841,7 +3842,7 @@ static arma::mat gradient_of_log_at(Particle &particle, const std::string &varia
       if ((factor != NULL) && !factor->gives_gradient())
       {
         const std::string kind = describe(*factor).kind;
-        Rcpp::stop(caller + ": the gradient of the factors is needed, but factor " + std::to_string(*i + 1) + " has none" +
+        ilike::stop(caller + ": the gradient of the factors is needed, but factor " + std::to_string(*i + 1) + " has none" +
                    (kind.empty() ? std::string("") : " (" + kind + ")") + ".");
       }
     }
@@ -3849,7 +3850,7 @@ static arma::mat gradient_of_log_at(Particle &particle, const std::string &varia
   particle.evaluate_smcadaptive_part_given_smcfixed_likelihoods(index);
   VectorFactorVariables *factor_variables = dynamic_cast<VectorFactorVariables*>(particle.factor_variables.get());
   if (factor_variables == NULL)
-    Rcpp::stop(caller + ": not available for this model.");
+    ilike::stop(caller + ": not available for this model.");
   if (is_stacked_name(variable))
     return particle.direct_get_gradient_of_log(variable, index);
   arma::mat gradient;
@@ -3959,11 +3960,11 @@ arma::mat do_gradients_at_stored_points(const Rcpp::List &model_R,
     if (i == 0)
       result.set_size(points.size(), row.size());
     if (row.size() != result.n_cols)
-      Rcpp::stop("zero_variance: the points' variables do not all have the same size.");
+      ilike::stop("zero_variance: the points' variables do not all have the same size.");
     for (size_t k = 0; k < row.size(); ++k)
       result(i, k) = row[k];
     if ((i % 256) == 0)
-      Rcpp::checkUserInterrupt();
+      ilike::check_user_interrupt();
   }
   delete without_cancelled_index;
   delete without_priors_index;
@@ -4035,7 +4036,7 @@ Rcpp::List do_evaluate_gradients_at_points(const Rcpp::List &model_R,
                                            size_t seed)
 {
   if (is_stacked_name(variable))
-    Rcpp::stop("active_subspace: give one variable (a vector), not several.");
+    ilike::stop("active_subspace: give one variable (a vector), not several.");
   RecipeValue model = recipe_from_R(model_R);
   RecipeValue model_parameters = recipe_from_R(model_parameters_R);
   Parameters algorithm_parameters;
@@ -4063,7 +4064,7 @@ Rcpp::List do_evaluate_gradients_at_points(const Rcpp::List &model_R,
   std::unique_ptr<Index> index((index_in.size() == 0) ? without_priors_index->duplicate()
                                                       : user_factor_index(index_in, likelihood_estimators.size()));
   if (index->size() == 0)
-    Rcpp::stop("active_subspace: the model has no likelihood factors (only priors).");
+    ilike::stop("active_subspace: the model has no likelihood factors (only priors).");
 
   // the points: given, or drawn from the prior
   std::vector<Parameters> at;
@@ -4078,7 +4079,7 @@ Rcpp::List do_evaluate_gradients_at_points(const Rcpp::List &model_R,
       if (const arma::mat *drawn = draw.find_vector(variable))
       {
         if (drawn->n_elem != points.n_cols)
-          Rcpp::stop("active_subspace: points have " + std::to_string(points.n_cols) + " columns, but " + variable +
+          ilike::stop("active_subspace: points have " + std::to_string(points.n_cols) + " columns, but " + variable +
                      " has " + std::to_string(drawn->n_elem) + " elements.");
         base[variable] = *drawn;
       }
@@ -4094,7 +4095,7 @@ Rcpp::List do_evaluate_gradients_at_points(const Rcpp::List &model_R,
       {
         const arma::mat &shape = *shape_pointer;
         if (shape.n_elem != value.n_elem)
-          Rcpp::stop("active_subspace: points have " + std::to_string(value.n_elem) + " columns, but " + variable +
+          ilike::stop("active_subspace: points have " + std::to_string(value.n_elem) + " columns, but " + variable +
                      " has " + std::to_string(shape.n_elem) + " elements.");
         value.reshape(shape.n_rows, shape.n_cols);
       }
@@ -4105,7 +4106,7 @@ Rcpp::List do_evaluate_gradients_at_points(const Rcpp::List &model_R,
   else
   {
     if (draws == 0)
-      Rcpp::stop("active_subspace: draws must be at least 1.");
+      ilike::stop("active_subspace: draws must be at least 1.");
     std::unique_ptr<IndependentProposalKernel> prior(get_prior_as_simulate_only_proposal(model, model_parameters));
     rng.seed(seed);
     at.reserve(draws);
@@ -4114,7 +4115,7 @@ Rcpp::List do_evaluate_gradients_at_points(const Rcpp::List &model_R,
       Parameters point = prior->independent_simulate(rng);
       point.merge_with_fixed(base);
       if (point.find_vector(variable) == NULL)
-        Rcpp::stop("active_subspace: " + variable + " is not a variable of the prior.");
+        ilike::stop("active_subspace: " + variable + " is not a variable of the prior.");
       at.push_back(point);
     }
   }
@@ -4127,7 +4128,7 @@ Rcpp::List do_evaluate_gradients_at_points(const Rcpp::List &model_R,
     Particle particle(at[m], factors.get(), NULL, NULL);
     const arma::mat &value = static_cast<const Parameters&>(particle.parameters)[variable];
     if (value.n_elem != d)
-      Rcpp::stop("active_subspace: " + variable + " has a different size at different points.");
+      ilike::stop("active_subspace: " + variable + " has a different size at different points.");
     arma::mat gradient = gradient_of_log_at(particle, variable, index.get(), "active_subspace");
     points_out.row(m) = arma::vectorise(value).t();
     gradients.row(m) = arma::vectorise(gradient).t();
@@ -4195,15 +4196,15 @@ Rcpp::List do_forward_backward(const Rcpp::List &model_R,
   if (factor_in > 0)
   {
     if (std::find(found.begin(), found.end(), size_t(factor_in - 1)) == found.end())
-      Rcpp::stop("forward_backward: factor " + std::to_string(factor_in) + " is not forward(inner, …) or ssm(inner, path = …).");
+      ilike::stop("forward_backward: factor " + std::to_string(factor_in) + " is not forward(inner, …) or ssm(inner, path = …).");
     chosen = size_t(factor_in - 1);
   }
   else
   {
     if (found.empty())
-      Rcpp::stop("forward_backward: the model has no factor forward(inner, …) or ssm(inner, path = …).");
+      ilike::stop("forward_backward: the model has no factor forward(inner, …) or ssm(inner, path = …).");
     if (found.size() > 1)
-      Rcpp::stop("forward_backward: the model has several factors forward(inner, …) or ssm(inner, path = …); choose one with factor = k.");
+      ilike::stop("forward_backward: the model has several factors forward(inner, …) or ssm(inner, path = …); choose one with factor = k.");
     chosen = found[0];
   }
   const ExactLikelihoodEstimator* exact = dynamic_cast<const ExactLikelihoodEstimator*>(likelihood_estimators[chosen]);
@@ -4393,11 +4394,11 @@ double do_predictive_score(const Rcpp::List &model_R,
       data_created_in_get_likelihood_estimators,
       data_created_in_get_measurement_covariance_estimators);
   if ((factor_in < 1) || (size_t(factor_in) > likelihood_estimators.size()))
-    Rcpp::stop("predictive score: the factor is numbered from 1 to " + std::to_string(likelihood_estimators.size()) + ".");
+    ilike::stop("predictive score: the factor is numbered from 1 to " + std::to_string(likelihood_estimators.size()) + ".");
   const DensityLikelihoodEstimator* estimator =
       dynamic_cast<const DensityLikelihoodEstimator*>(likelihood_estimators[size_t(factor_in) - 1]);
   if (estimator == NULL)
-    Rcpp::stop("predictive score: factor " + std::to_string(factor_in) + " is not a scoring rule (sbi(energy_score(…), …), "
+    ilike::stop("predictive score: factor " + std::to_string(factor_in) + " is not a scoring rule (sbi(energy_score(…), …), "
                "kernel_score or mmd).");
   std::vector<Parameters> particles;
   particles.reserve(particles_in.size());
@@ -4442,7 +4443,7 @@ NumericVector do_evaluate_terms(const Rcpp::List &model_R,
       data_created_in_get_likelihood_estimators,
       data_created_in_get_measurement_covariance_estimators);
   if ((factor_in < 1) || (size_t(factor_in) > likelihood_estimators.size()))
-    Rcpp::stop("terms: the factor is numbered from 1 to " + std::to_string(likelihood_estimators.size()) + ".");
+    ilike::stop("terms: the factor is numbered from 1 to " + std::to_string(likelihood_estimators.size()) + ".");
   LikelihoodEstimator* estimator = likelihood_estimators[size_t(factor_in) - 1];
   // (an annealed wrapper, as factors are when there is no sequence too: the plate inside)
   if (AnnealedLikelihoodEstimator* annealed = dynamic_cast<AnnealedLikelihoodEstimator*>(estimator))
@@ -4491,7 +4492,7 @@ Rcpp::List do_simulate_forecast(const Rcpp::List &model_R, int factor_in, const 
   const RecipeValue &factors = model["factor"];
   RecipeValue factor = factors[factor_in - 1];
   if (!factor.contains("forecast_simulate"))
-    Rcpp::stop("simulate_forecast: factor " + std::to_string(factor_in) + " is not a scoring rule of forecasts drawn one row at a time.");
+    ilike::stop("simulate_forecast: factor " + std::to_string(factor_in) + " is not a scoring rule of forecasts drawn one row at a time.");
   ForecastPtr forecast = factor["forecast_simulate"].function_pointer<ForecastPtr>();
   const std::string variable = factor["data_variable"].function_pointer<StringPtr>()();
   Data data = get_data(model);
@@ -4509,7 +4510,7 @@ Rcpp::List do_simulate_forecast(const Rcpp::List &model_R, int factor_in, const 
       if (i == 0)
         draws.set_size(n, row.n_elem);
       if (row.n_elem != draws.n_cols)
-        Rcpp::stop("simulate_forecast: the forecasts of row " + std::to_string(t) + " differ in size.");
+        ilike::stop("simulate_forecast: the forecasts of row " + std::to_string(t) + " differ in size.");
       draws.row(i) = row;
     }
     out[p] = Rcpp::wrap(draws);
@@ -4544,13 +4545,13 @@ Rcpp::List do_plate_functions(const Rcpp::List &model_R, const Rcpp::List &model
       data_created_in_get_likelihood_estimators,
       data_created_in_get_measurement_covariance_estimators);
   if ((factor_in < 1) || (size_t(factor_in) > likelihood_estimators.size()))
-    Rcpp::stop("plate functions: the factor is numbered from 1 to " + std::to_string(likelihood_estimators.size()) + ".");
+    ilike::stop("plate functions: the factor is numbered from 1 to " + std::to_string(likelihood_estimators.size()) + ".");
   LikelihoodEstimator* estimator = likelihood_estimators[size_t(factor_in) - 1];
   if (AnnealedLikelihoodEstimator* annealed = dynamic_cast<AnnealedLikelihoodEstimator*>(estimator))
     estimator = annealed->get_inner_estimator();
   PlateLikelihoodEstimator* plate = dynamic_cast<PlateLikelihoodEstimator*>(estimator);
   if (plate == NULL)
-    Rcpp::stop("plate functions: the factor is not made of model statements.");
+    ilike::stop("plate functions: the factor is not made of model statements.");
   std::unique_ptr<LikelihoodEstimator> copy(plate->duplicate());
   PlateLikelihoodEstimator* copied = dynamic_cast<PlateLikelihoodEstimator*>(copy.get());
   Rcpp::List out = Rcpp::List::create(Rcpp::Named("original") = plate->functions_set(),
@@ -4818,7 +4819,7 @@ Rcpp::List do_path_estimate_check(const Rcpp::List &model_R, const std::string &
     if (factors[i].contains("unnormalised_normaliser") && (factors[i]["unnormalised_normaliser"]["variable"].as_string() == variable))
       found = int(i);
   if (found < 0)
-    stop("The recipe has no normaliser = sav(…) for " + variable + ".");
+    ilike::stop("The recipe has no normaliser = sav(…) for " + variable + ".");
   RecipeValue entry = factors[size_t(found)]["unnormalised_normaliser"];
   Data the_data = get_data(model);
   RandomNumberGenerator rng;
@@ -4859,14 +4860,14 @@ arma::mat do_simulate_unnormalised(const Rcpp::List &model_R,
 {
   RecipeValue model = recipe_from_R(model_R);
   if (!model.contains("unnormalised"))
-    stop("The recipe has no unnormalised distribution.");
+    ilike::stop("The recipe has no unnormalised distribution.");
   const RecipeValue &entries = model["unnormalised"];
   int found = -1;
   for (size_t i = 0; i < entries.size(); ++i)
     if (entries[i]["variable"].as_string() == variable)
       found = int(i);
   if (found < 0)
-    stop("The recipe has no unnormalised distribution for " + variable + ".");
+    ilike::stop("The recipe has no unnormalised distribution for " + variable + ".");
   const RecipeValue &entry = entries[size_t(found)];
   Data the_data = get_data(model);
   Parameters start = list_to_parameters(parameters_in);
@@ -4879,7 +4880,7 @@ arma::mat do_simulate_unnormalised(const Rcpp::List &model_R,
     if (method == "exact")
     {
       if (!entry.contains("exact"))
-        stop("No exact simulator for " + variable + " (" + entry["kind"].as_string() + ").");
+        ilike::stop("No exact simulator for " + variable + " (" + entry["kind"].as_string() + ").");
       Parameters draw = entry["exact"].function_pointer<UnnormalisedExactPtr>()(rng, start, the_data);
       x = draw[variable];
     }
@@ -4964,11 +4965,11 @@ struct LaplaceProblem
     delete full_index;
     for (LikelihoodEstimator* estimator : likelihood_estimators)
       if ((estimator != NULL) && estimator->value_is_estimated())
-        Rcpp::stop(who + ": a factor of the model is estimated (by simulation, a particle filter, ABC, …); the mode and the Hessian of a "
+        ilike::stop(who + ": a factor of the model is estimated (by simulation, a particle filter, ABC, …); the mode and the Hessian of a "
                    "noisy objective are not a Laplace approximation. Use MCMC or SMC, or integrate the latent part with integrate x with laplace(…).");
     for (const std::string &variable : this->variables)
       if (this->initial.find_vector(variable) == NULL)
-        Rcpp::stop(who + ": no starting value for " + variable + ".");
+        ilike::stop(who + ": no starting value for " + variable + ".");
     this->factors->setup(this->initial);
     if ((transform_source == "auto") && this->model.contains("laplace") && this->model["laplace"].contains("transform"))
       this->transform.reset(transform_from_recipe(this->model["laplace"]["transform"]));
@@ -4993,7 +4994,7 @@ struct LaplaceProblem
         return g;
       arma::mat gz = g;
       if (!this->transform->gradient_to_transformed(this->stacked, zp, gz))
-        Rcpp::stop("Laplace: the gradient on the transformed scale is available for the transforms log, logit, lower and upper "
+        ilike::stop("Laplace: the gradient on the transformed scale is available for the transforms log, logit, lower and upper "
                    "(not simplex, cov, corr or one written by the user): use transform = none.");
       return arma::vectorise(gz);
     };
@@ -5009,14 +5010,14 @@ struct LaplaceProblem
       {
         // (C557) differences of the gradient only when asked for
         if (!this->allow_differences)
-          Rcpp::stop(this->who_name + ": a factor has no second derivatives (" + std::string(e.what()) +
+          ilike::stop(this->who_name + ": a factor has no second derivatives (" + std::string(e.what()) +
                      "). Write them, or ask for differences with derivatives = \"differences\".");
         return false;
       }
       if (this->transform == NULL)
         return true;
       if (!this->transform->hessian_to_transformed(this->stacked, zp, this->stack_gradients(xp), H))
-        Rcpp::stop("Laplace: the Hessian on the transformed scale is available for the transforms log, logit, lower and upper: "
+        ilike::stop("Laplace: the Hessian on the transformed scale is available for the transforms log, logit, lower and upper: "
                    "use transform = none.");
       return true;
     };
@@ -5084,7 +5085,7 @@ Rcpp::List do_laplace(const Rcpp::List &model_R, const Rcpp::List &model_paramet
                       const std::string &derivatives)
 {
   if ((derivatives != "exact") && (derivatives != "differences"))
-    Rcpp::stop("Laplace: derivatives is \"exact\" or \"differences\".");
+    ilike::stop("Laplace: derivatives is \"exact\" or \"differences\".");
   LaplaceProblem problem(model_R, model_parameters_R, algorithm_parameter_list_R, initial_R, variables, transform_source, seed, "Laplace",
                          derivatives == "differences");
   RandomNumberGenerator &rng = problem.rng;
@@ -5110,7 +5111,7 @@ Rcpp::List do_laplace(const Rcpp::List &model_R, const Rcpp::List &model_paramet
     // (C557) no automatic differences: a factor integrating by Laplace has no
     // gradient in the outer parameters (until I4)
     if (derivatives != "differences")
-      Rcpp::stop("Laplace: the log target has no gradient (a variable integrated out by Laplace has none in the other parameters yet). "
+      ilike::stop("Laplace: the log target has no gradient (a variable integrated out by Laplace has none in the other parameters yet). "
                  "Ask for derivatives by differences with derivatives = \"differences\" (INLA: theta_derivatives = \"differences\").");
     laplace.numeric_gradient = true;
   }
@@ -5206,12 +5207,12 @@ Rcpp::List do_inla_points(const Rcpp::List &model_R, const Rcpp::List &model_par
                           const std::string &check_method, int check_moves, double check_rho, double simplified_cutoff)
 {
   if (!(simplified_cutoff >= 0.0) || !(simplified_cutoff < 1.0))
-    Rcpp::stop("INLA: simplified_cutoff is a correlation in [0, 1).");
+    ilike::stop("INLA: simplified_cutoff is a correlation in [0, 1).");
   size_t simplified_passes = 0;
   LaplaceProblem problem(model_R, model_parameters_R, algorithm_parameter_list_R, initial_R, variables, transform_source, seed, "INLA");
   // (A) check_method = "importance" (C563) or "annealed" (tempered SMC with pCN moves)
   if ((check_method != "importance") && (check_method != "annealed"))
-    Rcpp::stop("INLA: check_method is \"importance\" or \"annealed\".");
+    ilike::stop("INLA: check_method is \"importance\" or \"annealed\".");
   const bool annealed_check = (check_method == "annealed");
   // (C556) the latent variances at every point; (C561) the joint draws of x at
   // each point (draws_per_point, empty for none) from its Gaussian: dense, by
@@ -5233,7 +5234,7 @@ Rcpp::List do_inla_points(const Rcpp::List &model_R, const Rcpp::List &model_par
   for (size_t e = 0; e < simplified_elements.size(); ++e)
   {
     if (simplified_elements[e] < 1)
-      Rcpp::stop("INLA: elements are numbered from 1.");
+      ilike::stop("INLA: elements are numbered from 1.");
     wanted(e) = arma::uword(simplified_elements[e] - 1);
   }
   // (I4 (c)) the importance check: per point, the log weights of check_draws
@@ -5280,7 +5281,7 @@ Rcpp::List do_inla_points(const Rcpp::List &model_R, const Rcpp::List &model_par
         if (const LaplaceLikelihoodEstimatorOutput* output = dynamic_cast<const LaplaceLikelihoodEstimatorOutput*>(factor_variables->get_output(*i)))
           found = output;
     if (found == NULL)
-      Rcpp::stop("INLA: the model has no variable integrated out by the Laplace approximation (integrate x with laplace(…)).");
+      ilike::stop("INLA: the model has no variable integrated out by the Laplace approximation (integrate x with laplace(…)).");
     const LaplaceLikelihoodEstimator* estimator = dynamic_cast<const LaplaceLikelihoodEstimator*>(found->get_likelihood_estimator());
     latent = estimator->get_variable();
     // (B2) each element's variable and element number
@@ -5398,7 +5399,7 @@ arma::colvec do_selected_variances(const arma::mat &P, const arma::mat &U, const
   sparse.setFromTriplets(triplets.begin(), triplets.end());
   Eigen::SimplicialLLT<Eigen::SparseMatrix<double>> llt(sparse);
   if (llt.info() != Eigen::Success)
-    Rcpp::stop("do_selected_variances: P is not positive definite.");
+    ilike::stop("do_selected_variances: P is not positive definite.");
   return selected_variances(llt, U, A);
 }
 

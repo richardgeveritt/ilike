@@ -1,4 +1,5 @@
 #include "bridge_likelihood_estimator.h"
+#include "hooks.h"
 #include "bridge_likelihood_estimator_output.h"
 
 namespace ilike
@@ -14,7 +15,7 @@ BridgeLikelihoodEstimator::BridgeLikelihoodEstimator(RandomNumberGenerator* rng_
   :LikelihoodEstimator(rng_in, seed_in, data_in, Parameters(), false)
 {
   if ((estimator_in != NULL) && estimator_in->is_estimate())
-    Rcpp::stop("annealed(…, bridge = geometric): a factor reading the moved parameters is an estimate, which the geometric bridge "
+    ilike::stop("annealed(…, bridge = geometric): a factor reading the moved parameters is an estimate, which the geometric bridge "
                "would evaluate at two parameter values with different random numbers; use bridge = parameter.");
   this->estimator.reset(estimator_in);
   this->path_variable = path_variable_in;

@@ -1,4 +1,5 @@
 #include "mcmc.h"
+#include "hooks.h"
 #include "smc_adaptor.h"
 #include "proposal_kernel.h"
 #include "chunk_parallel.h"
@@ -116,7 +117,7 @@ void MCMC::set_acceptance(const AcceptanceTest &test)
 {
   std::string why;
   if (!test.is_metropolis() && !this->takes_acceptance_rule(test, why))
-    Rcpp::stop("accept = " + test.name() + ": " + why + ".");
+    ilike::stop("accept = " + test.name() + ": " + why + ".");
   this->acceptance = test;
 }
 
@@ -124,10 +125,10 @@ void MCMC::set_bernoulli_factory(const std::shared_ptr<const BernoulliFactory> &
 {
   std::string why;
   if (this->acceptance.is_metropolis())
-    Rcpp::stop("a bernoulli_factory factor is used by a move with Metropolis's acceptance rule, which no coin flips can "
+    ilike::stop("a bernoulli_factory factor is used by a move with Metropolis's acceptance rule, which no coin flips can "
                "simulate: give the move accept = barker or accept = portkey(beta = …), or leave the factor out of it (factors = […]).");
   if (!this->takes_acceptance_rule(AcceptanceTest(AcceptanceRule::portkey, 1.0), why))
-    Rcpp::stop("a bernoulli_factory factor is used by a move whose accept step cannot flip its coins (" + why +
+    ilike::stop("a bernoulli_factory factor is used by a move whose accept step cannot flip its coins (" + why +
                "); it can be used by metropolis, metropolis_hastings and independent_mh moves.");
   this->factory = factory_in;
 }
@@ -136,9 +137,9 @@ void MCMC::set_acceptance_screens(const std::vector<std::vector<size_t>> &screen
 {
   std::string why;
   if (!this->takes_acceptance_stages(why))
-    Rcpp::stop("screen = […]: " + why + "; screens are an option of metropolis, metropolis_hastings, independent_mh and exchange moves.");
+    ilike::stop("screen = […]: " + why + "; screens are an option of metropolis, metropolis_hastings, independent_mh and exchange moves.");
   if ((this->factory != NULL) || this->acceptance.is_portkey())
-    Rcpp::stop("screen = […]: not available with bernoulli_factory factors or accept = portkey(…) in the same move.");
+    ilike::stop("screen = […]: not available with bernoulli_factory factors or accept = portkey(…) in the same move.");
   this->screens = std::make_shared<const std::vector<std::vector<size_t>>>(screens_in);
   this->update_index_with_cut(this->index_for_stages());
 }
@@ -146,7 +147,7 @@ void MCMC::set_acceptance_screens(const std::vector<std::vector<size_t>> &screen
 void MCMC::set_gradient_factors(const std::vector<size_t> &factors)
 {
   if (this->screens == NULL)
-    Rcpp::stop("gradient = […] goes with screen = […].");
+    ilike::stop("gradient = […] goes with screen = […].");
   if (factors.empty())
     this->gradient_index.reset();
   else
@@ -157,7 +158,7 @@ void MCMC::set_gradient_factors(const std::vector<size_t> &factors)
 void MCMC::set_screen_pass(const std::string &variable, size_t passing, bool reuse)
 {
   if (this->screens == NULL)
-    Rcpp::stop("smc_adapt = pass(" + variable + ", …) goes with screen = […].");
+    ilike::stop("smc_adapt = pass(" + variable + ", …) goes with screen = […].");
   ScreenPass setting;
   setting.variable = variable;
   setting.passing = passing;
@@ -200,14 +201,14 @@ void MCMC::check_carried_over_factors(const Particle &accepted_particle,
     std::string factors;
     for (size_t i=0; i<changed.size(); ++i)
       factors = factors + (i>0 ? ", " : "") + std::to_string(changed[i]+1);
-    Rcpp::stop("check_factor_index: in " + this->move_label + ", factor(s) " + factors +
+    ilike::stop("check_factor_index: in " + this->move_label + ", factor(s) " + factors +
                " changed value when the move changed the parameters, so they do not cancel in its acceptance ratio. Add them to the factor index, or to the cut factor index to deliberately leave them out.");
   }
 }
 
 void MCMC::set_cut_index(const Index* cut_index_in)
 {
-  Rcpp::stop("MCMC::set_cut_index - cut factors are only available for Metropolis, Metropolis-Hastings and unadjusted moves.");
+  ilike::stop("MCMC::set_cut_index - cut factors are only available for Metropolis, Metropolis-Hastings and unadjusted moves.");
 }
 
 void MCMC::store_cut_index(const Index* cut_index_in)
@@ -408,9 +409,9 @@ MoveOutput* MCMC::run_chain(RandomNumberGenerator &rng,
       if (this->refresh_mode == 1)
       {
         if (variables == NULL)
-          Rcpp::stop("refresh = TRUE: not available with this model's factors.");
+          ilike::stop("refresh = TRUE: not available with this model's factors.");
         if (paired)
-          Rcpp::stop("refresh = TRUE: factor " + std::to_string(f + 1) + " shares its random numbers with another "
+          ilike::stop("refresh = TRUE: factor " + std::to_string(f + 1) + " shares its random numbers with another "
                      "(sbi(…, seeds = …)), so it cannot be drawn again on its own.");
         refreshed.push_back(f);
       }
@@ -420,7 +421,7 @@ MoveOutput* MCMC::run_chain(RandomNumberGenerator &rng,
         estimated_left = true;
     }
     if (estimated_left)
-      Rcpp::warning("screen = […] with refresh = FALSE: a surrogate that is an estimate can be 0 at the current point, and the "
+      ilike::warning("screen = […] with refresh = FALSE: a surrogate that is an estimate can be 0 at the current point, and the "
                     "chain then never reaches such states, so it can target a reweighted posterior; leave refresh at its "
                     "default (TRUE for estimated surrogates) unless the surrogate is never 0.");
   }
@@ -517,7 +518,7 @@ size_t MCMC::known_number_of_iterations() const
 void MCMC::set_thin(size_t thin_in)
 {
   if (thin_in < 1)
-    Rcpp::stop("MCMC: thin must be at least 1.");
+    ilike::stop("MCMC: thin must be at least 1.");
   this->thin = thin_in;
 }
 
@@ -541,7 +542,7 @@ void MCMC::diagnostic_move_in_place(RandomNumberGenerator &rng,
                                     bool adapting,
                                     double* row)
 {
-  Rcpp::stop("MCMC::diagnostic_move_in_place: this move records no diagnostics.");
+  ilike::stop("MCMC::diagnostic_move_in_place: this move records no diagnostics.");
 }
 
 void MCMC::adaptive_move_in_place(RandomNumberGenerator &rng,
@@ -624,7 +625,7 @@ void MCMC::coupled_move_in_place(RandomNumberGenerator &rng,
 {
   std::string why;
   this->can_couple(why);
-  Rcpp::stop("unbiased MCMC: a move cannot be coupled: " + why + ".");
+  ilike::stop("unbiased MCMC: a move cannot be coupled: " + why + ".");
 }
 
 // the same values of every variable that is not fixed
@@ -723,7 +724,7 @@ void MCMC::coupled_step(RandomNumberGenerator &rng,
     VectorIndex every(all);
     const Index* index = (new_outputs_index != NULL) ? new_outputs_index : &every;
     if (!(scratch_x.get_cached_likelihoods(index) == scratch_y.get_cached_likelihoods(index)))
-      Rcpp::stop("unbiased MCMC: the two chains accepted the same proposal with different likelihood estimates, so an estimate "
+      ilike::stop("unbiased MCMC: the two chains accepted the same proposal with different likelihood estimates, so an estimate "
                  "could not be given the same random numbers in both chains (it draws them from a source the coupling cannot "
                  "reach); its chains could never meet.");
   }
@@ -778,9 +779,9 @@ size_t MCMC::run_coupled_pair(RandomNumberGenerator &rng,
                               MoveOutput** y_output) const
 {
   if (lag < 1)
-    Rcpp::stop("unbiased MCMC: the lag is at least 1.");
+    ilike::stop("unbiased MCMC: the lag is at least 1.");
   if ((cap > 0) && ((cap < length) || (cap <= lag)))
-    Rcpp::stop("unbiased MCMC: the cap is at least the length and more than the lag.");
+    ilike::stop("unbiased MCMC: the cap is at least the length and more than the lag.");
   met = true;
   // A cap also bounds the Bernoulli factory's loops of the pair's decisions
   // (65536 loops for each step of the cap): a decision between two points
@@ -799,7 +800,7 @@ size_t MCMC::run_coupled_pair(RandomNumberGenerator &rng,
     ~FactoryBudgetOfPair() { factory_loop_budget() = this->before; }
   } factory_budget_of_pair(cap);
   if (!x.parameters.get_nonfixed_any_variables().empty())
-    Rcpp::stop("unbiased MCMC: the model has variables that are not numbers (matrices), whose equality the pair cannot check yet.");
+    ilike::stop("unbiased MCMC: the model has variables that are not numbers (matrices), whose equality the pair cannot check yet.");
   std::unique_ptr<StandardMCMCOutput> x_chain(this->initialise_mcmc_output());
   std::unique_ptr<StandardMCMCOutput> y_chain(this->initialise_mcmc_output());
   for (StandardMCMCOutput* chain : {x_chain.get(), y_chain.get()})
@@ -819,9 +820,9 @@ size_t MCMC::run_coupled_pair(RandomNumberGenerator &rng,
   if (tau_one)
   {
     if (lag != 1)
-      Rcpp::stop("unbiased MCMC: with the first proposal from the other chain (tau = 1 possible), the lag is 1.");
+      ilike::stop("unbiased MCMC: with the first proposal from the other chain (tau = 1 possible), the lag is 1.");
     if (!move->tau_one_starts(rng, x, y, scratch_x, scratch_y, drawn_y))
-      Rcpp::stop("unbiased MCMC: the first proposal from the other chain (tau = 1 possible) needs one move, independent_mh "
+      ilike::stop("unbiased MCMC: the first proposal from the other chain (tau = 1 possible) needs one move, independent_mh "
                  "(a metropolis_hastings move with an independent proposal) or pimh, whose proposal the chains start from.");
   }
   x_chain->record(x);

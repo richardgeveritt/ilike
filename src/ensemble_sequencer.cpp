@@ -1,4 +1,5 @@
 #include "ensemble_sequencer.h"
+#include "hooks.h"
 #include "smc_criterion.h"
 #include "smc_termination.h"
 #include "ensemble_kalman_worker.h"
@@ -59,7 +60,7 @@ void EnsembleSequencer::set_schedule(const std::vector<double> &schedule_in)
   this->schedule = schedule_in;
   
   if (this->schedule.size()<2)
-    Rcpp::stop("EnsembleSequencer::setup - invalid schedule.");
+    ilike::stop("EnsembleSequencer::setup - invalid schedule.");
   
   std::vector<size_t> sizes;
   sizes.reserve(1);
@@ -323,7 +324,7 @@ void EnsembleSequencer::find_next_target_bisection(EnsembleKalmanOutput* current
   // (the weights the last trial set: update_weights copied these, NaN as -inf)
   const arma::colvec last_weights = this->the_worker->get_unnormalised_log_incremental_weights();
   if (arma::all((last_weights == -arma::datum::inf) || (last_weights != last_weights)))
-    Rcpp::stop("ensemble Kalman inversion: no next target could be chosen, because every ensemble member's weight is zero "
+    ilike::stop("ensemble Kalman inversion: no next target could be chosen, because every ensemble member's weight is zero "
                "at every next power tried, however close to the current one.");
   this->schedule_difference = this->current_bisect_value - starting_value;
   this->previous_bisect_value = this->current_bisect_value;

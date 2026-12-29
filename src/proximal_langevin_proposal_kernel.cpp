@@ -1,4 +1,5 @@
 #include "proximal_langevin_proposal_kernel.h"
+#include "hooks.h"
 #include "vector_index.h"
 #include "particle.h"
 #include <algorithm>
@@ -93,13 +94,13 @@ arma::colvec ProximalLangevinProposalKernel::drift(const Particle &particle, con
                                                    double scale, const arma::mat &cov, const arma::colvec &gradient) const
 {
   if (this->prox == NULL)
-    Rcpp::stop("ilike::langevin(…, prox = …): the prox map is missing.");
+    ilike::stop("ilike::langevin(…, prox = …): the prox map is missing.");
   if (this->get_transform() != NULL)
-    Rcpp::stop("ilike::langevin(…, prox = …): the prox map is in the variable's own coordinates, so a transform is not available with it.");
+    ilike::stop("ilike::langevin(…, prox = …): the prox map is in the variable's own coordinates, so a transform is not available with it.");
   // (PX-Q3) the prox in the proposal's metric is coordinate by coordinate only
   // for a diagonal covariance (an adaptor may have made it otherwise)
   if (!cov.is_diagmat())
-    Rcpp::stop("ilike::langevin(…, prox = …): the covariance must be diagonal (the prox map is then taken coordinate by coordinate); "
+    ilike::stop("ilike::langevin(…, prox = …): the covariance must be diagonal (the prox map is then taken coordinate by coordinate); "
                "a non-diagonal cov, or an adaptor that makes it so (am), is not available with prox.");
   arma::colvec g1 = gradient;
   if (this->covered_gradient != NULL)
@@ -111,7 +112,7 @@ arma::colvec ProximalLangevinProposalKernel::drift(const Particle &particle, con
   const arma::mat u = this->prox(variable, arma::reshape(y, shape.n_rows, shape.n_cols), arma::reshape(lambda, shape.n_rows, shape.n_cols),
                                  particle.parameters, (this->data != NULL) ? *this->data : empty);
   if (u.n_elem != y.n_elem)
-    Rcpp::stop("ilike::langevin(…, prox = …): the prox map returned " + std::to_string(u.n_elem) + " values for " + variable +
+    ilike::stop("ilike::langevin(…, prox = …): the prox map returned " + std::to_string(u.n_elem) + " values for " + variable +
                ", which has " + std::to_string(y.n_elem) + ".");
   return arma::vectorise(u);
 }

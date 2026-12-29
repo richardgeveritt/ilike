@@ -1,5 +1,6 @@
 // Include the class definition.
 #include "custom_root_transform_component.h"
+#include "hooks.h"
 
 namespace ilike
 {
@@ -119,6 +120,6 @@ void CustomRootTransformComponent::set_child(TransformComponent* new_child)
 
 void CustomRootTransformComponent::set_parent(TransformComponent* new_parent)
 {
-  Rcpp::stop("CustomLeafRootTransformComponent::set_parent - this component has no children.");
+  ilike::stop("CustomLeafRootTransformComponent::set_parent - this component has no children.");
 }
 }

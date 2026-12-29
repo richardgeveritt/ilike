@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include "vector_index.h"
 #include "annealed_likelihood_estimator_output.h"
 #include "density_likelihood_estimator_output.h"
@@ -433,7 +434,7 @@ void SMC::written_variables(std::vector<std::string> &names, std::vector<size_t>
       std::string all;
       for (const std::string &v : this->vector_variables)
         all += (all.empty() ? "" : ", ") + v;
-      Rcpp::stop("store: " + chosen + " is not a variable of the run (its variables: " + all + ").");
+      ilike::stop("store: " + chosen + " is not a variable of the run (its variables: " + all + ").");
     }
   for (size_t v = 0; v < this->vector_variables.size(); ++v)
     if (this->stored_variables.empty() ||
@@ -703,20 +704,20 @@ void SMC::simulate_generation_in_chunks(SMCOutput *current_state,
           std::call_once(summary_setup, [&]()
           {
             if (size < 0)
-              Rcpp::stop("SMC::simulate_generation_in_chunks: a factor has no adaptive summary.");
+              ilike::stop("SMC::simulate_generation_in_chunks: a factor has no adaptive summary.");
             summary_size = size;
             generation->adaptive_summaries.set_size(size_t(summary_size), N);
             generation->adaptive_previous_targets.set_size(N);
             generation->flat_summary_evaluator.reset(factor_variables->duplicate());
             generation->flat_summary_evaluator->set_particle(NULL);
             if ((mode == copies) && !generation->flat_summary_evaluator->repoint_to(this->factors.get()))
-              Rcpp::stop("SMC::simulate_generation_in_chunks: the factors could not be repointed.");
+              ilike::stop("SMC::simulate_generation_in_chunks: the factors could not be repointed.");
             generation->adaptive_summary_evaluator = generation->flat_summary_evaluator.get();
             generation->adaptive_summary_index = index;
             generation->adaptive_summary_state = 1;
           });
           if (size != summary_size)
-            Rcpp::stop("SMC::simulate_generation_in_chunks: the points' adaptive summaries differ in size.");
+            ilike::stop("SMC::simulate_generation_in_chunks: the points' adaptive summaries differ in size.");
           if (summary_size > 0)
             factor_variables->adaptive_summary(index, generation->adaptive_summaries.colptr(first + j));
           generation->adaptive_previous_targets[first + j] = slots[j].previous_target_evaluated;
@@ -755,7 +756,7 @@ void SMC::simulate_generation_in_chunks(SMCOutput *current_state,
               // are recomputed once the target has been chosen
               generation->flat_records_from_summaries = summarise;
               if ((mode == copies) && !generation->flat_record_writer->repoint_to(this->factors.get()))
-                Rcpp::stop("SMC::simulate_generation_in_chunks: the factors could not be repointed.");
+                ilike::stop("SMC::simulate_generation_in_chunks: the factors could not be repointed.");
             }
             else
             {
@@ -780,7 +781,7 @@ void SMC::simulate_generation_in_chunks(SMCOutput *current_state,
             // factors, which outlive the group's copy); the slot gets new ones
             slot.factor_variables->set_particle(NULL);
             if ((mode == copies) && !slot.factor_variables->repoint_to(this->factors.get()))
-              Rcpp::stop("SMC::simulate_generation_in_chunks: the factors could not be repointed.");
+              ilike::stop("SMC::simulate_generation_in_chunks: the factors could not be repointed.");
             generation->flat_factor_variables[point] = std::move(slot.factor_variables);
           }
         }
@@ -957,7 +958,7 @@ void SMC::finish_weighting_from_summaries(const Index* index,
                                           current_particles.adaptive_summaries.colptr(i),
                                           current_particles.last_trial_schedule,
                                           by_points ? &point_parameters : NULL))
-          Rcpp::stop("SMC::finish_weighting_from_summaries: the factor records could not be recomputed.");
+          ilike::stop("SMC::finish_weighting_from_summaries: the factor records could not be recomputed.");
         writer->compact_values(records.data());
         current_particles.flat_points.set_extras(i, records.data());
       }
@@ -976,7 +977,7 @@ void SMC::finish_weighting_from_summaries(const Index* index,
 void SMC::set_initial_particles(const std::vector<Parameters> &points, bool from_first_target)
 {
   if (points.size() != this->number_of_particles)
-    Rcpp::stop("SMC: " + std::to_string(points.size()) + " starting particles were given for " +
+    ilike::stop("SMC: " + std::to_string(points.size()) + " starting particles were given for " +
                std::to_string(this->number_of_particles) + " particles.");
   this->initial_particles = points;
   this->log_probabilities_of_initial_values = arma::colvec(points.size(), arma::fill::zeros);
@@ -1022,12 +1023,12 @@ void SMC::set_initial_filters(size_t factor, const StoredFilters &stored)
   if (ParticleFilter* filter = dynamic_cast<ParticleFilter*>(estimator))
   {
     if ((stored.log_likelihoods.n_elem == 0) || (stored.log_weights.n_elem % stored.log_likelihoods.n_elem != 0))
-      Rcpp::stop("continue_SMC: the stored filter of factor " + std::to_string(factor + 1) + " does not have the same number of particles for each point.");
+      ilike::stop("continue_SMC: the stored filter of factor " + std::to_string(factor + 1) + " does not have the same number of particles for each point.");
     const size_t N = stored.log_weights.n_elem/stored.log_likelihoods.n_elem;
     if (N != filter->get_number_of_inner_particles())
     {
       if (!filter->has_exchange())
-        Rcpp::stop("continue_SMC: the stored filter of factor " + std::to_string(factor + 1) + " has " + std::to_string(N) +
+        ilike::stop("continue_SMC: the stored filter of factor " + std::to_string(factor + 1) + " has " + std::to_string(N) +
                    " particles, and the filter now has " + std::to_string(filter->get_number_of_inner_particles()) + ".");
       filter->set_number_of_particles(N);
     }
@@ -1036,18 +1037,18 @@ void SMC::set_initial_filters(size_t factor, const StoredFilters &stored)
   {
     // (C2340) likewise its number of members
     if ((stored.log_likelihoods.n_elem == 0) || (stored.points.n_cols % stored.log_likelihoods.n_elem != 0))
-      Rcpp::stop("continue_SMC: the stored ensembles of factor " + std::to_string(factor + 1) + " do not have the same number of members for each point.");
+      ilike::stop("continue_SMC: the stored ensembles of factor " + std::to_string(factor + 1) + " do not have the same number of members for each point.");
     const size_t M = stored.points.n_cols/stored.log_likelihoods.n_elem;
     if (M != filter->get_number_of_inner_particles())
     {
       if (!filter->has_exchange())
-        Rcpp::stop("continue_SMC: the stored ensembles of factor " + std::to_string(factor + 1) + " have " + std::to_string(M) +
+        ilike::stop("continue_SMC: the stored ensembles of factor " + std::to_string(factor + 1) + " have " + std::to_string(M) +
                    " members, and the filter now has " + std::to_string(filter->get_number_of_inner_particles()) + ".");
       filter->set_number_of_inner_particles(M);
     }
   }
   else if (dynamic_cast<KalmanFilter*>(estimator) == NULL)
-    Rcpp::stop("continue_SMC: factor " + std::to_string(factor + 1) + " is not a particle, Kalman or ensemble Kalman filter.");
+    ilike::stop("continue_SMC: factor " + std::to_string(factor + 1) + " is not a particle, Kalman or ensemble Kalman filter.");
   this->initial_filters[factor] = stored;
 }
 
@@ -1105,7 +1106,7 @@ void SMC::finish_initial_particles(Particles &particles)
     {
       VectorFactorVariables* variables = dynamic_cast<VectorFactorVariables*>(particles[i]->back().factor_variables.get());
       if (variables == NULL)
-        Rcpp::stop("annealed(…): the path's particles need the model's factors as a list.");
+        ilike::stop("annealed(…): the path's particles need the model's factors as a list.");
       variables->set_redraw(this->redraw_factors, this->redraw_variables, "annealed(…, bridges = K)");
     }
   // (C4) the first point's estimates: the source's (the chain's), drawn
@@ -1113,7 +1114,7 @@ void SMC::finish_initial_particles(Particles &particles)
   if ((this->initial_estimates_source != NULL) && !this->initial_estimated_factors.empty())
   {
     if (particles.is_flat() || (particles.size() == 0))
-      Rcpp::stop("A run with estimates carried into its first point needs its particles kept individually.");
+      ilike::stop("A run with estimates carried into its first point needs its particles kept individually.");
     // (C368) at the schedule's first point, where the point is (the sequencer
     // is already at the next; an estimate reading a path's moved variables
     // draws there)
@@ -1135,7 +1136,7 @@ void SMC::finish_initial_particles(Particles &particles)
   for (const auto &item : this->initial_terms)
   {
     if (item.second.n_rows != particles.size())
-      Rcpp::stop("continue_SMC: the stored terms have " + std::to_string(item.second.n_rows) + " rows for " +
+      ilike::stop("continue_SMC: the stored terms have " + std::to_string(item.second.n_rows) + " rows for " +
                  std::to_string(particles.size()) + " particles.");
     for (size_t i = 0; i < particles.size(); ++i)
     {
@@ -1163,7 +1164,7 @@ void SMC::finish_initial_particles(Particles &particles)
                                   gradient, particles[i]->back().parameters, item.first + 1);
       }
       if ((density == NULL) || !density->set_stored_terms(item.second.row(i)))
-        Rcpp::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " is not a prequential scoring rule, so it has no stored terms.");
+        ilike::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " is not a prequential scoring rule, so it has no stored terms.");
     }
   }
   this->initial_terms.clear();
@@ -1183,9 +1184,9 @@ void SMC::finish_initial_particles(Particles &particles)
       {
         ParticleFilter* filter = dynamic_cast<ParticleFilter*>(run->get_likelihood_estimator());
         if (filter == NULL)
-          Rcpp::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " is not a particle filter.");
+          ilike::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " is not a particle filter.");
         if (stored.log_likelihoods.n_elem != particles.size())
-          Rcpp::stop("continue_SMC: the stored filters of factor " + std::to_string(item.first + 1) + " are for " +
+          ilike::stop("continue_SMC: the stored filters of factor " + std::to_string(item.first + 1) + " are for " +
                      std::to_string(stored.log_likelihoods.n_elem) + " particles, not " + std::to_string(particles.size()) + ".");
         const size_t N = stored.log_weights.n_elem/particles.size();
         filter->restore_following(run, particles[i]->back().parameters, stored.points.cols(i*N, (i + 1)*N - 1),
@@ -1195,7 +1196,7 @@ void SMC::finish_initial_particles(Particles &particles)
       {
         KalmanFilter* filter = dynamic_cast<KalmanFilter*>(kalman->get_likelihood_estimator());
         if (filter == NULL)
-          Rcpp::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " is not a Kalman filter.");
+          ilike::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " is not a Kalman filter.");
         // (with the stored states, one column each: the mean then the
         // covariance; without them, the filter is run again through the
         // committed observations)
@@ -1206,7 +1207,7 @@ void SMC::finish_initial_particles(Particles &particles)
           const size_t d = filter->state_size();
           if ((stored.points.n_cols != particles.size()) || (stored.points.n_rows != d + d*d) ||
               (stored.committed_log_likelihoods.n_elem != particles.size()))
-            Rcpp::stop("continue_SMC: the stored Kalman filters of factor " + std::to_string(item.first + 1) +
+            ilike::stop("continue_SMC: the stored Kalman filters of factor " + std::to_string(item.first + 1) +
                        " are not one state of the filter's size for each of the " + std::to_string(particles.size()) + " particles.");
           arma::colvec column = stored.points.col(i);
           filter->restore_following(kalman, stored.committed, column.subvec(0, d - 1),
@@ -1217,17 +1218,17 @@ void SMC::finish_initial_particles(Particles &particles)
       {
         EnsembleKalmanFilter* filter = dynamic_cast<EnsembleKalmanFilter*>(ensemble->get_likelihood_estimator());
         if (filter == NULL)
-          Rcpp::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " is not an ensemble Kalman filter.");
+          ilike::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " is not an ensemble Kalman filter.");
         if ((stored.log_likelihoods.n_elem != particles.size()) || (stored.committed_log_likelihoods.n_elem != particles.size()) ||
             (stored.points.n_cols % particles.size() != 0))
-          Rcpp::stop("continue_SMC: the stored ensembles of factor " + std::to_string(item.first + 1) + " are not one for each of the " +
+          ilike::stop("continue_SMC: the stored ensembles of factor " + std::to_string(item.first + 1) + " are not one for each of the " +
                      std::to_string(particles.size()) + " particles.");
         const size_t M = stored.points.n_cols/particles.size();
         filter->restore_following(ensemble, particles[i]->back().parameters, stored.points.cols(i*M, (i + 1)*M - 1),
                                   stored.log_likelihoods(i), stored.committed_log_likelihoods(i), stored.committed);
       }
       else
-        Rcpp::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " is not a filter that follows the data sequence.");
+        ilike::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " is not a filter that follows the data sequence.");
     }
   }
   const bool restored_filters = !this->initial_filters.empty();
@@ -1247,7 +1248,7 @@ void SMC::finish_initial_particles(Particles &particles)
     if (stored.exchange && (stored.reference.n_elem > 0))
     {
       if (stored.reference.n_elem != particles.size())
-        Rcpp::stop("continue_SMC: the stored estimates of factor " + std::to_string(item.first + 1) + " are " +
+        ilike::stop("continue_SMC: the stored estimates of factor " + std::to_string(item.first + 1) + " are " +
                    std::to_string(stored.reference.n_elem) + ", for " + std::to_string(particles.size()) + " particles.");
       exchanged_values[item.first] = stored.reference;
       continue;
@@ -1255,7 +1256,7 @@ void SMC::finish_initial_particles(Particles &particles)
     if ((stored.simulations.n_rows != particles.size()) ||
         (stored.rows == 0) || (stored.simulations.n_cols % stored.rows != 0) ||
         ((stored.noise.n_elem > 0) && ((stored.noise.n_rows != particles.size()) || (stored.noise.n_cols % stored.rows != 0))))
-      Rcpp::stop("continue_SMC: the stored simulations of factor " + std::to_string(item.first + 1) + " are not one set for each of the " +
+      ilike::stop("continue_SMC: the stored simulations of factor " + std::to_string(item.first + 1) + " are not one set for each of the " +
                  std::to_string(particles.size()) + " particles.");
     const arma::uword columns = stored.simulations.n_cols/stored.rows;
     const arma::uword noise_columns = (stored.noise.n_elem > 0) ? stored.noise.n_cols/stored.rows : 0;
@@ -1273,7 +1274,7 @@ void SMC::finish_initial_particles(Particles &particles)
       if (stored.exchange)
       {
         if (density == NULL)
-          Rcpp::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " is not a scoring rule with covariates.");
+          ilike::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " is not a scoring rule with covariates.");
         if (i == 0)
           exchanged_values[item.first] = arma::colvec(particles.size());
         exchanged_values[item.first](i) = density->value_at_old_rows(simulations);
@@ -1286,14 +1287,14 @@ void SMC::finish_initial_particles(Particles &particles)
       else if ((abc != NULL) && abc->writes_flat_records())
         abc->restore_simulations(run, simulations, particles[i]->back().parameters);
       else
-        Rcpp::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " is not a simulation-based likelihood whose simulations can be put back.");
+        ilike::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " is not a simulation-based likelihood whose simulations can be put back.");
     }
   }
   if (this->initial_from_first_target)
   {
     const Index* index = this->get_weighting_index();
     if (index == NULL)
-      Rcpp::stop("SMC: starting particles from the first target need a weighting index.");
+      ilike::stop("SMC: starting particles from the first target need a weighting index.");
     // (at the schedule's first point: the sequencer is already at the next)
     double next = this->sequencer.last_value();
     this->sequencer.set_last_value(this->sequencer.first_point());
@@ -1315,7 +1316,7 @@ void SMC::finish_initial_particles(Particles &particles)
         if (AnnealedLikelihoodEstimatorOutput* annealed = dynamic_cast<AnnealedLikelihoodEstimatorOutput*>(output))
           output = annealed->get_inner_output();
         if (output == NULL)
-          Rcpp::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " has no output to weigh.");
+          ilike::stop("continue_SMC: factor " + std::to_string(item.first + 1) + " has no output to weigh.");
         particles[i]->back().previous_target_evaluated -= output->log_likelihood - item.second(i);
       }
     // (smc2.md CF; found by the mixed-sequence tests, 2026-12-19) a filter
@@ -1346,7 +1347,7 @@ void SMC::finish_initial_particles(Particles &particles)
     this->sequencer.set_last_value(next);
   }
   else if (!exchanged_values.empty())
-    Rcpp::stop("continue_SMC: new simulations at the restart need the run to start from the stored run's last target.");
+    ilike::stop("continue_SMC: new simulations at the restart need the run to start from the stored run's last target.");
   this->initial_particles.clear();
   this->proposed_particles_inputted = false;
   this->initial_particles_once = false;
@@ -1409,7 +1410,7 @@ void SMC::refuse_seed_partners(const std::vector<size_t> &factors, const std::st
     if ((f < vector_factors->number_of_likelihood_estimators()) &&
         (vector_factors->get_likelihood_estimator(f) != NULL) &&
         (vector_factors->get_likelihood_estimator(f)->seed_partner >= 0))
-      Rcpp::stop("factor " + std::to_string(f + 1) + " shares its random numbers with another (sbi(…, seeds = …)), "
+      ilike::stop("factor " + std::to_string(f + 1) + " shares its random numbers with another (sbi(…, seeds = …)), "
                  "which is not available with " + what + ".");
 }
 
@@ -1501,7 +1502,7 @@ void SMC::replace_importance_proposal(const IndependentProposalKernel* proposal_
 {
   ParameterParticleSimulator* simulator = dynamic_cast<ParameterParticleSimulator*>(this->particle_simulator.get());
   if (simulator == NULL)
-    Rcpp::stop("this algorithm does not draw its first generation from an importance proposal (internal error).");
+    ilike::stop("this algorithm does not draw its first generation from an importance proposal (internal error).");
   simulator->replace_proposal(proposal_in);
 }
 
@@ -1528,7 +1529,7 @@ void SMC::simulate_first_generation(SMCOutput* current_state, const Parameters* 
     this->number_of_particles = N;
     const Index* weighting_index = this->get_weighting_index();
     if (weighting_index == NULL)
-      Rcpp::stop("initial_points: not available for this algorithm.");
+      ilike::stop("initial_points: not available for this algorithm.");
     for (size_t i = 0; i < A; ++i)
     {
       Particle &particle = (*next_particles)[i]->back();
@@ -1651,7 +1652,7 @@ void SMC::resample(SMCOutput* current_state)
   if (this->sorted_resampling())
   {
     if (this->resampling_scheme_given)
-      Rcpp::stop(this->sorted_resampling_name() + ": its resampling is at every step, on sorted particles, so resampling_scheme cannot be chosen.");
+      ilike::stop(this->sorted_resampling_name() + ": its resampling is at every step, on sorted particles, so resampling_scheme cannot be chosen.");
     this->correlated_resample(current_state);
     return;
   }
@@ -1705,7 +1706,7 @@ ResamplingScheme SMC::conditional_scheme() const
   if (this->ancestor_sampling)
   {
     if (this->resampling_scheme_given && (this->resampling_scheme != ResamplingScheme::multinomial))
-      Rcpp::stop("conditional_smc(…, path = ancestor_sampling): ancestor sampling needs resampling_scheme = multinomial (it redraws the "
+      ilike::stop("conditional_smc(…, path = ancestor_sampling): ancestor sampling needs resampling_scheme = multinomial (it redraws the "
                  "reference's ancestor given the others, which is valid only when they were drawn independently); "
                  "resampling_scheme = " + resampling_scheme_name(this->resampling_scheme) + " was given.");
     return ResamplingScheme::multinomial;
@@ -1808,10 +1809,10 @@ void SMC::install_reference(Particles &generation, size_t t, bool initial)
   if (this->reference.empty())
     return;
   if (t >= this->reference.size())
-    Rcpp::stop("A conditional SMC run has more generations (" + std::to_string(t + 1) + ") than its reference path (" +
+    ilike::stop("A conditional SMC run has more generations (" + std::to_string(t + 1) + ") than its reference path (" +
                std::to_string(this->reference.size()) + ").");
   if (generation.size() == 0)
-    Rcpp::stop("A conditional SMC run needs its particles kept individually.");
+    ilike::stop("A conditional SMC run needs its particles kept individually.");
   Particle &particle = generation[0]->back();
   const Parameters &values = this->reference[t];
   for (auto i = values.vector_begin(); i != values.vector_end(); ++i)
@@ -1821,11 +1822,11 @@ void SMC::install_reference(Particles &generation, size_t t, bool initial)
   if (!this->reference_estimated_factors.empty())
   {
     if (t >= this->reference_estimates.size())
-      Rcpp::stop("A conditional SMC run's reference has no estimates for generation " + std::to_string(t + 1) + ".");
+      ilike::stop("A conditional SMC run's reference has no estimates for generation " + std::to_string(t + 1) + ".");
     VectorFactorVariables* to = dynamic_cast<VectorFactorVariables*>(particle.factor_variables.get());
     const VectorFactorVariables* from = dynamic_cast<const VectorFactorVariables*>(this->reference_estimates[t].factor_variables.get());
     if ((to == NULL) || (from == NULL))
-      Rcpp::stop("A conditional SMC run with estimated factors needs the factors as a list of outputs.");
+      ilike::stop("A conditional SMC run with estimated factors needs the factors as a list of outputs.");
     for (size_t f : this->reference_estimated_factors)
       to->put_back_output(f, std::unique_ptr<LikelihoodEstimatorOutput>(from->get_output(f)->duplicate()));
   }
@@ -1869,12 +1870,12 @@ double SMC::draw_missing(RandomNumberGenerator &rng, Parameters &parameters, boo
   const std::string who = "a first value of " + names;
   for (const std::string &v : this->hidden_variables)
     if (parameters.find_vector(v) != NULL)
-      Rcpp::stop(who + ": " + v + " has a value but the rest does not: give all of " + names + " in initial_values, or none.");
+      ilike::stop(who + ": " + v + " has a value but the rest does not: give all of " + names + " in initial_values, or none.");
   std::unique_ptr<SMCOutput> run(this->run(parameters));
   run->write_to_file_flag = false;
   const size_t G = run->number_of_stored_generations();
   if (G == 0)
-    Rcpp::stop(who + ": the run kept no generations.");
+    ilike::stop(who + ": the run kept no generations.");
   std::vector<size_t> chosen = run->select_path(rng, false, parameters);
   const bool filter = (dynamic_cast<ParticleFilter*>(this) != NULL);
   Parameters point;
@@ -1888,7 +1889,7 @@ double SMC::draw_missing(RandomNumberGenerator &rng, Parameters &parameters, boo
     {
       const arma::mat* found = static_cast<const Parameters&>(point).find_vector(v);
       if (found == NULL)
-        Rcpp::stop(who + ": the inner algorithm's points have no variable " + v + ".");
+        ilike::stop(who + ": the inner algorithm's points have no variable " + v + ".");
       parameters.overwrite_variable(v, *found);
     }
   }
@@ -2003,11 +2004,11 @@ void SMC::move_particles_in_chunks(Particles* next_particles,
                            if (tunings != NULL)
                              start.tuning = &(*tunings)[i];
                            if (group_copy && (start.factor_variables != NULL) && !start.factor_variables->repoint_to(factors_for_group))
-                             Rcpp::stop("SMC::move_particles_in_chunks: the factors could not be repointed.");
+                             ilike::stop("SMC::move_particles_in_chunks: the factors could not be repointed.");
                            moved = this->move_from(local_rng, std::move(start));
                            // what is kept outlives the group's copy
                            if (group_copy && !moved->repoint_to(this->factors.get()))
-                             Rcpp::stop("SMC::move_particles_in_chunks: the factors could not be repointed.");
+                             ilike::stop("SMC::move_particles_in_chunks: the factors could not be repointed.");
                          }
                          else
                          {
@@ -2048,6 +2049,6 @@ void SMC::repoint_after_drawing_from_group(Particles* next_particles)
 {
   for (auto i = next_particles->particles.begin(); i != next_particles->particles.end(); ++i)
     if ((*i != NULL) && !(*i)->repoint_to(this->factors.get()))
-      Rcpp::stop("SMC: the factors could not be repointed after the moves.");
+      ilike::stop("SMC: the factors could not be repointed after the moves.");
 }
 }

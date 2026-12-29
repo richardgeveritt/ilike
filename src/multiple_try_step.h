@@ -2,6 +2,7 @@
 #define MULTIPLETRYSTEP_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 using namespace Rcpp;
 
 #include "ratio_step.h"
@@ -51,7 +52,7 @@ public:
   bool changes_state() const override { return true; }
   double draw(RandomNumberGenerator &rng, const Parameters &from, const Parameters &to) const override
   {
-    Rcpp::stop("multiple_try: the step makes the new state (draw_state).");
+    ilike::stop("multiple_try: the step makes the new state (draw_state).");
   }
   double draw_state(RandomNumberGenerator &rng,
                     const Index* index,

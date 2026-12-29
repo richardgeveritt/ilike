@@ -1,4 +1,5 @@
 #include "delayed_rejection_mcmc.h"
+#include "hooks.h"
 #include "vector_factor_variables.h"
 #include "likelihood_estimator_output.h"
 #include "proposal_kernel.h"
@@ -252,7 +253,7 @@ void DelayedRejectionMCMC::adaptive_move_in_place(RandomNumberGenerator &rng, Pa
 
 Particle DelayedRejectionMCMC::subsample_move(RandomNumberGenerator &rng, const Particle &particle) const
 {
-  Rcpp::stop("delayed_rejection with subsampling is not available.");
+  ilike::stop("delayed_rejection with subsampling is not available.");
 }
 
 void DelayedRejectionMCMC::set_index(Index* index_in)

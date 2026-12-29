@@ -3,6 +3,7 @@
 // run, into RecipeValue trees, which are all the core reads.
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 #include <climits>
 #include "recipe_value.h"
 #include "recipe_from_r.h"
@@ -197,7 +198,7 @@ NumericVector smc_schedule(SEXP sequences, SEXP constants)
   const ilike::RecipeValue info = get_smc_sequencer_info(ilike::RecipeValue::list(), ilike::recipe_from_R(constants),
                                                                ilike::recipe_from_R(sequences));
   if (info[2].size() != 1)
-    stop("smc_schedule: one sequence is needed.");
+    ilike::stop("smc_schedule: one sequence is needed.");
   return wrap(std::vector<double>(info[2][0]));
 }
 

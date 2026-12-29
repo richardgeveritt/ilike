@@ -1,4 +1,5 @@
 #include "custom_guided_proposal_kernel.h"
+#include "hooks.h"
 #include "likelihood_estimator_output.h"
 #include "likelihood_estimator.h"
 
@@ -80,7 +81,7 @@ double CustomGuidedProposalKernel::specific_evaluate_kernel(const Particle &prop
   }
   else
   {
-    Rcpp::stop("CustomGuidedProposalKernel::specific_evaluate_kernel - data not specified.");
+    ilike::stop("CustomGuidedProposalKernel::specific_evaluate_kernel - data not specified.");
   }
 }
 
@@ -103,7 +104,7 @@ Parameters CustomGuidedProposalKernel::simulate(RandomNumberGenerator &rng,
   }
   else
   {
-    Rcpp::stop("CustomGuidedProposalKernel::specific_evaluate_kernel - data not specified.");
+    ilike::stop("CustomGuidedProposalKernel::specific_evaluate_kernel - data not specified.");
   }
 }
 
@@ -119,21 +120,21 @@ Parameters CustomGuidedProposalKernel::subsample_simulate(RandomNumberGenerator 
                                                           const Particle &particle) const
 {
   // no difference since size of data set does not impact on proposal
-  Rcpp::stop("CustomGuidedProposalKernel::subsample_simulate - not implemented.");
+  ilike::stop("CustomGuidedProposalKernel::subsample_simulate - not implemented.");
 }
 
 arma::mat CustomGuidedProposalKernel::specific_gradient_of_log(const std::string &variable,
                                                                const Particle &proposed_particle,
                                                                const Particle &old_particle)
 {
-  Rcpp::stop("CustomGuidedProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("CustomGuidedProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 arma::mat CustomGuidedProposalKernel::specific_subsample_gradient_of_log(const std::string &variable,
                                                                          const Particle &proposed_particle,
                                                                          const Particle &old_particle)
 {
-  Rcpp::stop("CustomGuidedProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("CustomGuidedProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 void CustomGuidedProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

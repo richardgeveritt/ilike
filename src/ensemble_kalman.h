@@ -2,6 +2,7 @@
 #define ENSEMBLEKALMAN_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 using namespace Rcpp;
 
 #include <vector>
@@ -175,7 +176,7 @@ public:
   virtual void move_compact_member_with(RandomNumberGenerator &rng,
                                         const Ensemble* current_ensemble,
                                         size_t i,
-                                        CompactMemberWork &work) { Rcpp::stop("EnsembleKalman::move_compact_member - not available."); }
+                                        CompactMemberWork &work) { ilike::stop("EnsembleKalman::move_compact_member - not available."); }
   void simulate_compact_member_with(RandomNumberGenerator &rng,
                                     CompactMemberWork &work,
                                     size_t i,

@@ -1,4 +1,5 @@
 #include <limits>
+#include "hooks.h"
 #include "finite_state_filter_factor.h"
 #include "particle_filter.h"
 #include "caller_tempering.h"
@@ -126,7 +127,7 @@ std::map<std::string, arma::mat> FiniteStateFilterFactor::draw_path(RandomNumber
   std::map<std::string, arma::mat> drawn = this->filter->finite_state_decode(layout, joint);
   for (const std::string &v : this->path_variables())
     if (!drawn.count(v))
-      Rcpp::stop(who + ": " + v + " is not a variable of the inner file's state.");
+      ilike::stop(who + ": " + v + " is not a variable of the inner file's state.");
   return drawn;
 }
 

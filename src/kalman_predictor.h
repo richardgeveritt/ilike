@@ -2,6 +2,7 @@
 #define KALMANPREDICTOR_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 using namespace Rcpp;
 
 #include "parameters.h"
@@ -36,7 +37,7 @@ public:
   virtual bool supports_steady_state() const { return false; }
   virtual void track_matrix_changes() {}
   virtual bool matrices_changed() const { return true; }
-  virtual void predict_mean(KalmanFilterOutput* current_state) { Rcpp::stop("KalmanPredictor::predict_mean - not available."); }
+  virtual void predict_mean(KalmanFilterOutput* current_state) { ilike::stop("KalmanPredictor::predict_mean - not available."); }
 
 protected:
   

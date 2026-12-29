@@ -1,4 +1,5 @@
 #include <numeric>
+#include "hooks.h"
 #include "smc_marginal.h"
 #include "smc_mcmc_move.h"
 #include "smc_output.h"
@@ -105,7 +106,7 @@ double SMCMarginal::correct_to_previous_target(SMCOutput* current_state)
         left += (left.empty() ? "" : ", ") + i->first;
     }
     if (!left.empty())
-      Rcpp::stop(unmoved_message(this->who(), left));
+      ilike::stop(unmoved_message(this->who(), left));
   }
   // the mixture's weights: the previous generation's own normalised weights,
   // before its resampling (which only chose the ancestors)

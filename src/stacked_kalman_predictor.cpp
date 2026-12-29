@@ -1,4 +1,5 @@
 #include "stacked_kalman_predictor.h"
+#include "hooks.h"
 #include "utils.h"
 
 namespace ilike
@@ -70,11 +71,11 @@ void StackedKalmanPredictor::assemble(const Parameters* at, arma::mat &A, arma::
     for (size_t size : part.column_sizes)
       columns += size;
     if ((matrix.n_rows != part.rows) || (matrix.n_cols != columns))
-      Rcpp::stop("kf: transition " + part.variable + ": its matrix is " + std::to_string(matrix.n_rows) + " x " +
+      ilike::stop("kf: transition " + part.variable + ": its matrix is " + std::to_string(matrix.n_rows) + " x " +
                  std::to_string(matrix.n_cols) + "; it should be " + std::to_string(part.rows) + " x " + std::to_string(columns) +
                  " (the size of " + part.variable + " by the size of the variables in its state = [...]).");
     if ((covariance.n_rows != part.rows) || (covariance.n_cols != part.rows))
-      Rcpp::stop("kf: transition " + part.variable + ": its covariance should be " + std::to_string(part.rows) + " x " +
+      ilike::stop("kf: transition " + part.variable + ": its covariance should be " + std::to_string(part.rows) + " x " +
                  std::to_string(part.rows) + ".");
     size_t column = 0;
     for (size_t k = 0; k < part.column_starts.size(); ++k)

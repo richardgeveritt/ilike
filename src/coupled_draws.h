@@ -2,6 +2,7 @@
 #define COUPLEDDRAWS_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 #include <algorithm>
 #include <map>
 #include <functional>
@@ -272,7 +273,7 @@ inline bool coupled_block_draw(const std::string &key, const arma::colvec &law, 
       return true;
     }
     if ((attempts % 100000) == 0)
-      Rcpp::checkUserInterrupt();
+      ilike::check_user_interrupt();
   }
 }
 // (C1810) while true, a kernel's draws ignore its model indicator (C1765): set

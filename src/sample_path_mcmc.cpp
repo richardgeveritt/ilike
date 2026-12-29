@@ -1,4 +1,5 @@
 #include "laplace_likelihood_estimator.h"
+#include "hooks.h"
 #include "sample_path_mcmc.h"
 #include "ensemble_kalman_filter.h"
 #include "ensemble_kalman_output.h"
@@ -97,7 +98,7 @@ Particle SamplePathMCMC::move(RandomNumberGenerator &rng,
     }
     const arma::mat* current = static_cast<const Parameters&>(particle.parameters).find_vector(names[0]);
     if ((current == NULL) || (current->n_rows != value.n_rows) || (current->n_cols != value.n_cols))
-      Rcpp::stop(who + ": " + names[0] + " needs an initial value of " + std::to_string(value.n_rows) + " x " +
+      ilike::stop(who + ": " + names[0] + " needs an initial value of " + std::to_string(value.n_rows) + " x " +
                  std::to_string(value.n_cols) + " (initial_values).");
     Particle moved = particle;
     moved.parameters.overwrite_variable(names[0], value);
@@ -141,10 +142,10 @@ Particle SamplePathMCMC::move(RandomNumberGenerator &rng,
       for (const std::string &v : names)
       {
         if (!paths.count(v))
-          Rcpp::stop("the path of " + source + " has no variable " + v + ".");
+          ilike::stop("the path of " + source + " has no variable " + v + ".");
         const arma::mat* current = static_cast<const Parameters&>(particle.parameters).find_vector(v);
         if ((current == NULL) || (current->n_elem != paths.at(v).n_elem))
-          Rcpp::stop("the path " + v + " of " + source + " needs an initial value with one row per time (" +
+          ilike::stop("the path " + v + " of " + source + " needs an initial value with one row per time (" +
                      std::to_string(paths.at(v).n_rows) + " rows, " + std::to_string(paths.at(v).n_cols) + " columns) (initial_values).");
         same = same && arma::approx_equal(arma::vectorise(*current), arma::vectorise(paths.at(v)), "absdiff", 0.0);
       }
@@ -173,7 +174,7 @@ Particle SamplePathMCMC::move(RandomNumberGenerator &rng,
   {
     const EnsembleKalmanFilter* enkf = dynamic_cast<const EnsembleKalmanFilter*>(ensemble_run->get_likelihood_estimator());
     if ((enkf == NULL) || ensemble_run->smoothed.empty())
-      Rcpp::stop(who + ": factor " + std::to_string(this->factor + 1) + " keeps no smoothed path (enkf(inner, …, path = " +
+      ilike::stop(who + ": factor " + std::to_string(this->factor + 1) + " keeps no smoothed path (enkf(inner, …, path = " +
                  LatentCandidates::listed(this->variable) + ")).");
     const size_t k = std::min(size_t(runif(rng) * double(ensemble_run->smoothed.size())), ensemble_run->smoothed.size() - 1);
     Particle moved = particle;
@@ -182,7 +183,7 @@ Particle SamplePathMCMC::move(RandomNumberGenerator &rng,
       arma::mat value = enkf->smoothed_path(*ensemble_run, k, v);
       const arma::mat* current = static_cast<const Parameters&>(particle.parameters).find_vector(v);
       if ((current == NULL) || (current->n_rows != value.n_rows) || (current->n_cols != value.n_cols))
-        Rcpp::stop(who + ": " + v + " needs an initial value of " + std::to_string(value.n_rows) + " x " +
+        ilike::stop(who + ": " + v + " needs an initial value of " + std::to_string(value.n_rows) + " x " +
                    std::to_string(value.n_cols) + " (initial_values), one row per time.");
       moved.parameters.overwrite_variable(v, value);
     }
@@ -195,24 +196,24 @@ Particle SamplePathMCMC::move(RandomNumberGenerator &rng,
   }
   const SMCOutput* run = dynamic_cast<const SMCOutput*>(output);
   if (run == NULL)
-    Rcpp::stop(who + ": factor " + std::to_string(this->factor + 1) + " has no run of an inner algorithm to draw from "
+    ilike::stop(who + ": factor " + std::to_string(this->factor + 1) + " has no run of an inner algorithm to draw from "
                "(an annealed or tempered factor is not available).");
   const SMC* algorithm = dynamic_cast<const SMC*>(run->get_likelihood_estimator());
   // (dev/algorithms/active-subspaces.md AS6) a run that follows the outer
   // annealing (integrate … with is | smc(…, anneal = inside)): its kept points
   // are written for the estimate from every inner point, not drawn from
   if ((algorithm != NULL) && algorithm->follows_caller())
-    Rcpp::stop(who + ": factor " + std::to_string(this->factor + 1) + " follows the outer annealing (anneal = inside), and drawing "
+    ilike::stop(who + ": factor " + std::to_string(this->factor + 1) + " follows the outer annealing (anneal = inside), and drawing "
                "from its run is not available; its points (keep = true) are written to the output, with their weights at each target.");
   if (this->backward && ((algorithm == NULL) || !algorithm->has_backward_density()))
-    Rcpp::stop(who + ": path = backward needs the density of the transition model (evaluate_log_transition_model, or a "
+    ilike::stop(who + ": path = backward needs the density of the transition model (evaluate_log_transition_model, or a "
                "built-in transition); path = ancestral does not.");
   const ParticleFilter* filter = dynamic_cast<const ParticleFilter*>(algorithm);
   // (a filter keeps every time; IS its one generation; CS2b-1/2: an SMC
   // sampler keeps every generation, of which the last holds u's values)
   const size_t G = run->number_of_stored_generations();
   if ((G == 0) || ((filter != NULL) && (G != filter->number_of_times())))
-    Rcpp::stop(who + ": the factor's run kept " + std::to_string(G) + " generations, not " +
+    ilike::stop(who + ": the factor's run kept " + std::to_string(G) + " generations, not " +
                std::to_string((filter != NULL) ? filter->number_of_times() : 1) + ".");
   Parameters visible_storage;
   const Parameters &conditioned = algorithm->visible(particle.parameters, visible_storage);
@@ -232,12 +233,12 @@ Particle SamplePathMCMC::move(RandomNumberGenerator &rng,
     {
       const arma::mat* found = static_cast<const Parameters&>(point).find_vector(v);
       if (found == NULL)
-        Rcpp::stop(who + ": the inner algorithm's points have no variable " + v + ".");
+        ilike::stop(who + ": the inner algorithm's points have no variable " + v + ".");
       value = *found;
     }
     const arma::mat* current = static_cast<const Parameters&>(particle.parameters).find_vector(v);
     if ((current == NULL) || (current->n_rows != value.n_rows) || (current->n_cols != value.n_cols))
-      Rcpp::stop(who + ": " + v + " needs an initial value of " + std::to_string(value.n_rows) + " x " +
+      ilike::stop(who + ": " + v + " needs an initial value of " + std::to_string(value.n_rows) + " x " +
                  std::to_string(value.n_cols) + " (initial_values)" + (filter != NULL ? ", one row per time" : "") + ".");
     same = same && arma::approx_equal(value, *current, "absdiff", 0.0);
     values.push_back(value);
@@ -282,7 +283,7 @@ void SamplePathMCMC::adaptive_move_in_place(RandomNumberGenerator &rng,
 Particle SamplePathMCMC::subsample_move(RandomNumberGenerator &rng,
                                         const Particle &particle) const
 {
-  Rcpp::stop("sample_path with subsampling is not available.");
+  ilike::stop("sample_path with subsampling is not available.");
 }
 
 }
@@ -367,7 +368,7 @@ void ParticleIndependentMCMC::step(Particle &particle, double log_u, RandomNumbe
   VectorFactorVariables* factor_variables = dynamic_cast<VectorFactorVariables*>(particle.factor_variables.get());
   LikelihoodEstimatorOutput* current = (factor_variables != NULL) ? factor_variables->get_output(this->factor) : NULL;
   if (dynamic_cast<SMCOutput*>(current) == NULL)
-    Rcpp::stop(who + ": factor " + std::to_string(this->factor + 1) + " has no run of an inner sampler to propose afresh.");
+    ilike::stop(who + ": factor " + std::to_string(this->factor + 1) + " has no run of an inner sampler to propose afresh.");
   const double old_log = current->log_likelihood;
   // the proposal: a new run of the factor at the current parameters, drawn
   // by the inner sampler from the factor's own stream (the estimator's
@@ -433,7 +434,7 @@ void ParticleIndependentMCMC::coupled_move_in_place(RandomNumberGenerator &rng, 
 {
   EstimateStreams estimates(x);
   if (estimates.empty())
-    Rcpp::stop("pimh(" + LatentCandidates::listed(this->variable) + ", …): in unbiased MCMC the new runs of the two chains need the same "
+    ilike::stop("pimh(" + LatentCandidates::listed(this->variable) + ", …): in unbiased MCMC the new runs of the two chains need the same "
                "random numbers, and factor " + std::to_string(this->factor + 1) + " draws from no stream the coupling can reach.");
   estimates.fresh(rng);
   const double log_u = log(runif(rng));
@@ -461,7 +462,7 @@ bool ParticleIndependentMCMC::tau_one_starts(RandomNumberGenerator &rng, Particl
     VectorFactorVariables* factor_variables = dynamic_cast<VectorFactorVariables*>(chain->factor_variables.get());
     LikelihoodEstimatorOutput* run = (factor_variables != NULL) ? factor_variables->get_output(this->factor) : NULL;
     if (dynamic_cast<SMCOutput*>(run) == NULL)
-      Rcpp::stop("pimh(" + LatentCandidates::listed(this->variable) + ", …): factor " + std::to_string(this->factor + 1) +
+      ilike::stop("pimh(" + LatentCandidates::listed(this->variable) + ", …): factor " + std::to_string(this->factor + 1) +
                  " has no run of an inner sampler to start the chains from.");
     *chain = SamplePathMCMC::move(rng, *chain);
   }

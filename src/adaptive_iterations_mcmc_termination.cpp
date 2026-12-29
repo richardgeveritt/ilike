@@ -1,4 +1,5 @@
 #include "adaptive_iterations_mcmc_termination.h"
+#include "hooks.h"
 #include "mcmc.h"
 
 namespace ilike
@@ -13,9 +14,9 @@ AdaptiveIterationsMCMCTermination::AdaptiveIterationsMCMCTermination(double c_in
 :MCMCTermination(), iterations(std::make_shared<size_t>(1)), c(c_in), maximum(maximum_in)
 {
   if (!(c_in > 0.0) || !(c_in < 1.0))
-    Rcpp::stop("ilike::adaptive_iterations: c must be in (0, 1).");
+    ilike::stop("ilike::adaptive_iterations: c must be in (0, 1).");
   if (maximum_in < 1)
-    Rcpp::stop("ilike::adaptive_iterations: max must be at least 1.");
+    ilike::stop("ilike::adaptive_iterations: max must be at least 1.");
 }
 
 AdaptiveIterationsMCMCTermination::~AdaptiveIterationsMCMCTermination()

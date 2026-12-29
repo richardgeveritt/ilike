@@ -2,6 +2,7 @@
 // a call to its entry, and construction. The entries are in builtins.cpp.
 
 #include "combined_smc_criterion.h"
+#include "hooks.h"
 #include <RcppArmadillo.h>
 
 #include <algorithm>
@@ -210,7 +211,7 @@ const RecipeValue &BuiltinArguments::get(const std::string &name) const
   this->read_names.insert(name);
   auto found = this->values.find(name);
   if (found == this->values.end())
-    Rcpp::stop(this->where() + ": the argument " + name + " has no value.");
+    ilike::stop(this->where() + ": the argument " + name + " has no value.");
   return found->second;
 }
 
@@ -370,7 +371,7 @@ static void push_argument(RecipeValue &arguments, const RecipeValue &raw, const 
 RecipeValue canonical_builtin_call(const RecipeValue &node)
 {
   if (!node.is_list())
-    Rcpp::stop("Recipe: a built-in call must be a list.");
+    ilike::stop("Recipe: a built-in call must be a list.");
   if (node.contains("builtin"))
     return node;
 
@@ -408,7 +409,7 @@ RecipeValue canonical_builtin_call(const RecipeValue &node)
   }
   else
   {
-    Rcpp::stop("Recipe: a built-in call needs the name of the built-in.");
+    ilike::stop("Recipe: a built-in call needs the name of the built-in.");
   }
   call.push_back(arguments, "arguments");
   return call;
@@ -447,13 +448,13 @@ const Builtin &find_builtin(const std::string &name, BuiltinRole role)
     other_role = &entry;
   }
   if ((other_role != nullptr) && (role == BuiltinRole::AdaptiveTarget) && (other_role->name == "ess"))
-    Rcpp::stop(target_ess_refusal());
+    ilike::stop(target_ess_refusal());
   if (other_role != nullptr)
   {
     std::string blocks;
     for (BuiltinRole r : other_role->roles)
       blocks = blocks + (blocks.empty() ? "" : ", ") + role_block(r);
-    Rcpp::stop("ilike::" + other_role->name + " cannot be used as a" +
+    ilike::stop("ilike::" + other_role->name + " cannot be used as a" +
                (std::string("aeiouAEIOU").find(role_description(role)[0]) != std::string::npos ? "n " : " ") +
                role_description(role) + " (" + role_block(role) + "); it can be used in: " + blocks + ".");
   }
@@ -461,7 +462,7 @@ const Builtin &find_builtin(const std::string &name, BuiltinRole role)
   for (const Builtin &entry : registry)
     if (entry.has_role(role))
       available = available + (available.empty() ? "" : ", ") + "ilike::" + entry.name;
-  Rcpp::stop("Unknown " + role_description(role) + " ilike::" + name +
+  ilike::stop("Unknown " + role_description(role) + " ilike::" + name +
              " (available: " + available + ").");
 }
 
@@ -518,9 +519,9 @@ static RecipeValue resolve_argument(const RecipeValue &raw, const ArgumentSpec &
       if (is_quoted(text))
         text = text.substr(1, text.size() - 2);
       if (text.empty())
-        Rcpp::stop(context + ": a variable name is needed.");
+        ilike::stop(context + ": a variable name is needed.");
       if (text.find(';') != std::string::npos && !lists_allowed)
-        Rcpp::stop(context + ": only one variable is allowed here (lists of variables are for the proposals of moves).");
+        ilike::stop(context + ": only one variable is allowed here (lists of variables are for the proposals of moves).");
       return RecipeValue(text);
     }
 
@@ -529,7 +530,7 @@ static RecipeValue resolve_argument(const RecipeValue &raw, const ArgumentSpec &
       if (positional_constant(text, index) && !constants.contains(text))
       {
         if (index > constants.size())
-          Rcpp::stop(context + ": " + text + " refers to the " + ordinal(index) +
+          ilike::stop(context + ": " + text + " refers to the " + ordinal(index) +
                      " run-time constant, but " + given_count(constants) + ".");
         value = constants[index - 1];
       }
@@ -553,15 +554,15 @@ static RecipeValue resolve_argument(const RecipeValue &raw, const ArgumentSpec &
       else if (positional_constant(text, index))
       {
         if (index > constants.size())
-          Rcpp::stop(context + ": " + text + " refers to the " + ordinal(index) +
+          ilike::stop(context + ": " + text + " refers to the " + ordinal(index) +
                      " run-time constant, but " + given_count(constants) + ".");
         value = constants[index - 1];
       }
       else if (is_identifier(text))
-        Rcpp::stop(context + ": " + text + " is not the name of a run-time constant (constants given: " +
+        ilike::stop(context + ": " + text + " is not the name of a run-time constant (constants given: " +
                    constant_names(constants) + ").");
       else
-        Rcpp::stop(context + ": \"" + text + "\" is not a " + argument_type_name(spec.type) +
+        ilike::stop(context + ": \"" + text + "\" is not a " + argument_type_name(spec.type) +
                    " or the name of a run-time constant.");
     }
   }
@@ -571,26 +572,26 @@ static RecipeValue resolve_argument(const RecipeValue &raw, const ArgumentSpec &
   {
     case ArgumentType::String:
       if (!value.is_string() || value.size() != 1)
-        Rcpp::stop(context + ": a string is needed, found " + value.kind_name() + ".");
+        ilike::stop(context + ": a string is needed, found " + value.kind_name() + ".");
       return value;
     case ArgumentType::Variable:
       if (!value.is_string() || value.size() != 1)
-        Rcpp::stop(context + ": a variable name is needed, found " + value.kind_name() + ".");
+        ilike::stop(context + ": a variable name is needed, found " + value.kind_name() + ".");
       return value;
     case ArgumentType::Logical:
     case ArgumentType::Flag:
       if (!value.is_numeric() || value.size() != 1)
-        Rcpp::stop(context + ": TRUE or FALSE is needed, found " + value.kind_name() + ".");
+        ilike::stop(context + ": TRUE or FALSE is needed, found " + value.kind_name() + ".");
       return RecipeValue::logicals(std::vector<int>(1, value.as_bool() ? 1 : 0));
     case ArgumentType::Real:
     case ArgumentType::Integer:
     {
       if (!value.is_numeric() || value.size() != 1)
-        Rcpp::stop(context + ": a number is needed, found " + value.kind_name() +
+        ilike::stop(context + ": a number is needed, found " + value.kind_name() +
                    (value.size() != 1 ? " of length " + std::to_string(value.size()) : "") + ".");
       double number = value.as_double();
       if (spec.type == ArgumentType::Integer && (number != std::floor(number)))
-        Rcpp::stop(context + ": a whole number is needed, found " + value_text(RecipeValue(number)) + ".");
+        ilike::stop(context + ": a whole number is needed, found " + value_text(RecipeValue(number)) + ".");
       bool below = spec.lower_open ? !(number > spec.lower) : !(number >= spec.lower);
       bool beyond = spec.upper_open ? !(number < spec.upper) : !(number <= spec.upper);
       if (below || beyond)
@@ -603,20 +604,20 @@ static RecipeValue resolve_argument(const RecipeValue &raw, const ArgumentSpec &
           range << (spec.lower_open ? "above " : "at least ") << spec.lower;
         else
           range << (spec.upper_open ? "below " : "at most ") << spec.upper;
-        Rcpp::stop(context + ": must be " + range.str() + ", found " + value_text(RecipeValue(number)) + ".");
+        ilike::stop(context + ": must be " + range.str() + ", found " + value_text(RecipeValue(number)) + ".");
       }
       return RecipeValue(number);
     }
     case ArgumentType::Vector:
       if (!value.is_numeric())
-        Rcpp::stop(context + ": a numeric vector is needed, found " + value.kind_name() + ".");
+        ilike::stop(context + ": a numeric vector is needed, found " + value.kind_name() + ".");
       return RecipeValue(value.as_doubles());
     case ArgumentType::Matrix:
       if (value.is_matrix())
         return value;
       if (value.is_numeric() && value.size() == 1)
         return RecipeValue(value.as_matrix());
-      Rcpp::stop(context + ": a matrix is needed, found " + value.kind_name() +
+      ilike::stop(context + ": a matrix is needed, found " + value.kind_name() +
                  (value.size() != 1 ? " of length " + std::to_string(value.size()) : "") + ".");
   }
   return value;
@@ -647,7 +648,7 @@ BuiltinArguments bind_builtin(const RecipeValue &node, BuiltinRole role,
   };
   auto bind = [&](const ArgumentSpec &spec, const RecipeValue &raw) {
     if (bound.given(spec.name))
-      Rcpp::stop(where + ": the argument " + spec.name + " is given more than once.");
+      ilike::stop(where + ": the argument " + spec.name + " is given more than once.");
     bound.set(spec.name, resolve_argument(raw, spec, constants, where, lists_allowed), true);
   };
 
@@ -674,7 +675,7 @@ BuiltinArguments bind_builtin(const RecipeValue &node, BuiltinRole role,
     }
     const ArgumentSpec *spec = find_spec(key);
     if (spec == nullptr)
-      Rcpp::stop(where + ": no argument called " + key + " (it takes " + signature(entry) + ").");
+      ilike::stop(where + ": no argument called " + key + " (it takes " + signature(entry) + ").");
     bind(*spec, arguments[i]);
   }
 
@@ -685,7 +686,7 @@ BuiltinArguments bind_builtin(const RecipeValue &node, BuiltinRole role,
            (bound.given(entry.arguments[next].name) || entry.arguments[next].type == ArgumentType::Flag))
       ++next;
     if (next >= entry.arguments.size())
-      Rcpp::stop(where + ": too many arguments (it takes " + signature(entry) + ").");
+      ilike::stop(where + ": too many arguments (it takes " + signature(entry) + ").");
     bind(entry.arguments[next], arguments[i]);
     ++next;
   }
@@ -695,7 +696,7 @@ BuiltinArguments bind_builtin(const RecipeValue &node, BuiltinRole role,
     if (bound.given(spec.name))
       continue;
     if (spec.required)
-      Rcpp::stop(where + ": the argument " + spec.name + " is missing (it takes " + signature(entry) + ").");
+      ilike::stop(where + ": the argument " + spec.name + " is missing (it takes " + signature(entry) + ").");
     if (!spec.default_value.is_null())
       bound.set(spec.name, resolve_argument(spec.default_value, spec, constants, where), false);
   }
@@ -706,7 +707,7 @@ BuiltinArguments bind_builtin(const RecipeValue &node, BuiltinRole role,
 
 static void missing_constructor(const Builtin &entry, BuiltinRole role)
 {
-  Rcpp::stop("Registry: ilike::" + entry.name + " has no constructor for " + role_block(role) + ".");
+  ilike::stop("Registry: ilike::" + entry.name + " has no constructor for " + role_block(role) + ".");
 }
 
 DistributionFactor *make_builtin_prior(const RecipeValue &node, const RecipeValue &constants)

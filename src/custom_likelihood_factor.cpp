@@ -1,4 +1,5 @@
 #include <iterator>
+#include "hooks.h"
 #include "custom_likelihood_factor.h"
 
 namespace ilike
@@ -96,7 +97,7 @@ arma::mat CustomLikelihoodFactor::likelihood_evaluate_gradient(const std::string
   }
   else
   {
-    Rcpp::stop("CustomLikelihoodFactor::likelihood_evaluate_gradient - gradient not set.");
+    ilike::stop("CustomLikelihoodFactor::likelihood_evaluate_gradient - gradient not set.");
   }
 }
 

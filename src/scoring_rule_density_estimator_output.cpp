@@ -1,4 +1,5 @@
 #include "scoring_rule_density_estimator_output.h"
+#include "hooks.h"
 #include "scoring_rule_density_estimator.h"
 #include "utils.h"
 #include <algorithm>
@@ -89,7 +90,7 @@ void ScoringRuleDensityEstimatorOutput::fill_row(arma::uword t, arma::uword term
 {
   const arma::uword d = values.n_cols;
   if ((values.n_rows != this->simulations.n_rows) || (terms*d != this->simulations.n_cols))
-    Rcpp::stop("a forecast drawn when its row enters: row " + std::to_string(t + 1) + "'s forecasts have " + std::to_string(d) +
+    ilike::stop("a forecast drawn when its row enters: row " + std::to_string(t + 1) + "'s forecasts have " + std::to_string(d) +
                " element(s) each, and the simulations " + std::to_string(this->simulations.n_cols) + " for " + std::to_string(terms) + " rows.");
   for (arma::uword c = 0; c < d; ++c)
     this->simulations.col(t + c*terms) = values.col(c);
@@ -99,7 +100,7 @@ void ScoringRuleDensityEstimatorOutput::fill_row(arma::uword t, arma::uword term
     if (this->noise.n_elem == 0)
       this->noise = arma::mat(values.n_rows, terms*q, arma::fill::value(arma::datum::nan));
     if (this->noise.n_cols != terms*q)
-      Rcpp::stop("a forecast written as a generator: row " + std::to_string(t + 1) + "'s noise has " + std::to_string(q) +
+      ilike::stop("a forecast written as a generator: row " + std::to_string(t + 1) + "'s noise has " + std::to_string(q) +
                  " numbers, and each row's must have the same number.");
     this->noise.cols(t*q, (t + 1)*q - 1) = row_noise;
   }
@@ -111,7 +112,7 @@ arma::mat ScoringRuleDensityEstimatorOutput::gradient_of_log(const std::string &
                                                             const Data &data) const
 {
   if (this->weights.n_elem != 0)
-    Rcpp::stop("the gradient of a scoring rule from weighted simulations is not available.");
+    ilike::stop("the gradient of a scoring rule from weighted simulations is not available.");
   // (generalised-bayes.md GB4-L) forecasts drawn when their rows enter, none in yet: no term, no gradient
   if ((this->noise.n_elem == 0) && (this->simulations.n_elem > 0) &&
       std::all_of(this->simulations.begin(), this->simulations.end(), [](double v) { return std::isnan(v); }))
@@ -139,7 +140,7 @@ arma::mat ScoringRuleDensityEstimatorOutput::gradient_of_log(const std::string &
                                                             const Data &data, arma::mat* whole) const
 {
   if (this->weights.n_elem != 0)
-    Rcpp::stop("the gradient of a scoring rule from weighted simulations is not available.");
+    ilike::stop("the gradient of a scoring rule from weighted simulations is not available.");
   const arma::mat y = this->estimator->observation_rows(data);
   arma::colvec c = this->row_weights(y.n_rows);
   // (rows whose forecasts are not drawn are left out)
@@ -186,7 +187,7 @@ double ScoringRuleDensityEstimatorOutput::evaluate(const Data &point) const
   if (this->estimator->is_prequential())
   {
     if (this->weights.n_elem != 0)
-      Rcpp::stop("a prequential scoring rule from weighted simulations is not available.");
+      ilike::stop("a prequential scoring rule from weighted simulations is not available.");
     arma::mat y = this->estimator->observation_rows(point);
     const arma::uword terms = y.n_rows;
     this->estimator->row_stride(this->simulations, y); // (checks the simulation's size)
@@ -219,7 +220,7 @@ double ScoringRuleDensityEstimatorOutput::evaluate(const Data &point) const
     return -this->estimator->rated_loss(this->simulations, y, this->tempering_weights(y.n_rows));
   }
   if (this->active_terms >= 0)
-    Rcpp::stop("data tempering of a scoring rule from weighted simulations is not available.");
+    ilike::stop("data tempering of a scoring rule from weighted simulations is not available.");
   return -this->estimator->get_rate()*this->estimator->loss_of(this->simulations, this->weights,
                                                                this->estimator->observation_rows(point));
 }

@@ -1,4 +1,5 @@
 #include "iterated_importance_sampling.h"
+#include "hooks.h"
 #include "importance_sampler.h"
 #include "smc_output.h"
 #include "particles.h"
@@ -32,7 +33,7 @@ ProposalShape proposal_shape(const IndependentProposalKernel *proposal, const st
   if (shape.mixture != NULL)
   {
     if (!shape.mixture->uses_gaussian_path())
-      Rcpp::stop("adapt = " + adapt + ": the mixture's components are Gaussians (norm, mvnorm) of the same variable.");
+      ilike::stop("adapt = " + adapt + ": the mixture's components are Gaussians (norm, mvnorm) of the same variable.");
     variables = shape.mixture->get_gaussian_variables();
   }
   else if (const GaussianIndependentProposalKernel *g = dynamic_cast<const GaussianIndependentProposalKernel*>(proposal))
@@ -40,12 +41,12 @@ ProposalShape proposal_shape(const IndependentProposalKernel *proposal, const st
     arma::colvec mean;
     arma::mat covariance;
     if (!g->gaussian_moments(Particle(), variables, mean, covariance))
-      Rcpp::stop("adapt = " + adapt + ": the proposal is a Gaussian without a transform.");
+      ilike::stop("adapt = " + adapt + ": the proposal is a Gaussian without a transform.");
   }
   else
-    Rcpp::stop("adapt = " + adapt + ": the proposal is a Gaussian (norm, mvnorm) or a mixture of them.");
+    ilike::stop("adapt = " + adapt + ": the proposal is a Gaussian (norm, mvnorm) or a mixture of them.");
   if (variables.size() != 1)
-    Rcpp::stop("adapt = " + adapt + ": the proposal draws one variable (a vector if need be), not several.");
+    ilike::stop("adapt = " + adapt + ": the proposal draws one variable (a vector if need be), not several.");
   shape.variable = variables[0];
   return shape;
 }
@@ -69,23 +70,23 @@ Rcpp::NumericVector run_iterated_importance_sampling(ImportanceSampler *alg,
   const size_t T = size_t(model["is_iterations"].as_double());
   const std::string adapt = model.contains("is_adapt") ? model["is_adapt"].as_string() : std::string("none");
   if ((adapt != "means") && (adapt != "amis"))
-    Rcpp::stop("adapt is means (APIS: each component's mean moved to its points' weighted mean) or amis (adaptive multiple importance sampling).");
+    ilike::stop("adapt is means (APIS: each component's mean moved to its points' weighted mean) or amis (adaptive multiple importance sampling).");
   if (T < 2)
-    Rcpp::stop("adapt = " + adapt + ": iterations is at least 2.");
+    ilike::stop("adapt = " + adapt + ": iterations is at least 2.");
 
   const IndependentProposalKernel *initial = alg->get_importance_proposal();
   if (initial == NULL)
-    Rcpp::stop("adapt = " + adapt + ": the section needs an importance proposal (proposal = …).");
+    ilike::stop("adapt = " + adapt + ": the section needs an importance proposal (proposal = …).");
   ProposalShape shape = proposal_shape(initial, adapt);
   if (adapt == "means")
   {
     if (shape.mixture == NULL)
-      Rcpp::stop("adapt = means: the proposal is a mixture (proposal = mixture(…)), whose components' means move.");
+      ilike::stop("adapt = means: the proposal is a mixture (proposal = mixture(…)), whose components' means move.");
     if (!shape.mixture->density_of_x_alone())
-      Rcpp::stop("adapt = means: the mixture's heuristic is balance (the default), without groups.");
+      ilike::stop("adapt = means: the mixture's heuristic is balance (the default), without groups.");
   }
   if ((adapt == "amis") && (shape.mixture != NULL) && !shape.mixture->density_of_x_alone())
-    Rcpp::stop("adapt = amis: the mixture's heuristic is balance (the default), without groups: every point is reweighted by the "
+    ilike::stop("adapt = amis: the mixture's heuristic is balance (the default), without groups: every point is reweighted by the "
                "proposals' densities, which must be densities of the point alone.");
 
   // (P7, smoothing = pareto(use = adaptation)) the next proposal is fitted
@@ -211,7 +212,7 @@ Rcpp::NumericVector run_iterated_importance_sampling(ImportanceSampler *alg,
       covariance = 0.5*(covariance + covariance.t());
       arma::mat check;
       if (!arma::chol(check, covariance))
-        Rcpp::stop("adapt = amis: the fitted covariance at run " + std::to_string(t + 1) +
+        ilike::stop("adapt = amis: the fitted covariance at run " + std::to_string(t + 1) +
                    " is not positive definite (too few points with weight): use more points.");
       alg->replace_importance_proposal(new GaussianIndependentProposalKernel(shape.variable, arma::colvec(mean.t()), covariance));
     }

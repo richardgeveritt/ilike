@@ -1,4 +1,5 @@
 #include <cmath>
+#include "hooks.h"
 #include <algorithm>
 #include "held_parameter_update.h"
 #include "index.h"
@@ -226,7 +227,7 @@ void HeldParameterUpdate::population_derivatives(Particles &generation, Paramete
   mean_hessian = arma::mat(d, d, arma::fill::zeros);
   for (size_t i = 0; i < n; ++i)
     if (!generation[i]->back().factor_variables)
-      Rcpp::stop(who + ": a particle has no factors.");
+      ilike::stop(who + ": a particle has no factors.");
   // (ML1c) each particle's gradient (and Hessian) evaluated, in parallel when
   // allowed; the weighted sums made afterwards in the particles' order, so
   // that the results do not depend on it
@@ -286,7 +287,7 @@ void HeldParameterUpdate::population_derivatives(Particles &generation, Paramete
       mean_hessian = mean_hessian - h*arma::accu(weights);
   }
   if (!mean_score.is_finite())
-    Rcpp::stop(who + ": the particles' gradient of the log density in " + this->elements[0].variable + " is not finite.");
+    ilike::stop(who + ": the particles' gradient of the log density in " + this->elements[0].variable + " is not finite.");
 }
 
 bool HeldParameterUpdate::score_test(const arma::mat &scores, const arma::colvec &weights)
@@ -453,7 +454,7 @@ void HeldParameterUpdate::removed_derivatives(const Parameters &at, const std::v
   for (const std::string &v : this->variable_names)
   {
     if (!this->removed_prior->gradient_available(v))
-      Rcpp::stop("objective = likelihood: the gradient of the prior of " + v + " is not available, so it cannot be left out of the "
+      ilike::stop("objective = likelihood: the gradient of the prior of " + v + " is not available, so it cannot be left out of the "
                  "gradient (write its prior with distributions whose gradients ilike generates).");
     const arma::mat g = this->removed_prior->distribution_evaluate_gradient(v, at);
     offsets.push_back(offset);
@@ -764,14 +765,14 @@ void HeldParameterUpdate::start(Parameters &schedule_parameters, const Parameter
   {
     const arma::mat* value = start_values.find_vector(name);
     if (value == NULL)
-      Rcpp::stop("no starting value for " + name + " (give it in maximise(…, initial_values = list(list(" + name + " = …))).");
+      ilike::stop("no starting value for " + name + " (give it in maximise(…, initial_values = list(list(" + name + " = …))).");
     schedule_parameters[name] = *value;
   }
   for (const Element &e : this->elements)
   {
     const arma::mat &value = schedule_parameters[e.variable];
     if ((e.row >= value.n_rows) || (e.column >= value.n_cols))
-      Rcpp::stop("the starting value of " + e.variable + " has too few elements for " + e.label + ".");
+      ilike::stop("the starting value of " + e.variable + " has too few elements for " + e.label + ".");
     this->check_start(e, value(e.row, e.column));
   }
   this->shapes.clear();
@@ -786,10 +787,10 @@ void HeldParameterUpdate::start(Parameters &schedule_parameters, const Parameter
     {
       const Mirror &m = this->mirror[j];
       if ((m.kind == 1) && !((theta(j) > m.lower) && (theta(j) < m.upper)))
-        Rcpp::stop("pgd(…, mirror = log_barrier): the starting value of " + this->elements[j].label + " is not inside its bounds (" +
+        ilike::stop("pgd(…, mirror = log_barrier): the starting value of " + this->elements[j].label + " is not inside its bounds (" +
                    std::to_string(m.lower) + ", " + std::to_string(m.upper) + ").");
       if ((m.kind == 2) && !(theta(j) > 0.0))
-        Rcpp::stop("pgd(…, mirror = entropic): the starting value of " + this->elements[j].label + " is not above 0.");
+        ilike::stop("pgd(…, mirror = entropic): the starting value of " + this->elements[j].label + " is not above 0.");
     }
     for (size_t j = 0; j < this->mirror.size(); ++j)
       if (this->mirror[j].kind == 2)
@@ -799,7 +800,7 @@ void HeldParameterUpdate::start(Parameters &schedule_parameters, const Parameter
                (this->elements[last + 1].variable == this->elements[j].variable))
           ++last;
         if (std::abs(arma::accu(theta.subvec(j, last)) - 1.0) > 1e-8)
-          Rcpp::stop("pgd(…, mirror = entropic): the starting value of " + this->elements[j].variable + " does not sum to 1.");
+          ilike::stop("pgd(…, mirror = entropic): the starting value of " + this->elements[j].variable + " does not sum to 1.");
         j = last;
       }
   }
@@ -812,12 +813,12 @@ void HeldParameterUpdate::start(Parameters &schedule_parameters, const Parameter
     {
       const arma::mat* value = transformed.find_vector(name);
       if (value == NULL)
-        Rcpp::stop("pgd: the transform gives no value for " + name + ".");
+        ilike::stop("pgd: the transform gives no value for " + name + ".");
       this->transformed_shapes.emplace_back(value->n_rows, value->n_cols);
     }
     const arma::rowvec z = this->to_transformed(this->current(schedule_parameters));
     if (!z.is_finite())
-      Rcpp::stop("pgd: the starting values are outside the support the transform maps from (e.g. 0 or below for log).");
+      ilike::stop("pgd: the starting values are outside the support the transform maps from (e.g. 0 or below for log).");
   }
   this->step = 0;
   this->path_rows.clear();
@@ -1062,11 +1063,11 @@ void SAEMUpdate::check_start(const Element &e, double value) const
   if (e.family == ConjugateFamily::nig_mean)
     return;
   if ((e.family == ConjugateFamily::dirichlet) && !(value > 0.0))
-    Rcpp::stop("saem: the starting value of " + e.label + " is not above 0 (an element of a probability vector).");
+    ilike::stop("saem: the starting value of " + e.label + " is not above 0 (an element of a probability vector).");
   if ((e.family == ConjugateFamily::nig_variance) && !(value > 0.0))
-    Rcpp::stop("saem: the starting value of " + e.label + " is not above 0 (a variance).");
+    ilike::stop("saem: the starting value of " + e.label + " is not above 0 (a variance).");
   if ((e.family != ConjugateFamily::normal) && !conjugate_inside(e.family, value))
-    Rcpp::stop("saem: the starting value of " + e.label + " is outside its support (a " +
+    ilike::stop("saem: the starting value of " + e.label + " is outside its support (a " +
                std::string(conjugate_family_name(e.family)) + " parameter).");
 }
 
@@ -1144,7 +1145,7 @@ arma::rowvec SAEMUpdate::propose(RandomNumberGenerator &rng, Particles &generati
     });
     for (size_t i = 0; i < n; ++i)
       if (failed[i])
-        Rcpp::stop("saem: a factor could not be changed in place for a trial value (please report this).");
+        ilike::stop("saem: a factor could not be changed in place for a trial value (please report this).");
     double total = 0.0;
     for (size_t i = 0; i < n; ++i)
       total = total + weights(i)*values[i];
@@ -1172,7 +1173,7 @@ arma::rowvec SAEMUpdate::propose(RandomNumberGenerator &rng, Particles &generati
     });
     for (size_t i = 0; i < n; ++i)
       if (failed[i])
-        Rcpp::stop("saem: a factor could not be changed in place for a trial value (please report this).");
+        ilike::stop("saem: a factor could not be changed in place for a trial value (please report this).");
   };
   // the stochastic-approximation average of an element's (or block's) coefficients
   auto average = [&](size_t j, const arma::colvec &fitted) {
@@ -1198,7 +1199,7 @@ arma::rowvec SAEMUpdate::propose(RandomNumberGenerator &rng, Particles &generati
       for (arma::uword k = 0; k < K; ++k)
         p[k] = x(this->elements[j + k].row, this->elements[j + k].column);
       if (std::abs(arma::accu(p) - 1.0) > 1e-8)
-        Rcpp::stop("saem: " + e.variable + " does not sum to 1 (a probability vector).");
+        ilike::stop("saem: " + e.variable + " does not sum to 1 (a probability vector).");
       std::vector<size_t> block;
       for (arma::uword k = 0; k < K; ++k)
         block.push_back(j + k);
@@ -1213,11 +1214,11 @@ arma::rowvec SAEMUpdate::propose(RandomNumberGenerator &rng, Particles &generati
       };
       arma::colvec c = fit_dirichlet_conditional(average_at, p);
       if (!c.is_finite())
-        Rcpp::stop("saem: the mean log density of the particles is not finite near " + e.variable + ".");
+        ilike::stop("saem: the mean log density of the particles is not finite near " + e.variable + ".");
       arma::colvec mode;
       const arma::colvec s = average(j, c);
       if (!dirichlet_mode(s, mode))
-        Rcpp::stop("saem: the averaged log density of " + e.variable + " has no maximum inside the simplex (fitted as "
+        ilike::stop("saem: the averaged log density of " + e.variable + " has no maximum inside the simplex (fitted as "
                    "Dirichlet, an exponent not above 0); its maximum is at the boundary (an element 0).");
       for (arma::uword k = 0; k < K; ++k)
         proposed(j + k) = mode[k];
@@ -1228,7 +1229,7 @@ arma::rowvec SAEMUpdate::propose(RandomNumberGenerator &rng, Particles &generati
     {
       // (ML2b) the normal-inverse-gamma pair: the mean, then its variance
       if ((j + 1 >= this->elements.size()) || (this->elements[j + 1].family != ConjugateFamily::nig_variance))
-        Rcpp::stop("saem: the mean of a normal-inverse-gamma pair has no variance after it.");
+        ilike::stop("saem: the mean of a normal-inverse-gamma pair has no variance after it.");
       const Element &f = this->elements[j + 1];
       arma::mat &y = schedule_parameters[f.variable];
       const double mu0 = x(e.row, e.column), v0 = y(f.row, f.column);
@@ -1243,11 +1244,11 @@ arma::rowvec SAEMUpdate::propose(RandomNumberGenerator &rng, Particles &generati
       };
       arma::colvec coefficients;
       if (!fit_normal_invgamma_conditional(average_at, mu0, v0, coefficients) || !coefficients.is_finite())
-        Rcpp::stop("saem: the mean log density of the particles is not finite near (" + e.label + ", " + f.label + ").");
+        ilike::stop("saem: the mean log density of the particles is not finite near (" + e.label + ", " + f.label + ").");
       const arma::colvec s = average(j, coefficients);
       double mu = 0.0, v = 0.0;
       if (!normal_invgamma_mode(s, mu, v))
-        Rcpp::stop("saem: the averaged log density of (" + e.label + ", " + f.label + ") has no maximum with the variance above 0 "
+        ilike::stop("saem: the averaged log density of (" + e.label + ", " + f.label + ") has no maximum with the variance above 0 "
                    "(fitted as normal-inverse-gamma, coefficients " + std::to_string(s[0]) + ", " + std::to_string(s[1]) + ", " +
                    std::to_string(s[2]) + ", " + std::to_string(s[3]) + ").");
       proposed(j) = mu;
@@ -1269,7 +1270,7 @@ arma::rowvec SAEMUpdate::propose(RandomNumberGenerator &rng, Particles &generati
       double A = 0.0, slope = 0.0;
       int fitted = fit_normal_conditional(average_at, old_value, average_at(old_value), A, slope);
       if (fitted != 0)
-        Rcpp::stop("saem: the mean log density of the particles is not a concave quadratic in " + e.label +
+        ilike::stop("saem: the mean log density of the particles is not a concave quadratic in " + e.label +
                    " (is every factor reading it normal in it?).");
       a = A;
       b = slope - 2.0*A*old_value; // f'(old) = 2 A old + B
@@ -1281,14 +1282,14 @@ arma::rowvec SAEMUpdate::propose(RandomNumberGenerator &rng, Particles &generati
       for (int k = 0; k < 3; ++k)
         f[k] = average_at(v[k]);
       if (!std::isfinite(f[0]) || !std::isfinite(f[1]) || !std::isfinite(f[2]))
-        Rcpp::stop("saem: the mean log density of the particles is not finite near " + e.label + ".");
+        ilike::stop("saem: the mean log density of the particles is not finite near " + e.label + ".");
       conjugate_coefficients(e.family, v, f, a, b);
     }
     arma::colvec fitted = {a, b};
     const arma::colvec s = average(j, fitted);
     double mode = 0.0;
     if (!conjugate_mode(e.family, s[0], s[1], mode))
-      Rcpp::stop("saem: the averaged log density of " + e.label + " has no maximum inside its support (fitted as " +
+      ilike::stop("saem: the averaged log density of " + e.label + " has no maximum inside its support (fitted as " +
                  std::string(conjugate_family_name(e.family)) + ", coefficients " + std::to_string(s[0]) +
                  ", " + std::to_string(s[1]) + "); its maximum may be at the boundary.");
     proposed(j) = mode;
@@ -1364,7 +1365,7 @@ arma::rowvec ScoreUpdate::propose(RandomNumberGenerator &rng, Particles &generat
       score = score - g;
     }
     if (!score.is_finite())
-      Rcpp::stop("pgd: the particles' minibatch gradient of the log density is not finite.");
+      ilike::stop("pgd: the particles' minibatch gradient of the log density is not finite.");
   }
   // (ML1b) with a transform, the step is on z = g(theta): the population's
   // mean score and Hessian carried to z by the chain rule, D score and D H D +
@@ -1383,7 +1384,7 @@ arma::rowvec ScoreUpdate::propose(RandomNumberGenerator &rng, Particles &generat
     arma::mat g = shaped(score), zero = shaped(arma::colvec(d, arma::fill::zeros));
     if (!this->transform->gradient_to_transformed(this->stacked_name, at, g) ||
         !this->transform->gradient_to_transformed(this->stacked_name, at, zero))
-      Rcpp::stop("pgd: this transform does not give gradients on its scale (the built-in log, logit, lower, upper, simplex, cov and corr do).");
+      ilike::stop("pgd: this transform does not give gradients on its scale (the built-in log, logit, lower, upper, simplex, cov and corr do).");
     score = arma::vectorise(g) - arma::vectorise(zero);
     if (this->fisher)
     {
@@ -1391,7 +1392,7 @@ arma::rowvec ScoreUpdate::propose(RandomNumberGenerator &rng, Particles &generat
       arma::colvec model_score = arma::vectorise(arma::mat(scores.t()*weights));
       if (!this->transform->hessian_to_transformed(this->stacked_name, at, model_score, hessian) ||
           !this->transform->hessian_to_transformed(this->stacked_name, at, arma::colvec(d, arma::fill::zeros), jacobian_part))
-        Rcpp::stop("pgd(…, precondition = fisher) on a transformed scale is available for the transforms log, logit, lower and upper "
+        ilike::stop("pgd(…, precondition = fisher) on a transformed scale is available for the transforms log, logit, lower and upper "
                    "(not simplex, cov or corr; use precondition = none there).");
       hessian = hessian - jacobian_part;
     }
@@ -1413,7 +1414,7 @@ arma::rowvec ScoreUpdate::propose(RandomNumberGenerator &rng, Particles &generat
       double largest = restricted.is_finite() ? arma::abs(restricted).max() : 1.0;
       LocalMetric reduced = LocalMetric::from_hessian(restricted, 1e-8*std::max(largest, 1e-300));
       if (!reduced.valid)
-        Rcpp::stop("pgd(…, precondition = fisher): the particles' mean second derivatives in the parameters are not finite.");
+        ilike::stop("pgd(…, precondition = fisher): the particles' mean second derivatives in the parameters are not finite.");
       const arma::colvec s = gamma*(J*reduced.sigma_times(arma::colvec(J.t()*score)));
       du = s % arma::colvec(this->dual_scale(theta).t());
     }
@@ -1421,7 +1422,7 @@ arma::rowvec ScoreUpdate::propose(RandomNumberGenerator &rng, Particles &generat
       du = gamma*score;
     const arma::rowvec proposed = this->from_dual(this->to_dual(theta) + du.t());
     if (!proposed.is_finite())
-      Rcpp::stop("pgd(…, mirror = log_barrier): the step leaves the domain of the map (a bound only on one side: the step in u "
+      ilike::stop("pgd(…, mirror = log_barrier): the step leaves the domain of the map (a bound only on one side: the step in u "
                  "passed 0); a smaller rate is needed.");
     return proposed;
   }
@@ -1434,7 +1435,7 @@ arma::rowvec ScoreUpdate::propose(RandomNumberGenerator &rng, Particles &generat
     double largest = hessian.is_finite() ? arma::abs(hessian).max() : 1.0;
     metric = LocalMetric::from_hessian(hessian, 1e-8*std::max(largest, 1e-300));
     if (!metric.valid)
-      Rcpp::stop("pgd(…, precondition = fisher): the particles' mean second derivatives in the parameters are not finite.");
+      ilike::stop("pgd(…, precondition = fisher): the particles' mean second derivatives in the parameters are not finite.");
     step = gamma*metric.sigma_times(score);
   }
   else

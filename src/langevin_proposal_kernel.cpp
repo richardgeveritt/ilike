@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include "gaussian_noise_proposal_kernel.h" // (TW-S3: stack_gaussian_blocks, sorted_keys)
 #include "move_state.h"
 #include "factor_variables.h"
@@ -183,7 +184,7 @@ arma::colvec LangevinProposalKernel::hierarchical_draw(RandomNumberGenerator &rn
   {
     // (C591) G^-1 = diag(x), Gamma = 1, mirrored at 0
     if (arma::any(x <= 0.0))
-      Rcpp::stop("langevin(..., metric = expanded_mean): " + variable + " must be positive.");
+      ilike::stop("langevin(..., metric = expanded_mean): " + variable + " must be positive.");
     const arma::colvec z = arma::vectorise(rnorm(rng, std::pair<size_t, size_t>(x.n_elem, 1)));
     y = arma::abs(x + (0.5*scale)*(x % gradient + 1.0) + arma::sqrt(scale*x) % z);
   }
@@ -277,7 +278,7 @@ arma::colvec LangevinProposalKernel::density_gradient(const Particle &particle, 
   if (this->spsa.active() && this->spsa.adjusted)
   {
     if (!has_zeroth_order_directions(this, variable))
-      Rcpp::stop("ilike::langevin: the density of a proposal with a zeroth-order gradient needs the directions its move drew "
+      ilike::stop("ilike::langevin: the density of a proposal with a zeroth-order gradient needs the directions its move drew "
                  "(it is available in metropolis_hastings moves only).");
     const ZerothOrderDirections &kept = zeroth_order_directions(this, variable);
     const arma::colvec z = particle.get_transformed_parameters(this).get_colvec(variable);
@@ -525,7 +526,7 @@ Parameters LangevinProposalKernel::subsample_simulate(RandomNumberGenerator &rng
                                                       const Particle &particle) const
 {
   
-  Rcpp::stop("LangevinProposalKernel::subsample_simulate - not written yet.");
+  ilike::stop("LangevinProposalKernel::subsample_simulate - not written yet.");
   
   GradientEstimatorOutput* gradient_estimator_output = particle.get_gradient_estimator_output(this);
   
@@ -558,7 +559,7 @@ Parameters LangevinProposalKernel::subsample_simulate(RandomNumberGenerator &rng
                                                       const Particle &particle) const
 {
   
-  Rcpp::stop("LangevinProposalKernel::subsample_simulate - not written yet.");
+  ilike::stop("LangevinProposalKernel::subsample_simulate - not written yet.");
   
   GradientEstimatorOutput* gradient_estimator_output = particle.get_gradient_estimator_output(this);
   
@@ -581,14 +582,14 @@ arma::mat LangevinProposalKernel::specific_gradient_of_log(const std::string &va
                                                            const Particle &proposed_particle,
                                                            const Particle &old_particle)
 {
-  Rcpp::stop("LangevinProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("LangevinProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 arma::mat LangevinProposalKernel::specific_subsample_gradient_of_log(const std::string &variable,
                                                                      const Particle &proposed_particle,
                                                                      const Particle &old_particle)
 {
-  Rcpp::stop("LangevinProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("LangevinProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 void LangevinProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)
@@ -711,7 +712,7 @@ double LangevinProposalKernel::spsa_objective_at(const Particle &particle, const
   Particle at = this->proposed_from(particle, moved, NULL);
   const double value = at.evaluate_likelihoods((index != NULL) ? index : this->index.get());
   if (!std::isfinite(value))
-    Rcpp::stop("spsa/zeroth_order: the objective is not finite at a perturbed point (a smaller c or mu, or a transform, keeps the points in the support).");
+    ilike::stop("spsa/zeroth_order: the objective is not finite at a perturbed point (a smaller c or mu, or a transform, keeps the points in the support).");
   return value;
 }
 

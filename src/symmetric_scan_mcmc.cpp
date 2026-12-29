@@ -1,4 +1,5 @@
 #include "symmetric_scan_mcmc.h"
+#include "hooks.h"
 #include "deterministic_scan_standard_mcmc_output.h"
 #include "particle.h"
 
@@ -31,7 +32,7 @@ void SymmetricScanMCMC::link(const std::vector<const MCMC*> &moves_in)
 {
   for (const MCMC* m : moves_in)
     if (m == NULL)
-      Rcpp::stop("SymmetricScanMCMC::link: a move of the kernel is missing.");
+      ilike::stop("SymmetricScanMCMC::link: a move of the kernel is missing.");
   this->linked_moves = moves_in;
 }
 
@@ -159,7 +160,7 @@ void SymmetricScanMCMC::move_in_place_reversed(RandomNumberGenerator &rng, Parti
 
 Particle SymmetricScanMCMC::subsample_move(RandomNumberGenerator &rng, const Particle &particle) const
 {
-  Rcpp::stop("A symmetric scan of moves (the kernel of an annealed path) is not available with subsampling.");
+  ilike::stop("A symmetric scan of moves (the kernel of an annealed path) is not available with subsampling.");
 }
 
 StandardMCMCOutput* SymmetricScanMCMC::initialise_mcmc_output() const

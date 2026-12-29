@@ -1,4 +1,5 @@
 #include <iterator>
+#include "hooks.h"
 #include "custom_distribution_factor.h"
 
 namespace ilike
@@ -86,7 +87,7 @@ arma::mat CustomDistributionFactor::distribution_evaluate_gradient(const std::st
   }
   else
   {
-    Rcpp::stop("CustomDistributionFactor::distribution_evaluate_gradient - gradient not set.");
+    ilike::stop("CustomDistributionFactor::distribution_evaluate_gradient - gradient not set.");
   }
 }
 }

@@ -1,4 +1,5 @@
 #include "kalman_filter.h"
+#include "hooks.h"
 #include "caller_tempering.h"
 #include "kalman_filter_output.h"
 #include "kalman_updater.h"
@@ -50,7 +51,7 @@ KalmanFilter::KalmanFilter(Data* data_in,
     else
     {
       if (this->state_name != (*i)->get_state_variable())
-        Rcpp::stop("KalmanFilter - state variables in all Kalman updaters must be the same.");
+        ilike::stop("KalmanFilter - state variables in all Kalman updaters must be the same.");
     }
   }
   
@@ -197,7 +198,7 @@ KalmanFilterOutput* KalmanFilter::kalman_filter_initialise()
 void KalmanFilter::evaluate(KalmanFilterOutput* current_state)
 {
   if (!this->last_index_is_fixed)
-    Rcpp::stop("KalmanFilter::evaluate - need to read in a parameter to determine last measurement index.");
+    ilike::stop("KalmanFilter::evaluate - need to read in a parameter to determine last measurement index.");
   this->current_index = this->first_index;
   this->current_time = this->initial_time;
   this->run_steps(current_state, Parameters());
@@ -205,14 +206,14 @@ void KalmanFilter::evaluate(KalmanFilterOutput* current_state)
 
 void KalmanFilter::subsample_evaluate(KalmanFilterOutput* current_state)
 {
-  Rcpp::stop("KalmanFilter::subsample_evaluate - not written.");
+  ilike::stop("KalmanFilter::subsample_evaluate - not written.");
   
 }
 
 void KalmanFilter::subsample_evaluate(KalmanFilterOutput* current_state,
                                       const Parameters &conditioned_on_parameters)
 {
-  Rcpp::stop("KalmanFilter::subsample_evaluate - not written.");
+  ilike::stop("KalmanFilter::subsample_evaluate - not written.");
 }
 
 KalmanFilterOutput* KalmanFilter::run(const Parameters &conditioned_on_parameters)
@@ -252,7 +253,7 @@ void KalmanFilter::evaluate(KalmanFilterOutput* current_state,
     this->current_index = this->first_index;
     this->last_index = size_t(conditioned_on_parameters[this->index_name][0]);
     if (this->first_index>this->last_index)
-      Rcpp::stop("KalmanFilter::evaluate - last index from parameters is before the current state of the filter.");
+      ilike::stop("KalmanFilter::evaluate - last index from parameters is before the current state of the filter.");
     this->current_time = this->current_time + this->update_time_step; // (continues from the last run's last step)
   }
   else
@@ -403,12 +404,12 @@ void KalmanFilter::kf_step(KalmanFilterOutput* current_state,
 void KalmanFilter::set_steady_state_tolerance(double tolerance)
 {
   if (!(tolerance >= 0.0))
-    Rcpp::stop("kf: steady_state must be a tolerance of 0 or more.");
+    ilike::stop("kf: steady_state must be a tolerance of 0 or more.");
   this->steady_state_tolerance = tolerance;
   if (tolerance > 0.0)
   {
     if (!this->steady_state_possible())
-      Rcpp::stop("kf: steady_state is available for linear-Gaussian transition and data models only.");
+      ilike::stop("kf: steady_state is available for linear-Gaussian transition and data models only.");
     this->predictor->track_matrix_changes();
     for (auto i=this->updaters.begin(); i!=this->updaters.end(); ++i)
       (*i)->track_matrix_changes();
@@ -505,7 +506,7 @@ double KalmanFilter::follow_trial_value(KalmanFilterOutput* current_state,
       return value + ((r > 0.0) ? r : 1.0)*(trial.log_likelihood - value);
     }
     default:
-      Rcpp::stop(caller_trial_too_far_message());
+      ilike::stop(caller_trial_too_far_message());
   }
   return value;
 }
@@ -573,9 +574,9 @@ void KalmanFilter::set_nested_output()
 void KalmanFilter::restore_following(KalmanFilterOutput* current_state, size_t committed)
 {
   if (!this->follows_caller_target)
-    Rcpp::stop("continue_SMC: a Kalman filter is continued only when the SMC's data sequence takes in its observations.");
+    ilike::stop("continue_SMC: a Kalman filter is continued only when the SMC's data sequence takes in its observations.");
   if ((committed == 0) || (committed > this->observations()))
-    Rcpp::stop("continue_SMC: the stored run took in " + std::to_string(committed) + " of the filter's observations, and the filter now has " +
+    ilike::stop("continue_SMC: the stored run took in " + std::to_string(committed) + " of the filter's observations, and the filter now has " +
                std::to_string(this->observations()) + ".");
   current_state->caught_up = false;
   if (committed > this->followed_steps)
@@ -587,7 +588,7 @@ void KalmanFilter::restore_following(KalmanFilterOutput* current_state, size_t c
 {
   this->restore_following(current_state, committed);
   if ((mean.n_elem != this->prior_mean.n_elem) || (covariance.n_rows != mean.n_elem) || (covariance.n_cols != mean.n_elem))
-    Rcpp::stop("continue_SMC: the stored Kalman filter's state has " + std::to_string(mean.n_elem) + " numbers, and the filter's has " +
+    ilike::stop("continue_SMC: the stored Kalman filter's state has " + std::to_string(mean.n_elem) + " numbers, and the filter's has " +
                std::to_string(this->prior_mean.n_elem) + ".");
   // (as follow_commit leaves an output: the posterior after the committed
   // observations, from which the next step predicts)

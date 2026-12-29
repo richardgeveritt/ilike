@@ -1,4 +1,5 @@
 #include <cmath>
+#include "hooks.h"
 #include "zero_target.h"
 #include "annealed_latent_step.h"
 #include "estimate_replay.h"
@@ -19,7 +20,7 @@ AnnealedLatentStep::AnnealedLatentStep(size_t bridges_in, SMCPath* path_in, Inde
   : annealing(bridges_in, path_in, state_index_in, kernel_in)
 {
   if ((bridges_in > 0) && (path_in == NULL))
-    Rcpp::stop("annealed(…): the path's SMC was not built.");
+    ilike::stop("annealed(…): the path's SMC was not built.");
 }
 
 AnnealedLatentStep::AnnealedLatentStep(const AnnealedLatentStep &another)
@@ -38,7 +39,7 @@ RatioStep* AnnealedLatentStep::duplicate() const
 
 double AnnealedLatentStep::draw(RandomNumberGenerator &rng, const Parameters &from, const Parameters &to) const
 {
-  Rcpp::stop("AnnealedLatentStep::draw: an annealed move's step changes the state (draw_state).");
+  ilike::stop("AnnealedLatentStep::draw: an annealed move's step changes the state (draw_state).");
 }
 
 void AnnealedLatentStep::link_kernel(const std::vector<const MCMC*> &cycle)

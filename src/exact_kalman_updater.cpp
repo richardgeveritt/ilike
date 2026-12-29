@@ -1,4 +1,5 @@
 #include "exact_kalman_updater.h"
+#include "hooks.h"
 #include "utils.h"
 #include "kalman_filter_output.h"
 
@@ -134,7 +135,7 @@ void ExactKalmanUpdater::update(KalmanFilterOutput* current_state,
   {
     double s = arma::dot(this->G, H) + this->measurement_noise(0, 0);
     if (!(s > 0.0))
-      Rcpp::stop("kf: the variance of the predicted measurement of '" + this->measurement_variable +
+      ilike::stop("kf: the variance of the predicted measurement of '" + this->measurement_variable +
                  "' is not positive (check the data model's covariance).");
     double l = std::sqrt(s);
     this->W = this->G/l;
@@ -147,7 +148,7 @@ void ExactKalmanUpdater::update(KalmanFilterOutput* current_state,
     this->S = this->G*H.t() + this->measurement_noise;
     symmetrise_in_place(this->S);
     if (!arma::chol(this->L, this->S, "lower"))
-      Rcpp::stop("kf: the covariance of the predicted measurement of '" + this->measurement_variable +
+      ilike::stop("kf: the covariance of the predicted measurement of '" + this->measurement_variable +
                  "' is not positive definite (check the data model's covariance).");
     arma::solve(this->W, arma::trimatl(this->L), this->G);
     arma::solve(this->z, arma::trimatl(this->L), this->innovation);
@@ -188,7 +189,7 @@ double ExactKalmanUpdater::update_one_component_at_a_time(const arma::colvec &pr
     this->g = H.row(j)*this->new_covariance;
     double s = arma::dot(this->g, H.row(j)) + this->measurement_noise(j, j);
     if (!(s > 0.0))
-      Rcpp::stop("kf: the variance of component " + std::to_string(j + 1) + " of the predicted measurement of '" +
+      ilike::stop("kf: the variance of component " + std::to_string(j + 1) + " of the predicted measurement of '" +
                  this->measurement_variable + "' is not positive (check the data model's covariance).");
     double v = current_measurement(j) - arma::dot(H.row(j), this->new_mean);
     double v_over_s = v/s;
@@ -244,7 +245,7 @@ arma::mat ExactKalmanUpdater::placed(const arma::mat &H) const
   for (const auto &b : this->state_blocks)
     columns += b.second;
   if (H.n_cols != columns)
-    Rcpp::stop("kf: the matrix of the measurement of " + this->measurement_variable + " has " + std::to_string(H.n_cols) +
+    ilike::stop("kf: the matrix of the measurement of " + this->measurement_variable + " has " + std::to_string(H.n_cols) +
                " columns; the variables of its state have " + std::to_string(columns) + " elements.");
   arma::mat output(H.n_rows, this->stacked_dimension, arma::fill::zeros);
   size_t column = 0;
@@ -267,7 +268,7 @@ void ExactKalmanUpdater::freeze_gain(const arma::mat &entering_covariance)
   arma::mat S = G*H.t() + this->measurement_noise;
   symmetrise_in_place(S);
   if (!arma::chol(this->frozen_L, S, "lower"))
-    Rcpp::stop("kf: the covariance of the predicted measurement of '" + this->measurement_variable +
+    ilike::stop("kf: the covariance of the predicted measurement of '" + this->measurement_variable +
                "' is not positive definite (check the data model's covariance).");
   arma::mat W = arma::solve(arma::trimatl(this->frozen_L), G);
   this->frozen_gain = arma::solve(arma::trimatu(this->frozen_L.t()), W).t();

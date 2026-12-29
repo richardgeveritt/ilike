@@ -1,4 +1,5 @@
 #include "slice_mcmc.h"
+#include "hooks.h"
 #include "slice_point_proposal_kernel.h"
 #include "elliptical_point_proposal_kernel.h"
 #include "distributions.h"
@@ -231,7 +232,7 @@ void SliceMCMC::adaptive_move_in_place(RandomNumberGenerator &rng,
 Particle SliceMCMC::subsample_move(RandomNumberGenerator &rng,
                                    const Particle &particle) const
 {
-  Rcpp::stop("slice with subsampling is not available.");
+  ilike::stop("slice with subsampling is not available.");
 }
 
 }

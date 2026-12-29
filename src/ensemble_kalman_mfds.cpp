@@ -1,4 +1,5 @@
 #include <numeric>
+#include "hooks.h"
 #include "ensemble_kalman_mfds.h"
 #include "ensemble_kalman_output.h"
 #include "cess_smc_criterion.h"
@@ -63,7 +64,7 @@ EnsembleKalmanMFDS::EnsembleKalmanMFDS(RandomNumberGenerator* rng_in,
   this->delta_t = delta_t_in;
   this->number_of_iterations = number_of_iterations_in;
   if (initial_points_in.size()==0)
-    Rcpp::stop("EnsembleKalmanMFDS::EnsembleKalmanMFDS - must have at least one initial point.");
+    ilike::stop("EnsembleKalmanMFDS::EnsembleKalmanMFDS - must have at least one initial point.");
   
   this->proposal.reset();
   
@@ -158,7 +159,7 @@ EnsembleKalmanMFDS::EnsembleKalmanMFDS(RandomNumberGenerator* rng_in,
     // noise covariance known: one Gaussian measurement of [data; parameters],
     // so the noise is not estimated from the ensemble
     if (known_measurement_in==NULL)
-      Rcpp::stop("EnsembleKalmanMFDS::EnsembleKalmanMFDS - known noise needs the measurement function.");
+      ilike::stop("EnsembleKalmanMFDS::EnsembleKalmanMFDS - known noise needs the measurement function.");
     this->noise_known = true;
     std::vector<std::string> variables = measurement_variables_in;
     std::vector<arma::mat> covariances = known_noise_in;
@@ -180,7 +181,7 @@ EnsembleKalmanMFDS::EnsembleKalmanMFDS(RandomNumberGenerator* rng_in,
   }
   else
   {
-    Rcpp::stop("EnsembleKalmanMFDS::EnsembleKalmanMFDS - invalid option for sequential_update; must be 0, 1, 2 or 3.");
+    ilike::stop("EnsembleKalmanMFDS::EnsembleKalmanMFDS - invalid option for sequential_update; must be 0, 1, 2 or 3.");
   }
   
   this->index.reset(new VectorIndex(indices));
@@ -237,7 +238,7 @@ EnsembleKalmanMFDS::EnsembleKalmanMFDS(RandomNumberGenerator* rng_in,
   this->number_of_iterations = number_of_iterations_in;
   
   if (initial_points_in.size()==0)
-    Rcpp::stop("EnsembleKalmanMFDS::EnsembleKalmanMFDS - must have at least one initial point.");
+    ilike::stop("EnsembleKalmanMFDS::EnsembleKalmanMFDS - must have at least one initial point.");
   
   this->proposal.reset();
   
@@ -267,7 +268,7 @@ EnsembleKalmanMFDS::EnsembleKalmanMFDS(RandomNumberGenerator* rng_in,
   
   // Without the prior in the observation this is not the MFDS method of
   // Huang et al. (the fixed point would not be the posterior); not used.
-  Rcpp::stop("EnsembleKalmanMFDS: this constructor (no prior in the augmented observation) is not available; use the one with prior means and covariances.");
+  ilike::stop("EnsembleKalmanMFDS: this constructor (no prior in the augmented observation) is not available; use the one with prior means and covariances.");
   
   // (C2070) one worker; with parallel_in (and more members than
   // grain_size_in) the members' own work runs in chunks of grain_size_in
@@ -318,7 +319,7 @@ EnsembleKalmanMFDS::EnsembleKalmanMFDS(RandomNumberGenerator* rng_in,
   this->number_of_iterations = number_of_iterations_in;
   
   if (initial_points_in.size()==0)
-    Rcpp::stop("EnsembleKalmanMFDS::EnsembleKalmanMFDS - must have at least one initial point.");
+    ilike::stop("EnsembleKalmanMFDS::EnsembleKalmanMFDS - must have at least one initial point.");
   
   this->proposal.reset();
   
@@ -347,7 +348,7 @@ EnsembleKalmanMFDS::EnsembleKalmanMFDS(RandomNumberGenerator* rng_in,
   
   // Without the prior in the observation this is not the MFDS method of
   // Huang et al. (the fixed point would not be the posterior); not used.
-  Rcpp::stop("EnsembleKalmanMFDS: this constructor (no prior in the augmented observation) is not available; use the one with prior means and covariances.");
+  ilike::stop("EnsembleKalmanMFDS: this constructor (no prior in the augmented observation) is not available; use the one with prior means and covariances.");
   
   // (C2070) one worker; with parallel_in (and more members than
   // grain_size_in) the members' own work runs in chunks of grain_size_in
@@ -519,7 +520,7 @@ void EnsembleKalmanMFDS::check_ensemble_size(const Ensemble &ensemble) const
   if (this->noise_known)
   {
     if (J <= d)
-      Rcpp::stop("MFDS: " + members + " are too few: more than " + std::to_string(d) + " are needed (" + sizes + ").");
+      ilike::stop("MFDS: " + members + " are too few: more than " + std::to_string(d) + " are needed (" + sizes + ").");
     if ((J < 5*d) && (dynamic_cast<const StochasticEnsembleShifter*>(this->ensemble_shifter.get()) != NULL))
       inform_once("MFDS: " + members + " are few for " + sizes + ", and the posterior is likely to be too narrow. Use at least " +
                   std::to_string(5*d) + ", or shifter = adjustment().");
@@ -535,7 +536,7 @@ void EnsembleKalmanMFDS::check_ensemble_size(const Ensemble &ensemble) const
     const arma::uvec without = arma::find(arma::colvec(this->kernel_noise.diag()) == 0.0);
     const size_t least = d + std::max(size_t(1), size_t(without.n_elem));
     if (J <= least)
-      Rcpp::stop("MFDS: " + members + " are too few: more than " + std::to_string(least) + " are needed (" + sizes +
+      ilike::stop("MFDS: " + members + " are too few: more than " + std::to_string(least) + " are needed (" + sizes +
                  (without.n_elem > 0 ? ", and " + std::to_string(without.n_elem) + " data values without an ABC kernel" : std::string("")) + ").");
     const arma::mat X = ensemble.packed_members.each_row() - arma::mean(ensemble.packed_members, 0);
     arma::mat Y = ensemble.packed_measurement_states[0].head_cols(n);
@@ -546,7 +547,7 @@ void EnsembleKalmanMFDS::check_ensemble_size(const Ensemble &ensemble) const
     estimated = arma::trace(shares*shares);
   }
   else if (J <= d + n)
-    Rcpp::stop("MFDS: " + members + " are too few: with the noise covariance estimated from the ensemble, more than " +
+    ilike::stop("MFDS: " + members + " are too few: with the noise covariance estimated from the ensemble, more than " +
                std::to_string(d + n) + " are needed (" + sizes + " + " + data + "). Use more members, fewer summaries of the data, or "
                "noise = known if the data are Gaussian with a known covariance.");
   const double lost = double(d) + 1.0 + (2.0 - this->delta_t)*estimated;

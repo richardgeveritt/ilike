@@ -1,4 +1,5 @@
 #include "fitted_surrogate_estimator.h"
+#include "hooks.h"
 #include "likelihood_estimator_output.h"
 #include "distributions.h"
 
@@ -47,7 +48,7 @@ FittedSurrogateEstimator::FittedSurrogateEstimator(RandomNumberGenerator* rng_in
 :LikelihoodEstimator(rng_in, seed_in, data_in, Parameters(), false)
 {
   if (variables_in.empty())
-    Rcpp::stop("fitted(lik, variables = [...]): the variables the surrogate is a quadratic in.");
+    ilike::stop("fitted(lik, variables = [...]): the variables the surrogate is a quadratic in.");
   this->target_factor = target_factor_in;
   this->variables = variables_in;
   this->coefficients = std::make_shared<arma::colvec>();
@@ -100,7 +101,7 @@ arma::colvec FittedSurrogateEstimator::features(const Parameters &parameters) co
   {
     const arma::mat* value = parameters.find_vector(name);
     if (value == NULL)
-      Rcpp::stop("fitted(…, variables = [...]): " + name + " is not a numeric parameter of the model.");
+      ilike::stop("fitted(…, variables = [...]): " + name + " is not a numeric parameter of the model.");
     x.insert(x.end(), value->begin(), value->end());
   }
   const size_t d = x.size();
@@ -121,7 +122,7 @@ double FittedSurrogateEstimator::value(const Parameters &parameters) const
     return 0.0;
   const arma::colvec f = this->features(parameters);
   if (f.n_elem != this->coefficients->n_elem)
-    Rcpp::stop("fitted(…): the variables changed size since the fit.");
+    ilike::stop("fitted(…): the variables changed size since the fit.");
   return arma::dot(f, *this->coefficients);
 }
 
@@ -129,7 +130,7 @@ arma::mat FittedSurrogateEstimator::gradient(const std::string &variable, const 
 {
   const arma::mat* own = parameters.find_vector(variable);
   if (own == NULL)
-    Rcpp::stop("fitted(…): no gradient in " + variable + ".");
+    ilike::stop("fitted(…): no gradient in " + variable + ".");
   arma::mat result(own->n_rows, own->n_cols, arma::fill::zeros);
   if (!this->fitted())
     return result;

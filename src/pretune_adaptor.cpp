@@ -1,4 +1,5 @@
 #include "pretune_adaptor.h"
+#include "hooks.h"
 #include "hmc_proposal_kernel.h"
 #include "particle.h"
 
@@ -98,7 +99,7 @@ void PretuneAdaptor::trial_moves(RandomNumberGenerator &rng, size_t N, const std
 {
   const HMCProposalKernel* kernel = dynamic_cast<const HMCProposalKernel*>(this->proposal);
   if (kernel == NULL)
-    Rcpp::stop("pretune tunes ilike::hmc (in metropolis_hastings).");
+    ilike::stop("pretune tunes ilike::hmc (in metropolis_hastings).");
   arma::colvec eps(N), steps(N), energy(N), scores_trial(N);
   double trial_values[2];
   ParticleTuning trial;

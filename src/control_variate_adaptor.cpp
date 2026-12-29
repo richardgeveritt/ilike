@@ -1,4 +1,5 @@
 #include "control_variate_adaptor.h"
+#include "hooks.h"
 #include "subsampled_gradient.h"
 #include "proposal_kernel.h"
 #include "factor_variables.h"
@@ -32,18 +33,18 @@ void ControlVariateAdaptor::adapt(const AdaptationStep &step)
   // (C535) any kernel that subsamples: Langevin's, or a PDMP move's
   SubsamplingKernel* kernel = dynamic_cast<SubsamplingKernel*>(this->proposal);
   if (kernel == NULL)
-    Rcpp::stop("ilike::control_variate goes with a kernel that subsamples (langevin, adaptive_langevin, zig_zag or bps with subsample = m).");
+    ilike::stop("ilike::control_variate goes with a kernel that subsamples (langevin, adaptive_langevin, zig_zag or bps with subsample = m).");
   const size_t m = kernel->get_subsample();
   if (m == 0)
-    Rcpp::stop("ilike::control_variate goes with subsample = m (control variates centre a minibatch estimate of the gradient).");
+    ilike::stop("ilike::control_variate goes with subsample = m (control variates centre a minibatch estimate of the gradient).");
   if (step.current->factor_variables == NULL)
-    Rcpp::stop("ilike::control_variate needs the model's factors.");
+    ilike::stop("ilike::control_variate needs the model's factors.");
   // (V) centre = start: at the first step, the state before it (the chain's
   // start); no warm-up
   if (this->at_start)
   {
     if (this->has_until())
-      Rcpp::stop("ilike::control_variate(centre = start) centres at the chain's starting point, with no warm-up: until does not apply.");
+      ilike::stop("ilike::control_variate(centre = start) centres at the chain's starting point, with no warm-up: until does not apply.");
     this->first_iteration = !this->centred;
     if (this->centred)
       return;
@@ -54,7 +55,7 @@ void ControlVariateAdaptor::adapt(const AdaptationStep &step)
   }
   const size_t warm_up = this->warm_up_length();
   if (warm_up == 0)
-    Rcpp::stop("ilike::control_variate needs until = iterations(n): the centre is learnt over the first n iterations (or centre = start: the chain's starting point).");
+    ilike::stop("ilike::control_variate needs until = iterations(n): the centre is learnt over the first n iterations (or centre = start: the chain's starting point).");
   this->seen = this->seen + 1;
   const std::vector<std::string> variables = kernel->moved_variables();
   // the moved variables over the second half of the warm-up

@@ -1,4 +1,5 @@
 #include "plate_likelihood_estimator.h" // (tempering_permutation)
+#include "hooks.h"
 #include "density_likelihood_estimator.h"
 #include "gaussian_density_estimator.h"
 #include "density_likelihood_estimator_output.h"
@@ -53,7 +54,7 @@ DensityLikelihoodEstimator::DensityLikelihoodEstimator(RandomNumberGenerator* rn
   // (there is no parallel worker for these estimators: parallel = true left
   // the worker unset, and the first simulation crashed R)
   if (parallel_in==TRUE)
-    Rcpp::stop("parallel = true is not available for sl(…) or the scoring rules (energy_score, kernel_score, mmd): their simulations "
+    ilike::stop("parallel = true is not available for sl(…) or the scoring rules (energy_score, kernel_score, mmd): their simulations "
                "run one after another. Leave it out.");
   this->the_worker.reset(new SequentialDensityLikelihoodEstimatorWorker(this));
 }
@@ -249,11 +250,11 @@ double DensityLikelihoodEstimator::predictive_loss(const std::vector<Parameters>
 {
   const ScoringRuleDensityEstimator* rule = dynamic_cast<const ScoringRuleDensityEstimator*>(this->density_estimator.get());
   if (rule == NULL)
-    Rcpp::stop("a predictive score is for a factor with a scoring rule (energy_score, kernel_score or mmd).");
+    ilike::stop("a predictive score is for a factor with a scoring rule (energy_score, kernel_score or mmd).");
   if (particles.size() != normalised_log_weights.n_elem)
-    Rcpp::stop("a predictive score: one weight per particle is needed.");
+    ilike::stop("a predictive score: one weight per particle is needed.");
   if (points_per_particle < 1)
-    Rcpp::stop("a predictive score: at least one simulation per particle is needed.");
+    ilike::stop("a predictive score: at least one simulation per particle is needed.");
   // (generalised-bayes.md GB-19 S3b2) with covariates the simulations are
   // whole data sets at the test data's covariates, by a copy of the
   // simulator given the test data
@@ -352,10 +353,10 @@ void DensityLikelihoodEstimator::set_data_tempering(const std::string &variable_
 {
   ScoringRuleDensityEstimator* rule = dynamic_cast<ScoringRuleDensityEstimator*>(this->density_estimator.get());
   if (rule == NULL)
-    Rcpp::stop("data tempering takes in the observations of a scoring rule (sbi(energy_score | kernel_score | mmd(…), …)), not "
+    ilike::stop("data tempering takes in the observations of a scoring rule (sbi(energy_score | kernel_score | mmd(…), …)), not "
                "those of another simulation-based likelihood.");
   if (this->block_poisson)
-    Rcpp::stop("data tempering of a debiased scoring rule (debias = block_poisson(…)) is not available.");
+    ilike::stop("data tempering of a debiased scoring rule (debias = block_poisson(…)) is not available.");
   // (GB11) a rule that is not prequential takes in its observations in a
   // random order (the same permutation as a plate's, from the seed) or as given
   // (GB4-M) a rule scored row by row too: each term conditions on observed
@@ -408,9 +409,9 @@ void DensityLikelihoodEstimator::set_block_poisson(size_t blocks_in, double mean
   // covariates is debiased as any other: each estimate of the loss is the sum
   // of the rows' losses from a fresh batch of whole data sets
   if ((rule == NULL) || (rule->is_prequential() && !rule->has_covariate_rows()))
-    Rcpp::stop("debias = block_poisson(…) is for a scoring rule (energy_score, kernel_score or mmd) that is not prequential.");
+    ilike::stop("debias = block_poisson(…) is for a scoring rule (energy_score, kernel_score or mmd) that is not prequential.");
   if ((blocks_in < 1) || !(mean_in > 0.0) || (pilots_in < 1))
-    Rcpp::stop("debias = block_poisson(blocks, mean, pilots): blocks >= 1, mean > 0 and pilots >= 1.");
+    ilike::stop("debias = block_poisson(blocks, mean, pilots): blocks >= 1, mean > 0 and pilots >= 1.");
   this->block_poisson = true;
   this->block_poisson_blocks = blocks_in;
   this->block_poisson_mean = mean_in;

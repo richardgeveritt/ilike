@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include "jump_factors.h"
 #include "likelihood_estimator.h"
 #include "likelihood_estimator_output.h"
@@ -121,7 +122,7 @@ JumpOwnFactor::JumpOwnFactor(const std::vector<LikelihoodEstimator*> &inner_in, 
   for (LikelihoodEstimator* e : inner_in)
   {
     if (e->value_is_estimated())
-      Rcpp::stop("sequence = models(…): the factors the transform changes must be exact (estimated factors are not written yet).");
+      ilike::stop("sequence = models(…): the factors the transform changes must be exact (estimated factors are not written yet).");
     this->inner.emplace_back(e);
   }
 }
@@ -178,7 +179,7 @@ double JumpOwnFactor::likelihood_evaluate(const Parameters &input) const
 arma::mat JumpOwnFactor::likelihood_evaluate_gradient(const std::string &variable, const Parameters &input) const
 {
   if (prefixed(variable))
-    Rcpp::stop("sequence = models(…): the gradient with respect to " + variable + ", which the moves do not change.");
+    ilike::stop("sequence = models(…): the gradient with respect to " + variable + ", which the moves do not change.");
   Parameters model = jump_model_parameters(input);
   this->make_inner_outputs(model);
   arma::mat gradient;
@@ -229,7 +230,7 @@ double ReverseAuxiliaryFactor::likelihood_evaluate(const Parameters &input) cons
 arma::mat ReverseAuxiliaryFactor::likelihood_evaluate_gradient(const std::string &variable, const Parameters &input) const
 {
   if (prefixed(variable))
-    Rcpp::stop("Annealed reversible jump: the gradient with respect to " + variable + ", which the kernel does not move.");
+    ilike::stop("Annealed reversible jump: the gradient with respect to " + variable + ", which the kernel does not move.");
   return this->functions->log_density_gradient(variable, jump_reverse_parameters(input));
 }
 
@@ -245,7 +246,7 @@ MappedBackFactor::MappedBackFactor(InvolutionFunctions* functions_in, const std:
   for (LikelihoodEstimator* e : inner_in)
     this->inner.emplace_back(e);
   if (this->inner_factors.size() != this->inner.size())
-    Rcpp::stop("Annealed reversible jump: the mapped-back factor needs the number of each of its factors.");
+    ilike::stop("Annealed reversible jump: the mapped-back factor needs the number of each of its factors.");
 }
 
 // (a copy has no templates: they are given for one run of a path)
@@ -286,7 +287,7 @@ void MappedBackFactor::at_image(const Parameters &input, Parameters &reverse, Pa
   {
     const arma::mat* value = static_cast<const Parameters&>(image).find_vector(v);
     if (value == NULL)
-      Rcpp::stop("Annealed reversible jump: the map does not return " + v + ".");
+      ilike::stop("Annealed reversible jump: the map does not return " + v + ".");
     mapped[v] = *value;
   }
   mapped[this->indicator] = static_cast<const Parameters&>(reverse)[to_name];
@@ -329,10 +330,10 @@ void MappedBackFactor::set_templates(const Particle* other, const std::string &w
       continue;
     const size_t f = this->inner_factors[j];
     if (outputs == NULL)
-      Rcpp::stop(who + ": the model's factors are needed as a list of outputs.");
+      ilike::stop(who + ": the model's factors are needed as a list of outputs.");
     const LikelihoodEstimatorOutput* original = estimate_of(outputs->get_output(f));
     if (original == NULL)
-      Rcpp::stop(who + ": factor " + std::to_string(f + 1) + " has no estimate to carry into the path.");
+      ilike::stop(who + ": factor " + std::to_string(f + 1) + " has no estimate to carry into the path.");
     // (the stream checked once, where the estimate enters the path: drawn
     // again from its seed at other's point, it must give other's value)
     LikelihoodEstimatorOutput* replayed = replay_estimate(estimator_of(this->inner[j].get()), other->parameters, *original, who, f);
@@ -367,7 +368,7 @@ void MappedBackFactor::redraw_from_records(const Parameters &input, const Parame
     const size_t f = this->inner_factors[j];
     const arma::mat* record = input.find_vector(tsmc_seed_name(f));
     if (record == NULL)
-      Rcpp::stop("The bridges of a jump: factor " + std::to_string(f + 1) + " is an estimate, and the random numbers of the "
+      ilike::stop("The bridges of a jump: factor " + std::to_string(f + 1) + " is an estimate, and the random numbers of the "
                  "other model's estimate are not known here (its estimate would be drawn once and kept).");
     this->inner_outputs[j].reset(redraw_from_record(estimator_of(this->inner[j].get()), mapped, arma::vectorise(*record),
                                                     "sequence = models(…)", f));
@@ -398,7 +399,7 @@ void MappedBackFactor::redraw_estimates(const Parameters &mapped) const
 void MappedBackFactor::set_marginal(bool marginal_in)
 {
   if (marginal_in && this->functions->route_name().empty())
-    Rcpp::stop("sequence = models(…, routes = marginal): the transform's routes are not known (they are for birth_death).");
+    ilike::stop("sequence = models(…, routes = marginal): the transform's routes are not known (they are for birth_death).");
   this->marginal = marginal_in;
 }
 
@@ -422,7 +423,7 @@ arma::colvec MappedBackFactor::route_log_values(const Parameters &input) const
 static double log_mean_exp(const arma::colvec &values)
 {
   if (values.n_elem == 0)
-    Rcpp::stop("sequence = models(…, routes = marginal): the jump has no routes.");
+    ilike::stop("sequence = models(…, routes = marginal): the jump has no routes.");
   const double largest = values.max();
   if (largest == -arma::datum::inf)
     return largest;
@@ -486,7 +487,7 @@ double MappedBackFactor::conditional_evaluate(const Parameters &input) const
 arma::mat MappedBackFactor::conditional_gradient(const std::string &variable, const Parameters &input) const
 {
   if (prefixed(variable))
-    Rcpp::stop("Annealed reversible jump: the gradient with respect to " + variable + ", which the kernel does not move.");
+    ilike::stop("Annealed reversible jump: the gradient with respect to " + variable + ", which the kernel does not move.");
   Parameters reverse, mapped, source;
   this->at_image(input, reverse, mapped, source);
   this->make_inner_outputs(mapped);

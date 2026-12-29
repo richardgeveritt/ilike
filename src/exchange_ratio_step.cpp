@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include "exchange_ratio_step.h"
 
 namespace ilike
@@ -36,7 +37,7 @@ double ExchangeRatioStep::draw(RandomNumberGenerator &rng,
     double whole = fraction * double(field.replicates);
     size_t active = size_t(std::max(std::round(whole), 0.0));
     if (std::abs(whole - double(active)) > 1e-8)
-      Rcpp::stop("exchange(…) under data tempering: the sequence must add whole replicates (data(…, anneal = false) with a schedule of "
+      ilike::stop("exchange(…) under data tempering: the sequence must add whole replicates (data(…, anneal = false) with a schedule of "
                  "multiples of 1/replicates); the exchange estimate of a fraction of a normalising constant is not available.");
     for (size_t r = 0; r < active; ++r)
     {

@@ -1,4 +1,5 @@
 #include "pcn_langevin_proposal_kernel.h"
+#include "hooks.h"
 #include "gradient_estimator.h"
 #include "gradient_estimator_output.h"
 #include "particle.h"
@@ -23,11 +24,11 @@ PCNLangevinProposalKernel::PCNLangevinProposalKernel(const std::string &variable
  covariance(covariance_in)
 {
   if (!(delta_in > 0.0))
-    Rcpp::stop("ilike::pcn_mala: delta must be positive.");
+    ilike::stop("ilike::pcn_mala: delta must be positive.");
   if ((covariance_in.n_rows != mean_in.n_elem) || (covariance_in.n_cols != mean_in.n_elem))
-    Rcpp::stop("ilike::pcn_mala: the covariance must be a square matrix with as many rows as the mean has elements.");
+    ilike::stop("ilike::pcn_mala: the covariance must be a square matrix with as many rows as the mean has elements.");
   if (!arma::chol(this->lower_chol, covariance_in, "lower"))
-    Rcpp::stop("ilike::pcn_mala: the covariance is not positive definite.");
+    ilike::stop("ilike::pcn_mala: the covariance is not positive definite.");
   this->inverse_covariance = arma::inv_sympd(covariance_in);
   this->delta = delta_in;
   this->a = (2.0 - delta_in)/(2.0 + delta_in);
@@ -42,7 +43,7 @@ void PCNLangevinProposalKernel::set_reference(const arma::colvec &mean_in, const
   this->mean = mean_in;
   this->covariance = covariance_in;
   if (!arma::chol(this->lower_chol, covariance_in, "lower"))
-    Rcpp::stop("ilike::pcn_mala: the covariance is not positive definite.");
+    ilike::stop("ilike::pcn_mala: the covariance is not positive definite.");
   this->inverse_covariance = arma::inv_sympd(covariance_in);
   this->inverse_step_covariance = this->inverse_covariance/(this->c*this->c);
   this->log_det_step_covariance = arma::log_det_sympd(covariance_in) + double(mean_in.n_elem)*std::log(this->c*this->c);
@@ -51,7 +52,7 @@ void PCNLangevinProposalKernel::set_reference(const arma::colvec &mean_in, const
 void PCNLangevinProposalKernel::set_subspace_reference(std::shared_ptr<SubspaceBasis> basis_in, const std::string &block_in)
 {
   if ((basis_in == NULL) || !basis_in->has_gaussian_prior())
-    Rcpp::stop("pcn_mala on a subspace needs theta's prior to be a Gaussian known when compiling.");
+    ilike::stop("pcn_mala on a subspace needs theta's prior to be a Gaussian known when compiling.");
   this->reference_basis = basis_in;
   this->reference_block = block_in;
   this->reference_version = 0;
@@ -66,14 +67,14 @@ void PCNLangevinProposalKernel::refresh_reference() const
   if (!this->reference_basis || (this->reference_version == this->reference_basis->get_version()))
     return;
   if (!this->reference_basis->is_estimated())
-    Rcpp::stop("pcn_mala on subspace " + this->reference_basis->get_name() + ": the move ran before the subspace was estimated.");
+    ilike::stop("pcn_mala on subspace " + this->reference_basis->get_name() + ": the move ran before the subspace was estimated.");
   arma::mat gain, cov;
   this->reference_basis->block_prior(this->reference_block, gain, cov);
   if (gain.n_elem > 0)
   {
     const double scale = std::sqrt(arma::max(cov.diag()));
     if (arma::abs(gain).max() > 1e-8*std::max(1.0, scale))
-      Rcpp::stop("pcn_mala on subspace " + this->reference_basis->get_name() + "." + this->reference_block + ": the prior of the block depends "
+      ilike::stop("pcn_mala on subspace " + this->reference_basis->get_name() + "." + this->reference_block + ": the prior of the block depends "
                  "on the other block (theta's prior covariance does not keep the blocks independent), so pCN-MALA has no fixed "
                  "reference Gaussian; use pcn(theta, rho = r, subspace = …).");
   }
@@ -143,7 +144,7 @@ arma::colvec PCNLangevinProposalKernel::proposal_mean(const Particle &particle) 
   this->refresh_reference();
   arma::colvec u = particle.get_transformed_parameters(this).get_colvec(this->variable);
   if (u.n_elem != this->mean.n_elem)
-    Rcpp::stop("ilike::pcn_mala: the variable has " + std::to_string(u.n_elem) + " element(s), the mean " +
+    ilike::stop("ilike::pcn_mala: the variable has " + std::to_string(u.n_elem) + " element(s), the mean " +
                std::to_string(this->mean.n_elem) + ".");
   GradientEstimatorOutput* gradient_estimator_output = particle.get_gradient_estimator_output(this);
   arma::colvec gradient = arma::vectorise(gradient_estimator_output->get_gradient_of_log(this->variable, this->index.get(), particle));

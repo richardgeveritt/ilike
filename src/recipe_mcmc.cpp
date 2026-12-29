@@ -1,4 +1,5 @@
 #include "factor_needs.h"
+#include "hooks.h"
 #include "laplace_approximation.h"
 #include "bernoulli_factory.h"
 #include "given_prior_proposal_kernel.h"
@@ -95,12 +96,12 @@ static IndependentProposalKernel *make_fitted_proposal(const RecipeValue &node, 
   for (const std::string &variable : sized ? std::vector<std::string>() : variables)
   {
     if (first.find_vector(variable) == NULL)
-      stop("proposal: the fitted proposal has the parameter " + variable + ", which the model's prior does not draw.");
+      ilike::stop("proposal: the fitted proposal has the parameter " + variable + ", which the model's prior does not draw.");
     shapes[variable] = first[variable];
     d = d + first[variable].n_elem;
     // (an intrinsic prior's draws are zeros)
     if ((prior_weight > 0.0) && arma::approx_equal(first[variable], second[variable], "absdiff", 0.0))
-      stop("proposal: the prior of " + variable + " cannot be simulated (it is improper), so it cannot be a part of the proposal: "
+      ilike::stop("proposal: the prior of " + variable + " cannot be simulated (it is improper), so it cannot be a part of the proposal: "
            "use fit_proposal(..., prior_weight = 0).");
   }
 
@@ -115,7 +116,7 @@ static IndependentProposalKernel *make_fitted_proposal(const RecipeValue &node, 
   {
     const arma::mat draws = node["draws"].as_matrix();
     if (draws.n_cols != d)
-      stop("proposal: the fitted proposal has " + std::to_string(draws.n_cols) + " parameter values, but the model's " +
+      ilike::stop("proposal: the fitted proposal has " + std::to_string(draws.n_cols) + " parameter values, but the model's " +
            std::to_string(d) + ": was it fitted to a run of this model?");
     arma::colvec weights(draws.n_rows, arma::fill::value(1.0/double(draws.n_rows)));
     if (node.contains("weights"))
@@ -133,22 +134,22 @@ static IndependentProposalKernel *make_fitted_proposal(const RecipeValue &node, 
       }
       const arma::colvec moved = (transform == NULL) ? point.get_colvec(variables) : transform->transform(point).get_colvec(variables);
       if (moved.n_elem != d)
-        stop("proposal: a parameter's automatic scale has fewer values than the parameter (a simplex or a correlation matrix), "
+        ilike::stop("proposal: a parameter's automatic scale has fewer values than the parameter (a simplex or a correlation matrix), "
              "for which a fitted proposal is not available.");
       z.row(i) = moved.t();
     }
     if (!z.is_finite())
-      stop("proposal: a draw is on or outside the boundary of its parameter's support, so it has no value on the unbounded scale.");
+      ilike::stop("proposal: a draw is on or outside the boundary of its parameter's support, so it has no value on the unbounded scale.");
     mean = (weights.t()*z).t();
     const arma::mat deviations = z.each_row() - mean.t();
     covariance = deviations.t()*arma::diagmat(weights)*deviations/(1.0 - arma::accu(arma::square(weights)));
   }
   arma::mat factor;
   if ((mean.n_elem != d) || (covariance.n_rows != d) || (covariance.n_cols != d))
-    stop("proposal: the fitted proposal's mean has " + std::to_string(mean.n_elem) + " values, but the model's parameters " +
+    ilike::stop("proposal: the fitted proposal's mean has " + std::to_string(mean.n_elem) + " values, but the model's parameters " +
          std::to_string(d) + ": was it fitted to a run of this model?");
   if (!covariance.is_finite() || !arma::chol(factor, arma::symmatu(covariance)))
-    stop("proposal: the covariance of the draws is singular (more draws than parameters are needed, and every parameter must vary).");
+    ilike::stop("proposal: the covariance of the draws is singular (more draws than parameters are needed, and every parameter must vary).");
 
   std::unique_ptr<LaplaceProposalKernel> fitted(new LaplaceProposalKernel(variables, shapes, mean, arma::symmatu(covariance), transform.get()));
   if (df > 0.0)
@@ -209,10 +210,10 @@ get_proposal(const RecipeValue &model, const RecipeValue &model_parameters, Data
                 proposal_info.contains("variables")) {
               proposal = make_builtin_independent_proposal(proposal_info, BuiltinRole::ISProposal, model_parameters);
             } else {
-              stop("Missing information for proposal in model file.");
+              ilike::stop("Missing information for proposal in model file.");
             }
           } else {
-            stop("Error in proposal section of model file.");
+            ilike::stop("Error in proposal section of model file.");
           }
         } else if (current_proposal.contains(
                        "evaluate_log_is_proposal") &&
@@ -243,14 +244,14 @@ get_proposal(const RecipeValue &model, const RecipeValue &model_parameters, Data
                 (evaluate_log_is_proposal_value).function_pointer<EvaluateLogGuidedIndependentProposalPtr>(),
                 data);
           } else {
-            stop("Functions read in for proposal are invalid.");
+            ilike::stop("Functions read in for proposal are invalid.");
           }
         } else {
-          stop("Invalid importance proposal. Maybe you specified a method to "
+          ilike::stop("Invalid importance proposal. Maybe you specified a method to "
                "simulate from the proposal, but no method to evaluate it?");
         }
       } else {
-        stop("Error in importance proposals section of model file.");
+        ilike::stop("Error in importance proposals section of model file.");
       }
 
       if (proposal != NULL) {
@@ -260,7 +261,7 @@ get_proposal(const RecipeValue &model, const RecipeValue &model_parameters, Data
   }
 
   if (proposal == NULL) {
-    stop("No proposal specified.");
+    ilike::stop("No proposal specified.");
   } else {
     if (proposals.size() == 1) {
       return proposal;
@@ -289,10 +290,10 @@ IndependentProposalKernel *get_prior_as_proposal(const RecipeValue &model,
               proposal = make_builtin_independent_proposal(current_prior, BuiltinRole::Prior, model_parameters);
               proposals.push_back(proposal);
             } else {
-              stop("Missing information for prior in model file.");
+              ilike::stop("Missing information for prior in model file.");
             }
           } else {
-            stop("Error in factors section of model file.");
+            ilike::stop("Error in factors section of model file.");
           }
         } else if ((current_factor.contains(
                        "evaluate_log_prior")) &&
@@ -331,13 +332,13 @@ IndependentProposalKernel *get_prior_as_proposal(const RecipeValue &model,
           proposals.push_back(proposal);
         }
       } else {
-        stop("Error in factors section of model file.");
+        ilike::stop("Error in factors section of model file.");
       }
     }
   }
 
   if (proposal == NULL) {
-    stop("No suitable prior to use as proposal.");
+    ilike::stop("No suitable prior to use as proposal.");
   }
 
   if (proposals.size() == 1) {
@@ -370,7 +371,7 @@ void refuse_prior_without_density(const RecipeValue &model, const std::string &w
   for (size_t i = 0; i < factors.size(); ++i)
     if (factors[i].is_list() && factors[i].contains("simulate_prior") && !factors[i].contains("prior") &&
         !factors[i].contains("evaluate_log_prior"))
-      stop(who + " evaluates the prior, but factor " + std::to_string(i + 1) + " is a prior given only by its simulator "
+      ilike::stop(who + " evaluates the prior, but factor " + std::to_string(i + 1) + " is a prior given only by its simulator "
            "(density(simulate = ...)): give its log density too, density(log = ..., simulate = ...).");
 }
 
@@ -381,7 +382,7 @@ void refuse_prior_without_density(const RecipeValue &model, const std::string &w
 void refuse_no_model(const RecipeValue &model, const std::string &who)
 {
   if (!model.contains("factor") || (model["factor"].size() == 0))
-    stop(who + ": there is no model, so there is no target. Add a model section, or, if the model is in another file, give both files to compile().");
+    ilike::stop(who + ": there is no model, so there is no target. Add a model section, or, if the model is in another file, give both files to compile().");
 }
 
 void refuse_intrinsic_prior_draws(const RecipeValue &model, IndependentProposalKernel *prior, const std::string &who, bool takes_proposal)
@@ -410,7 +411,7 @@ void refuse_intrinsic_prior_draws(const RecipeValue &model, IndependentProposalK
     const arma::mat &a = first[name];
     const arma::mat &b = second[name];
     if ((a.n_elem > 0) && !arma::any(arma::vectorise(a) != 0.0) && !arma::any(arma::vectorise(b) != 0.0))
-      stop(who + ": the prior of " + name + " is an intrinsic field (besag, or gmrf with a singular precision matrix), which is improper "
+      ilike::stop(who + ": the prior of " + name + " is an intrinsic field (besag, or gmrf with a singular precision matrix), which is improper "
            "and cannot be drawn from, so the first points cannot be draws of the prior: use MCMC with initial values" +
            std::string(takes_proposal ? ", or give a proposal distribution (proposal = ..., e.g. from fit_proposal(..., prior_weight = 0))." : "."));
   }
@@ -436,10 +437,10 @@ get_prior_as_simulate_only_proposal(const RecipeValue &model,
               proposal = make_builtin_independent_proposal(current_prior, BuiltinRole::Prior, model_parameters);
               proposals.push_back(proposal);
             } else {
-              stop("Missing information for prior in model file.");
+              ilike::stop("Missing information for prior in model file.");
             }
           } else {
-            stop("Error in factors section of model file.");
+            ilike::stop("Error in factors section of model file.");
           }
         } else if (current_factor.contains("simulate_prior")) {
           RecipeValue simulate_prior_value = current_factor["simulate_prior"];
@@ -471,13 +472,13 @@ get_prior_as_simulate_only_proposal(const RecipeValue &model,
           proposals.push_back(proposal);
         }
       } else {
-        stop("Error in factors section of model file.");
+        ilike::stop("Error in factors section of model file.");
       }
     }
   }
 
   if (proposal == NULL) {
-    stop("No suitable prior to use as proposal.");
+    ilike::stop("No suitable prior to use as proposal.");
   } else {
     if (proposals.size() == 1) {
       return proposal;
@@ -558,7 +559,7 @@ static void warn_of_estimates_kept(const std::vector<MCMC*> &moves, const std::v
       names += (names.empty() ? "" : ", ") + (((f < given.size()) && !given[f].empty()) ? given[f] : std::to_string(f + 1));
     }
   if (!names.empty())
-    Rcpp::warning("annealed(...): the estimate of factor " + names + " is made again from the same random numbers at every use of the move, and no "
+    ilike::warning("annealed(...): the estimate of factor " + names + " is made again from the same random numbers at every use of the move, and no "
                   "other move makes new ones, so the chain keeps those that it starts with and its results are wrong. Add a move that does, "
                   "such as metropolis(norm_rw(...)) on the same parameters.");
 }
@@ -587,10 +588,10 @@ ProposalKernel *get_mh_proposal(const RecipeValue &current_proposal,
         proposal = make_builtin_proposal(proposal_info, BuiltinRole::MHProposal, model_parameters);
         set_proposal_active_indicator(proposal, proposal_info);
       } else {
-        stop("Missing information for proposal in model file.");
+        ilike::stop("Missing information for proposal in model file.");
       }
     } else {
-      stop("Error in proposal section of model file.");
+      ilike::stop("Error in proposal section of model file.");
     }
   } else if (current_proposal.contains(
                  "evaluate_log_mh_proposal") &&
@@ -619,15 +620,15 @@ ProposalKernel *get_mh_proposal(const RecipeValue &current_proposal,
           (evaluate_log_mh_proposal_value).function_pointer<EvaluateLogGuidedMCMCProposalPtr>(),
           data);
     } else {
-      stop("Functions read in for proposal are invalid.");
+      ilike::stop("Functions read in for proposal are invalid.");
     }
   } else {
-    stop("Invalid mh proposal. Maybe you specified a method to simulate from "
+    ilike::stop("Invalid mh proposal. Maybe you specified a method to simulate from "
          "the proposal, but no method to evaluate it?");
   }
 
   if (proposal == NULL) {
-    stop("No suitable proposal found in model file.");
+    ilike::stop("No suitable proposal found in model file.");
   } else {
     return proposal;
   }
@@ -644,7 +645,7 @@ static void attach_onehot(ProposalKernel *proposal, const RecipeValue &info, Dat
     return;
   DiscreteGradientProposalKernel *kernel = dynamic_cast<DiscreteGradientProposalKernel*>(proposal);
   if (kernel == NULL)
-    stop("gibbs_with_gradients or discrete_langevin: the move's kernel is missing.");
+    ilike::stop("gibbs_with_gradients or discrete_langevin: the move's kernel is missing.");
   kernel->set_onehot(info["onehot"]["function"].function_pointer<OneHotGradientPtr>(), size_t(info["onehot"]["categories"].as_double()), data);
 }
 
@@ -654,9 +655,9 @@ static void attach_prox(ProposalKernel *proposal, const RecipeValue &info, Data 
     return;
   ProximalLangevinProposalKernel *kernel = dynamic_cast<ProximalLangevinProposalKernel*>(proposal);
   if (kernel == NULL)
-    stop("langevin(…, prox = …): the move's kernel is missing.");
+    ilike::stop("langevin(…, prox = …): the move's kernel is missing.");
   if (proposal->get_transform() != NULL)
-    stop("langevin(…, prox = …): the prox map is in the variable's own coordinates, so transform = … is not available with it.");
+    ilike::stop("langevin(…, prox = …): the prox map is in the variable's own coordinates, so transform = … is not available with it.");
   const RecipeValue &prox = info["langevin_prox"];
   ProxGradientPtr covered_gradient = prox.contains("gradient") ? prox["gradient"].function_pointer<ProxGradientPtr>() : NULL;
   std::vector<size_t> covered;
@@ -682,10 +683,10 @@ ProposalKernel *get_unadjusted_proposal(const RecipeValue &current_proposal,
         proposal = make_builtin_proposal(proposal_info, BuiltinRole::UnadjustedProposal, model_parameters);
         set_proposal_active_indicator(proposal, proposal_info); // (C1766)
       } else {
-        stop("Missing information for proposal in model file.");
+        ilike::stop("Missing information for proposal in model file.");
       }
     } else {
-      stop("Error in proposal section of model file.");
+      ilike::stop("Error in proposal section of model file.");
     }
   } else if (current_proposal.contains(
                  "simulate_unadjusted_proposal") &&
@@ -708,15 +709,15 @@ ProposalKernel *get_unadjusted_proposal(const RecipeValue &current_proposal,
           (simulate_unadjusted_proposal_value).function_pointer<SimulateGuidedMCMCProposalPtr>(),
           data);
     } else {
-      stop("Functions read in for proposal are invalid.");
+      ilike::stop("Functions read in for proposal are invalid.");
     }
   } else {
-    stop("Invalid mh proposal. Maybe you specified a method to simulate from "
+    ilike::stop("Invalid mh proposal. Maybe you specified a method to simulate from "
          "the proposal, but no method to evaluate it?");
   }
 
   if (proposal == NULL) {
-    stop("No suitable proposal found in model file.");
+    ilike::stop("No suitable proposal found in model file.");
   } else {
     return proposal;
   }
@@ -734,10 +735,10 @@ IndependentProposalKernel *get_imh_proposal(const RecipeValue &current_proposal,
           proposal_info.contains("variables")) {
         proposal = make_builtin_independent_proposal(proposal_info, BuiltinRole::IMHProposal, model_parameters);
       } else {
-        stop("Missing information for proposal in model file.");
+        ilike::stop("Missing information for proposal in model file.");
       }
     } else {
-      stop("Error in proposal section of model file.");
+      ilike::stop("Error in proposal section of model file.");
     }
   } else if (current_proposal.contains(
                  "evaluate_log_imh_proposal") &&
@@ -766,15 +767,15 @@ IndependentProposalKernel *get_imh_proposal(const RecipeValue &current_proposal,
           (evaluate_log_imh_proposal_value).function_pointer<EvaluateLogGuidedIndependentProposalPtr>(),
           data);
     } else {
-      stop("Functions read in for proposal are invalid.");
+      ilike::stop("Functions read in for proposal are invalid.");
     }
   } else {
-    stop("Invalid imh proposal. Maybe you specified a method to simulate from "
+    ilike::stop("Invalid imh proposal. Maybe you specified a method to simulate from "
          "the proposal, but no method to evaluate it?");
   }
 
   if (proposal == NULL) {
-    stop("No suitable prior to use as proposal.");
+    ilike::stop("No suitable prior to use as proposal.");
   } else {
     return proposal;
   }
@@ -793,10 +794,10 @@ SymmetricProposalKernel *get_m_proposal(const RecipeValue &current_proposal,
         proposal = make_builtin_symmetric_proposal(proposal_info, BuiltinRole::MProposal, model_parameters);
         set_proposal_active_indicator(proposal, proposal_info);
       } else {
-        stop("Missing information for proposal in model file.");
+        ilike::stop("Missing information for proposal in model file.");
       }
     } else {
-      stop("Error in proposal section of model file.");
+      ilike::stop("Error in proposal section of model file.");
     }
   } else if (current_proposal.contains("simulate_m_proposal") &&
              current_proposal.contains("type")) {
@@ -816,15 +817,15 @@ SymmetricProposalKernel *get_m_proposal(const RecipeValue &current_proposal,
       proposal = new CustomGuidedSymmetricProposalKernel(
           (simulate_m_proposal_value).function_pointer<SimulateGuidedMCMCProposalPtr>(), data);
     } else {
-      stop("Functions read in for proposal are invalid.");
+      ilike::stop("Functions read in for proposal are invalid.");
     }
   } else {
-    stop("Invalid m proposal. Maybe you specified a method to simulate from "
+    ilike::stop("Invalid m proposal. Maybe you specified a method to simulate from "
          "the proposal, but no method to evaluate it?");
   }
 
   if (proposal == NULL) {
-    stop("No suitable proposal found in model file.");
+    ilike::stop("No suitable proposal found in model file.");
   } else {
     return proposal;
   }
@@ -833,7 +834,7 @@ SymmetricProposalKernel *get_m_proposal(const RecipeValue &current_proposal,
 MCMCTermination *make_mcmc_termination(const RecipeValue &model_parameters,
                                        const RecipeValue &mcmc_termination_method) {
   if (!(mcmc_termination_method.contains("method") || mcmc_termination_method.contains("type")))
-    stop("No valid method found for MCMC termination.");
+    ilike::stop("No valid method found for MCMC termination.");
   return make_builtin_mcmc_termination(mcmc_termination_method, model_parameters);
 }
 
@@ -851,11 +852,11 @@ static void set_move_acceptance(MCMC *mcmc, const RecipeValue &proposal_info) {
   {
     const double beta = acceptance["beta"].as_double();
     if (!(beta > 0.0) || !(beta <= 1.0))
-      stop("accept = portkey(beta = …): beta is in (0, 1].");
+      ilike::stop("accept = portkey(beta = …): beta is in (0, 1].");
     mcmc->set_acceptance(AcceptanceTest(AcceptanceRule::portkey, beta));
   }
   else if (rule != "metropolis")
-    stop("accept = " + rule + ": the acceptance rules are metropolis, barker and portkey(beta = …).");
+    ilike::stop("accept = " + rule + ": the acceptance rules are metropolis, barker and portkey(beta = …).");
 }
 
 // (unbiased MCMC, unbiased-mcmc.md UM-7 (C)) coupling = … on a move: its
@@ -883,7 +884,7 @@ static void set_move_coupling(MCMC *mcmc, const RecipeValue &proposal_info) {
   else if (kind == "maximal_then_common")
     coupling.kind = CouplingKind::maximal_then_common;
   else
-    stop("coupling = " + kind + ": the couplings are automatic, reflection, maximal (or maximal(eta = …)), common, w2, gcrn, gcrefl "
+    ilike::stop("coupling = " + kind + ": the couplings are automatic, reflection, maximal (or maximal(eta = …)), common, w2, gcrn, gcrefl "
          "and maximal_then_common.");
   // (UM-27.2) reflection(accept = maximal), maximal(accept = maximal)
   if (entry.contains("accept"))
@@ -892,13 +893,13 @@ static void set_move_coupling(MCMC *mcmc, const RecipeValue &proposal_info) {
   {
     coupling.switch_distance = entry["switch"].as_double();
     if (!(coupling.switch_distance > 0.0) || !std::isfinite(coupling.switch_distance))
-      stop("coupling = " + kind + "(switch = …): switch is a positive distance.");
+      ilike::stop("coupling = " + kind + "(switch = …): switch is a positive distance.");
   }
   if (entry.contains("eta"))
   {
     coupling.eta = entry["eta"].as_double();
     if (!(coupling.eta > 0.0) || !(coupling.eta <= 1.0))
-      stop("coupling = maximal(eta = …): eta is in (0, 1].");
+      ilike::stop("coupling = maximal(eta = …): eta is in (0, 1].");
   }
   mcmc->set_coupling(coupling);
 }
@@ -936,17 +937,17 @@ static std::vector<size_t> set_move_stages(const std::vector<MCMC*> &moves, std:
   if (surrogates.empty() && !any_screen)
     return std::vector<size_t>();
   if (moves.size() != move_factors.size())
-    stop("screen = […] and surrogate factors: not available with moves on elements (for (…) move …) yet.");
+    ilike::stop("screen = […] and surrogate factors: not available with moves on elements (for (…) move …) yet.");
   for (const MoveFactors &mf : move_factors)
     if (mf.unadjusted)
-      stop("surrogate factors and screen = […]: not available with unadjusted moves in the same algorithm yet "
+      ilike::stop("surrogate factors and screen = […]: not available with unadjusted moves in the same algorithm yet "
            "(an unadjusted move leaves the surrogates' values out of date).");
   std::vector<size_t> screened; // the surrogates some move's screens read
   for (size_t m = 0; m < moves.size(); ++m) {
     MoveFactors &mf = move_factors[m];
     for (size_t k : mf.used)
       if (is_surrogate(k))
-        stop(mf.label + ": factor " + std::to_string(k + 1) + " is a surrogate, which is not part of the target: "
+        ilike::stop(mf.label + ": factor " + std::to_string(k + 1) + " is a surrogate, which is not part of the target: "
              "a move uses it only in screen = […].");
     if (mf.screens.empty())
       continue;
@@ -957,14 +958,14 @@ static std::vector<size_t> set_move_stages(const std::vector<MCMC*> &moves, std:
           screens[0].push_back(k);
     for (const std::vector<size_t> &stage : screens) {
       if (stage.empty())
-        stop(mf.label + ": a stage of screen = […] lists no factors.");
+        ilike::stop(mf.label + ": a stage of screen = […] lists no factors.");
       for (size_t k : stage) {
         if (k >= factors.size())
-          stop(mf.label + ": screen = […]: " + std::to_string(k + 1) + " is not the number of a factor in the model.");
+          ilike::stop(mf.label + ": screen = […]: " + std::to_string(k + 1) + " is not the number of a factor in the model.");
         if (is_surrogate(k) && (std::find(screened.begin(), screened.end(), k) == screened.end()))
           screened.push_back(k);
         if (!is_surrogate(k) && (std::find(mf.used.begin(), mf.used.end(), k) == mf.used.end()))
-          stop(mf.label + ": screen = […]: factor " + std::to_string(k + 1) + " is neither a surrogate nor one of the move's factors.");
+          ilike::stop(mf.label + ": screen = […]: factor " + std::to_string(k + 1) + " is neither a surrogate nor one of the move's factors.");
       }
     }
     moves[m]->set_acceptance_screens(screens);
@@ -982,7 +983,7 @@ static std::vector<size_t> set_move_stages(const std::vector<MCMC*> &moves, std:
           if (std::find(stage.begin(), stage.end(), k) != stage.end())
             staged = true;
         if (!staged)
-          stop(mf.label + ": gradient = […]: factor " + std::to_string(k + 1) + " is in none of the move's stages "
+          ilike::stop(mf.label + ": gradient = […]: factor " + std::to_string(k + 1) + " is in none of the move's stages "
                "(its screens and its own factors).");
       }
       moves[m]->set_gradient_factors(mf.gradient);
@@ -990,7 +991,7 @@ static std::vector<size_t> set_move_stages(const std::vector<MCMC*> &moves, std:
     // (DA4) pass(eps, A): only SMC with MCMC moves has a population to pilot
     if (!mf.pass_variable.empty()) {
       if (!model.contains("ilike_pass_allowed"))
-        stop(mf.label + ": smc_adapt = pass(" + mf.pass_variable + ", …) chooses the screen's tolerance from the particles "
+        ilike::stop(mf.label + ": smc_adapt = pass(" + mf.pass_variable + ", …) chooses the screen's tolerance from the particles "
              "of SMC_with_MCMC; other algorithms take a fixed tolerance.");
       moves[m]->set_screen_pass(mf.pass_variable, mf.pass_count, mf.pass_reuse);
     }
@@ -1039,7 +1040,7 @@ static void set_move_bernoulli_factories(const std::vector<MCMC*> &moves, const 
   if (!any)
     return;
   if (moves.size() != move_factors.size())
-    stop("bernoulli_factory: the moves' factors are not known (moves on elements cannot use bernoulli_factory factors).");
+    ilike::stop("bernoulli_factory: the moves' factors are not known (moves on elements cannot use bernoulli_factory factors).");
   for (size_t m = 0; m < moves.size(); ++m) {
     std::vector<std::shared_ptr<const BernoulliCoin>> coins;
     size_t lower = 0;
@@ -1053,7 +1054,7 @@ static void set_move_bernoulli_factories(const std::vector<MCMC*> &moves, const 
         // (BA-3) bernoulli_factory(sbi(…)): the coin get_likelihood_estimators made
         BuildingCoins *built = get_building_coins();
         if ((built == NULL) || (built->find(k) == built->end()))
-          stop(move_factors[m].label + ": the coin of factor " + std::to_string(k + 1) + " was not made.");
+          ilike::stop(move_factors[m].label + ": the coin of factor " + std::to_string(k + 1) + " was not made.");
         coins.push_back(built->at(k));
       }
       if (coin["bound"].as_string() == "lower")
@@ -1061,11 +1062,11 @@ static void set_move_bernoulli_factories(const std::vector<MCMC*> &moves, const 
     }
     for (size_t k : move_factors[m].cut)
       if (is_coin(k))
-        stop(move_factors[m].label + ": a bernoulli_factory factor cannot be a cut factor (its value is only a bound).");
+        ilike::stop(move_factors[m].label + ": a bernoulli_factory factor cannot be a cut factor (its value is only a bound).");
     if (coins.empty())
       continue;
     if ((lower != 0) && (lower != coins.size()))
-      stop(move_factors[m].label + ": the move's bernoulli_factory factors mix upper and lower bounds; one move's "
+      ilike::stop(move_factors[m].label + ": the move's bernoulli_factory factors mix upper and lower bounds; one move's "
            "factors must all have bound = upper or all bound = lower.");
     moves[m]->set_bernoulli_factory(std::make_shared<const BernoulliFactory>(coins, lower != 0));
   }
@@ -1093,7 +1094,7 @@ static MoveFactors set_move_factor_indices(MCMC *mcmc, const RecipeValue &propos
       std::vector<size_t> stage;
       for (double value : screen[k].as_doubles()) {
         if ((value < 1) || (value != std::floor(value)))
-          stop(move_factors.label + ": screen = […] lists factors by their numbers, from 1.");
+          ilike::stop(move_factors.label + ": screen = […] lists factors by their numbers, from 1.");
         stage.push_back(size_t(value) - 1);
       }
       move_factors.screens.push_back(stage);
@@ -1112,7 +1113,7 @@ static MoveFactors set_move_factor_indices(MCMC *mcmc, const RecipeValue &propos
     if (proposal_info.contains("screen_gradient")) {
       for (double value : proposal_info["screen_gradient"].as_doubles()) {
         if ((value < 1) || (value != std::floor(value)))
-          stop(move_factors.label + ": gradient = […] lists factors by their numbers, from 1.");
+          ilike::stop(move_factors.label + ": gradient = […] lists factors by their numbers, from 1.");
         move_factors.gradient.push_back(size_t(value) - 1);
       }
     }
@@ -1126,7 +1127,7 @@ static MoveFactors set_move_factor_indices(MCMC *mcmc, const RecipeValue &propos
     return move_factors;
   mcmc->set_check_factor_index(check_factor_index, move_factors.label);
   if (full_index == NULL)
-    Rcpp::stop("make_mcmc: full index of factors not available.");
+    ilike::stop("make_mcmc: full index of factors not available.");
 
   std::vector<size_t> all_factors(full_index->begin(), full_index->end());
 
@@ -1139,7 +1140,7 @@ static MoveFactors set_move_factor_indices(MCMC *mcmc, const RecipeValue &propos
       if ((value < 1) || (value != std::floor(value)) ||
           (std::find(all_factors.begin(), all_factors.end(),
                      size_t(value) - 1) == all_factors.end()))
-        Rcpp::stop(name + ": " + std::to_string(value) +
+        ilike::stop(name + ": " + std::to_string(value) +
                    " is not the number of a factor in the model (factors are "
                    "numbered from 1 in the order they appear).");
       if (std::find(result.begin(), result.end(), size_t(value) - 1) ==
@@ -1164,7 +1165,7 @@ static MoveFactors set_move_factor_indices(MCMC *mcmc, const RecipeValue &propos
 
   for (auto i = cut.begin(); i != cut.end(); ++i)
     if (std::find(used.begin(), used.end(), *i) != used.end())
-      Rcpp::stop("Factor " + std::to_string(*i + 1) + " is in both " +
+      ilike::stop("Factor " + std::to_string(*i + 1) + " is in both " +
                  used_name + " and " + cut_name + ".");
 
   // (2026-11-27) the factors the algorithm appended (q^(1 - p) in SMC's
@@ -1216,7 +1217,7 @@ static void check_shared_streams(const std::vector<MoveFactors> &moves, const st
         if ((m != u) && (std::find(m->used.begin(), m->used.end(), f) != m->used.end()))
           refreshed = true;
       if (!refreshed)
-        Rcpp::stop(u->label + " has streams = shared, but no other move's factors hold factor " + std::to_string(f + 1) +
+        ilike::stop(u->label + " has streams = shared, but no other move's factors hold factor " + std::to_string(f + 1) +
                    ", an estimate, so its random numbers would never change: add a move on the variables it reads.");
     }
   }
@@ -1236,7 +1237,7 @@ static void check_unadjusted_compatibility(const std::vector<MoveFactors> &moves
         if (std::find(changed.begin(), changed.end(), *f) != changed.end())
           shared = shared + (shared.empty() ? "" : ", ") + std::to_string(*f + 1);
       if (!shared.empty())
-        Rcpp::stop("The unadjusted move " + u->label +
+        ilike::stop("The unadjusted move " + u->label +
                    " does not evaluate factors, but " + m->label +
                    " uses factor(s) " + shared +
                    " (which the unadjusted move changes) in its acceptance "
@@ -1350,7 +1351,7 @@ void attach_mcmc_adaptor(ProposalKernel *proposal, const RecipeValue &proposal_i
         function_averaging = block_info["averaged"].as_bool();
       }
       else if (!iequals(block_type, "averaged"))
-        stop("A proposal with an " + function_name + " function can have only "
+        ilike::stop("A proposal with an " + function_name + " function can have only "
              "the block " + adaptor_name + ",ilike::averaged() with it.");
       else
         function_averaging = true;
@@ -1454,10 +1455,10 @@ std::shared_ptr<SubspaceBasis> find_building_subspace_if_any(const std::string &
 }
 std::shared_ptr<SubspaceBasis> find_building_subspace(const std::string &name) {
   if (building_subspaces == NULL)
-    stop("subspace " + name + ": low_rank(" + name + ") reads a subspace of the SMC algorithm (subspace " + name + " = active_subspace(…)).");
+    ilike::stop("subspace " + name + ": low_rank(" + name + ") reads a subspace of the SMC algorithm (subspace " + name + " = active_subspace(…)).");
   auto found = building_subspaces->find(name);
   if (found == building_subspaces->end())
-    stop("no subspace " + name + " in this algorithm (subspace " + name + " = active_subspace(…)).");
+    ilike::stop("no subspace " + name + " in this algorithm (subspace " + name + " = active_subspace(…)).");
   return found->second;
 }
 }
@@ -1472,10 +1473,10 @@ static void attach_subspace(ProposalKernel *proposal, const RecipeValue &proposa
   const std::string name = on["name"].as_string();
   const std::string block = on["block"].as_string();
   if (building_subspaces == NULL)
-    stop("subspace " + name + ": moves on a subspace are for the moves of an SMC algorithm (SMC_with_MCMC) or of MCMC (MCMC).");
+    ilike::stop("subspace " + name + ": moves on a subspace are for the moves of an SMC algorithm (SMC_with_MCMC) or of MCMC (MCMC).");
   auto found = building_subspaces->find(name);
   if (found == building_subspaces->end())
-    stop("subspace " + name + " was not found among the algorithm's subspaces.");
+    ilike::stop("subspace " + name + " was not found among the algorithm's subspaces.");
   const bool prior_moments = on.contains("prior_moments") && on["prior_moments"].as_bool();
   // (AS8) pcn and prior on a block move theta itself: its prior given the
   // coordinates of the other block, from the basis (no transform). (C460) rho
@@ -1484,7 +1485,7 @@ static void attach_subspace(ProposalKernel *proposal, const RecipeValue &proposa
   {
     PCNProposalKernel* pcn = dynamic_cast<PCNProposalKernel*>(proposal);
     if (pcn == NULL)
-      stop("subspace " + name + ": the prior's moments are for a pcn proposal.");
+      ilike::stop("subspace " + name + ": the prior's moments are for a pcn proposal.");
     pcn->set_subspace(found->second, block);
     return;
   }
@@ -1494,7 +1495,7 @@ static void attach_subspace(ProposalKernel *proposal, const RecipeValue &proposa
   {
     PCNLangevinProposalKernel* pcn_mala = dynamic_cast<PCNLangevinProposalKernel*>(proposal);
     if (pcn_mala == NULL)
-      stop("subspace " + name + ": the reference from the basis is for a pcn_mala proposal.");
+      ilike::stop("subspace " + name + ": the reference from the basis is for a pcn_mala proposal.");
     pcn_mala->set_subspace_reference(found->second, block);
   }
   // (AS12) fresh = s.inactive: the pseudo-marginal step on the points
@@ -1509,13 +1510,13 @@ static void attach_subspace(ProposalKernel *proposal, const RecipeValue &proposa
       {
         const std::string constant = r.as_string();
         if (!model_parameters.contains(constant))
-          stop("fresh_rho = " + constant + ": no constant " + constant + " was given.");
+          ilike::stop("fresh_rho = " + constant + ": no constant " + constant + " was given.");
         rho = model_parameters[constant].as_double();
       }
       else
         rho = r.as_double();
       if (!(rho >= 0.0) || !(rho < 1.0))
-        stop("fresh_rho = " + std::to_string(rho) + ": rho is in [0, 1).");
+        ilike::stop("fresh_rho = " + std::to_string(rho) + ": rho is in [0, 1).");
     }
     proposal->set_fresh_inactive(found->second, rho);
   }
@@ -1530,7 +1531,7 @@ static void attach_hierarchical(ProposalKernel *proposal, const RecipeValue &pro
   HMCProposalKernel *kernel = dynamic_cast<HMCProposalKernel*>(proposal);
   LangevinProposalKernel *langevin = dynamic_cast<LangevinProposalKernel*>(proposal);
   if ((kernel == NULL) && (langevin == NULL))
-    stop("metric = hierarchical is for ilike::hmc, ilike::nuts and ilike::langevin.");
+    ilike::stop("metric = hierarchical is for ilike::hmc, ilike::nuts and ilike::langevin.");
   const RecipeValue &spec = proposal_info["hierarchical"];
   HierarchicalMetric metric;
   // (C514) the blocks, each with its variables and its masses' terms
@@ -1572,7 +1573,7 @@ static void attach_hierarchical(ProposalKernel *proposal, const RecipeValue &pro
   if (kernel != NULL)
   {
     if (kernel->get_chances() > 0)
-      stop("ilike::hmc: chances does not go with metric = hierarchical(...): the extra trajectories are not written for a metric that "
+      ilike::stop("ilike::hmc: chances does not go with metric = hierarchical(...): the extra trajectories are not written for a metric that "
            "changes along them. Leave out chances, or use a constant metric.");
     kernel->set_hierarchical_metric(metric);
   }
@@ -1709,7 +1710,7 @@ static AnnealedPathKernel read_jump_path(const RecipeValue &info, const RecipeVa
     for (size_t k = 0; k < model["factor"].size(); ++k)
       path_factors.push_back(double(k + 1));
   if (full_index == NULL)
-    stop(kind + "(…, bridges = K): the index of the model's factors is not available.");
+    ilike::stop(kind + "(…, bridges = K): the index of the model's factors is not available.");
   static RandomNumberGenerator placeholder_rng;
   static size_t placeholder_seed = 0;
   // (the path runs in the larger model's coordinates: from the new state's
@@ -1756,7 +1757,7 @@ static AnnealedLatentStep* read_annealed_step(const RecipeValue &info, const std
                                      size_t(annealed["sweeps"].as_double()), schedule,
                                      annealed.contains("geometric") && annealed["geometric"].as_bool()); // (L11)
   if (full_index == NULL)
-    stop("annealed(…): the index of the model's factors is not available.");
+    ilike::stop("annealed(…): the index of the model's factors is not available.");
   std::vector<size_t> kernel;
   if (annealed.contains("kernel"))
     for (double position : static_cast<std::vector<double>>(annealed["kernel"]))
@@ -1793,7 +1794,7 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
                              const std::vector<LikelihoodEstimator*> &factors, std::vector<size_t> &chain_start) {
   // (M1) kernel = … is marginal SMC's kernel, not a move
   if (model.contains("smc_kernel"))
-    stop("kernel = … is the kernel of SMC() with weighting = marginal or backward (or of SMC_marginal()); MCMC and SMC with MCMC moves take moves (move = …).");
+    ilike::stop("kernel = … is the kernel of SMC() with weighting = marginal or backward (or of SMC_marginal()); MCMC and SMC with MCMC moves take moves (move = …).");
   MCMCTermination *termination_method =
       make_mcmc_termination(model_parameters, mcmc_termination_method);
 
@@ -1935,7 +1936,7 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
           if (!model.contains("factor") || (n == 0) || (n > model["factor"].size()) || !model["factor"][n - 1].is_list() ||
               !model["factor"][n - 1].contains("plate") || !model["factor"][n - 1]["plate"].contains("item")) {
             for (LikelihoodEstimator* e : estimators) delete e;
-            stop(who + ": factor " + std::to_string(n) + " is not a closed form over groups (are plates turned off? "
+            ilike::stop(who + ": factor " + std::to_string(n) + " is not a closed form over groups (are plates turned off? "
                  "options(ilike.plate_factors = FALSE) leaves the closed forms whole, which the move cannot take in point by point).");
           }
           PlateLikelihoodEstimator* plate = static_cast<PlateLikelihoodEstimator*>(
@@ -2009,18 +2010,18 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
                 if (model["conditional_own"][j]["variable"].as_string() == variable)
                   appended_own = true;
             if (!appended_own)
-              stop("conditional_smc(" + variable + ", …): the model's factors lack " + variable + "'s own density (compile the file with ilike::compile).");
+              ilike::stop("conditional_smc(" + variable + ", …): the model's factors lack " + variable + "'s own density (compile the file with ilike::compile).");
           }
           const size_t particles = size_t(settings["particles"].as_double());
           LatentCandidates candidates(variable, "conditional_smc(" + variable + ", …)", particles,
                                       on_subspace ? NULL : settings["simulate"].function_pointer<SimulateIndependentProposalPtr>(),
                                       latent_factors, NULL);
           if (!info.contains("conditional_path"))
-            stop("conditional_smc(" + variable + ", …): the sampler's kernel was not prepared (compile the file with ilike::compile).");
+            ilike::stop("conditional_smc(" + variable + ", …): the sampler's kernel was not prepared (compile the file with ilike::compile).");
           RecipeValue path = info["conditional_path"];
           const size_t bridges = size_t(path["bridges"].as_double());
           if (full_index == NULL)
-            stop("conditional_smc(" + variable + ", …): the index of the model's factors is not available.");
+            ilike::stop("conditional_smc(" + variable + ", …): the index of the model's factors is not available.");
           // (placeholders: the sampler's SMC is redirected to a stream of the move's own at each run)
           static RandomNumberGenerator placeholder_rng;
           static size_t placeholder_seed = 0;
@@ -2063,10 +2064,10 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
           {
             const std::string name = settings["subspace"].as_string();
             if (building_subspaces == NULL)
-              stop("conditional_smc(" + variable + ", subspace = " + name + ".active, …): a subspace of the algorithm is needed (MCMC).");
+              ilike::stop("conditional_smc(" + variable + ", subspace = " + name + ".active, …): a subspace of the algorithm is needed (MCMC).");
             std::shared_ptr<SubspaceBasis> basis = find_building_subspace(name);
             if (basis->points() > 0)
-              stop("conditional_smc(" + variable + ", subspace = " + name + ".active, …) is for a subspace of a vector variable, not of points.");
+              ilike::stop("conditional_smc(" + variable + ", subspace = " + name + ".active, …) is for a subspace of a vector variable, not of points.");
             static_cast<ConditionalSMCMCMC*>(mcmc)->set_subspace(basis);
           }
           move_factors.push_back(set_move_factor_indices(
@@ -2145,7 +2146,7 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
             attach_smc_adaptor(proposal, proposal_infos[simulate_mh_proposal_index],
                                model_parameters);
           } else {
-            stop("Error in mcmc proposals part of model file.");
+            ilike::stop("Error in mcmc proposals part of model file.");
           }
 
           // the No-U-Turn sampler: its own move, with the Hamiltonian system
@@ -2168,7 +2169,7 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
           if (pdmp) {
             PDMPProposalKernel *settings = dynamic_cast<PDMPProposalKernel*>(proposal);
             if (settings == NULL)
-              stop("zig_zag or bps: the move's kernel is missing.");
+              ilike::stop("zig_zag or bps: the move's kernel is missing.");
             // (C521) bound = user(cpp::f)
             if (mh_info.contains("pdmp_bound"))
             {
@@ -2193,7 +2194,7 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
           } else if (bouncy) {
             DiscreteBouncyProposalKernel *settings = dynamic_cast<DiscreteBouncyProposalKernel*>(proposal);
             if (settings == NULL)
-              stop("ilike::bouncy: the move's kernel is missing.");
+              ilike::stop("ilike::bouncy: the move's kernel is missing.");
             if (several)
               mcmc = new DiscreteBouncyMCMC(1, settings);
             else
@@ -2224,10 +2225,10 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
               info.push_back(node, "mh_proposal");
               later.push_back(get_mh_proposal(info, model_parameters, data));
               if (!later.back()->can_be_evaluated())
-                stop("delayed_rejection: every stage's proposal needs a density.");
+                ilike::stop("delayed_rejection: every stage's proposal needs a density.");
             }
             if (!proposal->can_be_evaluated())
-              stop("delayed_rejection: every stage's proposal needs a density.");
+              ilike::stop("delayed_rejection: every stage's proposal needs a density.");
             DelayedRejectionMCMC *dr = (several) ? new DelayedRejectionMCMC(1, proposal, later)
                                                  : new DelayedRejectionMCMC(termination_method, proposal, later);
             // (C545, F3) DRAM: the variable whose covariance the stages share
@@ -2329,7 +2330,7 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
 
           simulate_mh_proposal_index = simulate_mh_proposal_index + 1;
         } else {
-          stop("No mh_proposal found.");
+          ilike::stop("No mh_proposal found.");
         }
       } else if ((*i) == 2) {
         IndependentProposalKernel *proposal;
@@ -2344,7 +2345,7 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
             attach_smc_adaptor(proposal, proposal_infos[simulate_imh_proposal_index],
                                model_parameters);
           } else {
-            stop("Error in mcmc proposals part of model file.");
+            ilike::stop("Error in mcmc proposals part of model file.");
           }
 
           if (several) {
@@ -2362,7 +2363,7 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
 
           simulate_imh_proposal_index = simulate_imh_proposal_index + 1;
         } else {
-          stop("No imh_proposal found.");
+          ilike::stop("No imh_proposal found.");
         }
       } else if ((*i) == 3) {
         SymmetricProposalKernel *proposal;
@@ -2410,7 +2411,7 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
             if (element_adapts) {
               BuiltinArguments adaptor = bind_builtin(elements["adapt"], BuiltinRole::MCMCAdaptor, model_parameters);
               if (adaptor.builtin() != "scale")
-                stop("moves on elements adapt with adapt = scale(…).");
+                ilike::stop("moves on elements adapt with adapt = scale(…).");
               if (adaptor.given("target"))
                 element_target = adaptor.real("target");
               element_kappa = adaptor.real("kappa");
@@ -2435,17 +2436,17 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
               BuiltinArguments adaptor = bind_builtin(elements["smc_adapt"], BuiltinRole::SMCAdaptor, model_parameters);
               if (adaptor.builtin() == "esjd") {
                 if (!adaptor.given("scale") || adaptor.given("step") || adaptor.given("steps"))
-                  stop("esjd on elements tunes a multiplier of the elements' steps: esjd(scale = [lower, upper]).");
+                  ilike::stop("esjd on elements tunes a multiplier of the elements' steps: esjd(scale = [lower, upper]).");
                 arma::colvec r = adaptor.vector("scale");
                 if ((r.n_elem != 2) || !(r[0] > 0.0) || !(r[0] <= r[1]))
-                  stop("esjd: scale = [lower, upper], with 0 < lower <= upper.");
+                  ilike::stop("esjd: scale = [lower, upper], with 0 < lower <= upper.");
                 std::string metric = adaptor.string("metric");
                 if ((metric != "diagonal") && (metric != "full"))
-                  stop("esjd: metric is \"diagonal\" or \"full\".");
+                  ilike::stop("esjd: metric is \"diagonal\" or \"full\".");
                 element_esjd = new ESJDAdaptor(variable, {"scale"}, {r[0]}, {r[1]}, {false}, adaptor.real("a"),
                                                adaptor.real("perturb"), metric == "full", -1);
               } else if (adaptor.builtin() != "gaussian") {
-                stop("moves on elements are set from SMC particles with smc_adapt = gaussian(c) or esjd(scale = [lower, upper]).");
+                ilike::stop("moves on elements are set from SMC particles with smc_adapt = gaussian(c) or esjd(scale = [lower, upper]).");
               } else
                 element_smc_constant = adaptor.given("c") ? adaptor.real("c") : 2.38;
             }
@@ -2519,7 +2520,7 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
             attach_smc_adaptor(proposal, proposal_infos[simulate_m_proposal_index],
                                model_parameters);
           } else {
-            stop("Error in mcmc proposals part of model file.");
+            ilike::stop("Error in mcmc proposals part of model file.");
           }
 
           if (proposal_infos[simulate_m_proposal_index].contains("multiple_try")) {
@@ -2577,7 +2578,7 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
 
           simulate_m_proposal_index = simulate_m_proposal_index + 1;
         } else {
-          stop("No m_proposal found.");
+          ilike::stop("No m_proposal found.");
         }
       } else if ((*i) == 4) {
         ProposalKernel *proposal;
@@ -2595,7 +2596,7 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
             if (proposal_infos[simulate_unadjusted_proposal_index].contains("robbins_monro_h")) {
               OptimiserProposalKernel* root = dynamic_cast<OptimiserProposalKernel*>(proposal);
               if (root == NULL)
-                stop("robbins_monro(…, h = …): the move's kernel is missing.");
+                ilike::stop("robbins_monro(…, h = …): the move's kernel is missing.");
               root->set_direction_function(proposal_infos[simulate_unadjusted_proposal_index]["robbins_monro_h"].function_pointer<SimulateIndependentProposalPtr>());
             }
             // (C533) adapt = …: only adaptors that need no acceptance rate
@@ -2603,13 +2604,13 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
                                 proposal_infos[simulate_unadjusted_proposal_index],
                                 "unadjusted", model_parameters);
             if (proposal->adaptor_needs_acceptance())
-              stop("adapt = …: an unadjusted move has no acceptance rate for this adaptor to read; "
+              ilike::stop("adapt = …: an unadjusted move has no acceptance rate for this adaptor to read; "
                    "the adaptors for unadjusted moves are control_variate(…), with subsample = m, and precondition(until = iterations(n)).");
             attach_smc_adaptor(proposal,
                                proposal_infos[simulate_unadjusted_proposal_index],
                                model_parameters);
           } else {
-            stop("Error in mcmc proposals part of model file.");
+            ilike::stop("Error in mcmc proposals part of model file.");
           }
 
           if (several) {
@@ -2628,10 +2629,10 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
           simulate_unadjusted_proposal_index =
               simulate_unadjusted_proposal_index + 1;
         } else {
-          stop("No unadjusted_proposal found.");
+          ilike::stop("No unadjusted_proposal found.");
         }
       } else {
-        Rcpp::stop("get_mcmc: invalid type in order_of_mcmc.");
+        ilike::stop("get_mcmc: invalid type in order_of_mcmc.");
       }
 
       moves.push_back(mcmc);
@@ -2657,11 +2658,11 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
 
     if (symmetric) {
       if (mcmc_weights_method.contains("func"))
-        stop("The kernel of an annealed path is a symmetric scan of its moves, not a random choice among them.");
+        ilike::stop("The kernel of an annealed path is a symmetric scan of its moves, not a random choice among them.");
       for (MCMC *move : moves) {
         std::string why;
         if (!move->reversible_parts(why))
-          stop("The kernel of an annealed path must be reversible, and one of its moves is not (" + why +
+          ilike::stop("The kernel of an annealed path must be reversible, and one of its moves is not (" + why +
                "). Its moves can be Metropolis or Metropolis-Hastings moves (any proposal) or gibbs moves, singly or in loops.");
       }
       MCMC *scan = new SymmetricScanMCMC(termination_method, moves);
@@ -2672,7 +2673,7 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
     }
 
     if (model.contains("kernel_only_moves") && mcmc_weights_method.contains("func"))
-      stop("Moves used only as kernels need sweep = deterministic(…), not weights.");
+      ilike::stop("Moves used only as kernels need sweep = deterministic(…), not weights.");
     if (mcmc_weights_method.contains("func")) {
       std::vector<double> mcmc_weights;
 
@@ -2726,7 +2727,7 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
       }
     }
   } else {
-    Rcpp::stop("get_mcmc: order_of_mcmc not specified in model.");
+    ilike::stop("get_mcmc: order_of_mcmc not specified in model.");
   }
 }
 
@@ -2770,11 +2771,11 @@ void apply_pareto_smoothing(SMC *smc, const RecipeValue &model, bool can_resampl
       else if (kind == "pareto_for_adaptation")
         when = 3;
       else if (kind != "pareto")
-        Rcpp::stop("smoothing = " + kind + ": smoothing = pareto, pareto(when = resampling), pareto(when = not_resampling) or pareto(use = adaptation).");
+        ilike::stop("smoothing = " + kind + ": smoothing = pareto, pareto(when = resampling), pareto(when = not_resampling) or pareto(use = adaptation).");
       // (P7) importance sampling never resamples; use = adaptation is for
       // the proposal's fits in adaptive importance sampling (iterations, adapt)
       if ((when == 1 || when == 2) && !can_resample)
-        Rcpp::stop("smoothing = pareto(when = ...): importance sampling never resamples; use smoothing = pareto, or "
+        ilike::stop("smoothing = pareto(when = ...): importance sampling never resamples; use smoothing = pareto, or "
                    "smoothing = pareto(use = adaptation) with adaptive importance sampling.");
       smc->set_pareto_smoothing(true, when);
       // smoothing = pareto(above = a): only the generations whose raw k-hat is at least a (an entry of its own)
@@ -2809,7 +2810,7 @@ SMCCriterion *get_adaptive_target_method(const RecipeValue &model,
                                          const RecipeValue &adaptive_target_method,
                                          size_t number_of_particles) {
   if (!adaptive_target_method.contains("method"))
-    stop("No valid method found for adaptive target (need method).");
+    ilike::stop("No valid method found for adaptive target (need method).");
   return make_builtin_smc_criterion(adaptive_target_method, BuiltinRole::AdaptiveTarget,
                                     model_parameters, number_of_particles);
 }
@@ -2820,7 +2821,7 @@ SMCTermination *get_smc_termination_method(const RecipeValue &model,
   if (smc_termination_method.length() == 0)
     return NULL;
   if (!smc_termination_method.contains("method"))
-    stop("No valid method found for SMC termination (method needed).");
+    ilike::stop("No valid method found for SMC termination (method needed).");
   return make_builtin_smc_termination(smc_termination_method, model_parameters);
 }
 
@@ -2858,9 +2859,9 @@ static std::vector<double> annealing_steps(const std::vector<double> &schedule, 
 {
   for (size_t j = 1; j < schedule.size(); ++j)
     if (!(schedule[j] > schedule[j - 1]))
-      stop("annealing(…, steps = n): the schedule must increase.");
+      ilike::stop("annealing(…, steps = n): the schedule must increase.");
   if (schedule.size() < 2)
-    stop("annealing(…, steps = n): the schedule needs at least two points.");
+    ilike::stop("annealing(…, steps = n): the schedule needs at least two points.");
   std::vector<double> points = {schedule[0]};
   for (size_t j = 1; j < schedule.size(); ++j)
   {
@@ -2938,7 +2939,7 @@ RecipeValue get_smc_sequencer_info(const RecipeValue &model, const RecipeValue &
       if (arguments.builtin() == "data") {
         std::string order = arguments.string("order");
         if ((order != "random") && (order != "given"))
-          stop("data(...): order is random or given.");
+          ilike::stop("data(...): order is random or given.");
         data_tempering = true;
         data_tempering_options = {(order == "random") ? 1.0 : 0.0, arguments.logical("anneal") ? 1.0 : 0.0};
       }

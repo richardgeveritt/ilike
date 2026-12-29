@@ -2,6 +2,7 @@
 #define PDMPMCMC_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 using namespace Rcpp;
 
 #include <string>
@@ -92,7 +93,7 @@ public:
     if (C.n_rows == 1)
       return arma::colvec(n, arma::fill::value(std::sqrt(C(0, 0))));
     if (C.n_rows != n)
-      Rcpp::stop("ilike::local_bps: mass is " + std::to_string(C.n_rows) + " x " + std::to_string(C.n_cols) + ", but the variable has " +
+      ilike::stop("ilike::local_bps: mass is " + std::to_string(C.n_rows) + " x " + std::to_string(C.n_cols) + ", but the variable has " +
                  std::to_string(n) + " elements.");
     return arma::sqrt(arma::colvec(C.diag()));
   }
@@ -117,7 +118,7 @@ public:
     {
       arma::mat root;
       if (!arma::sqrtmat_sympd(root, C))
-        Rcpp::stop("ilike::zig_zag: rotation = symmetric needs a positive definite covariance (mass, or the one am() learnt).");
+        ilike::stop("ilike::zig_zag: rotation = symmetric needs a positive definite covariance (mass, or the one am() learnt).");
       return root;
     }
     if (active != NULL)
@@ -155,7 +156,7 @@ public:
       return m;
     if (m.n_elem == 1)
       return arma::colvec(n, arma::fill::value(m(0)));
-    Rcpp::stop("ilike::boomerang: the reference mean has " + std::to_string(m.n_elem) + " elements, x " + std::to_string(n) +
+    ilike::stop("ilike::boomerang: the reference mean has " + std::to_string(m.n_elem) + " elements, x " + std::to_string(n) +
                " (give mean = …, or learn it with adapt = am()).");
   }
   PDMPBoundPtr user_bound = NULL;
@@ -265,15 +266,15 @@ public:
       given = arma::mat(1, 1, arma::fill::value(this->user_bound(point, v, h, *this->data)));
     if (((given.n_rows != 1) && ((this->process != Process::zig_zag) || (given.n_rows != n))) ||
         ((given.n_cols != 1) && (given.n_cols != 2)))
-      Rcpp::stop(usage + " (it returned " + std::to_string(given.n_rows) + " x " + std::to_string(given.n_cols) + ").");
+      ilike::stop(usage + " (it returned " + std::to_string(given.n_rows) + " x " + std::to_string(given.n_cols) + ").");
     if (!given.is_finite())
-      Rcpp::stop(usage + ": it returned a value that is not finite.");
+      ilike::stop(usage + ": it returned a value that is not finite.");
     arma::mat rows(given.n_rows, 2, arma::fill::zeros);
     rows.col(0) = given.col(0);
     if (given.n_cols == 2)
       rows.col(1) = given.col(1);
     else if (arma::any(given.col(0) < 0.0))
-      Rcpp::stop(usage + ": a constant bound is >= 0.");
+      ilike::stop(usage + ": a constant bound is >= 0.");
     return rows;
   }
 };

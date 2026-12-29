@@ -1,4 +1,5 @@
 #include "custom_guided_symmetric_proposal_kernel.h"
+#include "hooks.h"
 #include "likelihood_estimator_output.h"
 #include "likelihood_estimator.h"
 
@@ -76,7 +77,7 @@ double CustomGuidedSymmetricProposalKernel::specific_evaluate_kernel(const Parti
   }
   else
   {
-    Rcpp::stop("CustomGuidedSymmetricProposalKernel::specific_evaluate_kernel - data not specified.");
+    ilike::stop("CustomGuidedSymmetricProposalKernel::specific_evaluate_kernel - data not specified.");
   }
 }
 
@@ -99,7 +100,7 @@ Parameters CustomGuidedSymmetricProposalKernel::simulate(RandomNumberGenerator &
   }
   else
   {
-    Rcpp::stop("CustomGuidedSymmetricProposalKernel::specific_evaluate_kernel - data not specified.");
+    ilike::stop("CustomGuidedSymmetricProposalKernel::specific_evaluate_kernel - data not specified.");
   }
 }
 
@@ -115,21 +116,21 @@ Parameters CustomGuidedSymmetricProposalKernel::subsample_simulate(RandomNumberG
                                                                    const Particle &particle) const
 {
   // no difference since size of data set does not impact on proposal
-  Rcpp::stop("CustomGuidedSymmetricProposalKernel::subsample_simulate - not implemented.");
+  ilike::stop("CustomGuidedSymmetricProposalKernel::subsample_simulate - not implemented.");
 }
 
 arma::mat CustomGuidedSymmetricProposalKernel::specific_gradient_of_log(const std::string &variable,
                                                                         const Particle &proposed_particle,
                                                                         const Particle &old_particle)
 {
-  Rcpp::stop("CustomGuidedSymmetricProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("CustomGuidedSymmetricProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 arma::mat CustomGuidedSymmetricProposalKernel::specific_subsample_gradient_of_log(const std::string &variable,
                                                                                   const Particle &proposed_particle,
                                                                                   const Particle &old_particle)
 {
-  Rcpp::stop("CustomGuidedSymmetricProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("CustomGuidedSymmetricProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 void CustomGuidedSymmetricProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

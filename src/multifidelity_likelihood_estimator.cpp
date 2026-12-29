@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include <cmath>
 #include <vector>
 #include "multifidelity_likelihood_estimator.h"
@@ -22,9 +23,9 @@ MultifidelityLikelihoodEstimator::MultifidelityLikelihoodEstimator(RandomNumberG
 :LikelihoodEstimator(rng_in, seed_in, data_in, Parameters(), true)
 {
   if (!(eta1_in > 0.0) || (eta1_in > 1.0) || !(eta2_in > 0.0) || (eta2_in > 1.0))
-    Rcpp::stop("multifidelity(…, continuation = [eta1, eta2]): each continuation probability is in (0, 1].");
+    ilike::stop("multifidelity(…, continuation = [eta1, eta2]): each continuation probability is in (0, 1].");
   if (!(scale_in > 0.0) || !std::isfinite(scale_in))
-    Rcpp::stop("multifidelity(…, scale = s): s is a positive number.");
+    ilike::stop("multifidelity(…, scale = s): s is a positive number.");
   this->low.reset(low_in);
   this->high.reset(high_in);
   this->eta1 = eta1_in;
@@ -79,7 +80,7 @@ void MultifidelityLikelihoodEstimator::set_optimal(size_t pilot_in, double cost_
 {
   if ((pilot_in < 1) || !(cost_low_in > 0.0) || !(cost_high_in > 0.0) || !(floor1_in > 0.0) || (floor1_in > 1.0) ||
       !(floor2_in > 0.0) || (floor2_in > 1.0))
-    Rcpp::stop("multifidelity(…, continuation = optimal(pilot = M, cost = [c_low, c_high], floor = [f1, f2])): M at least 1, "
+    ilike::stop("multifidelity(…, continuation = optimal(pilot = M, cost = [c_low, c_high], floor = [f1, f2])): M at least 1, "
                "positive costs, floors in (0, 1].");
   this->optimal = true;
   this->pilot = pilot_in;
@@ -184,7 +185,7 @@ void MultifidelityLikelihoodEstimator::record(bool low_positive, bool continued,
                 << std::endl;
     if (this->adapt && !r.warned)
     {
-      Rcpp::warning("multifidelity(…, continuation = optimal(…, adapt = TRUE)): the continuation probabilities change after every "
+      ilike::warning("multifidelity(…, continuation = optimal(…, adapt = TRUE)): the continuation probabilities change after every "
                     "point, so the estimates are no longer guaranteed to be consistent (Prescott and Baker); for a guarantee, "
                     "run again with continuation fixed at the values found.");
       r.warned = true;

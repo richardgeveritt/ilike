@@ -1,4 +1,5 @@
 #include "ensemble_kalman.h"
+#include "hooks.h"
 #include "ensemble_kalman_output.h"
 #include "move_output.h"
 #include "ensemble_kalman_worker.h"
@@ -45,7 +46,7 @@ EnsembleKalman::EnsembleKalman(RandomNumberGenerator* rng_in,
 {
   this->number_of_ensemble_members = number_of_ensemble_members_in;
   if (this->number_of_ensemble_members<=1)
-    Rcpp::stop("EnsembleKalman::EnsembleKalman - number of ensemble members must be more than 1.");
+    ilike::stop("EnsembleKalman::EnsembleKalman - number of ensemble members must be more than 1.");
   
   this->lag = lag_in;
   this->sequencer_limit_is_fixed = sequencer_limit_is_fixed_in;

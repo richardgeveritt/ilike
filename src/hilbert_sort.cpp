@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include <numeric>
 #include "hilbert_sort.h"
 
@@ -56,7 +57,7 @@ std::vector<size_t> hilbert_order(const arma::mat &points)
     return order;
   }
   if (k > 64)
-    Rcpp::stop("correlated = crank_nicolson(…) in a particle filter: the Hilbert sort of states with more than 64 coordinates is not available.");
+    ilike::stop("correlated = crank_nicolson(…) in a particle filter: the Hilbert sort of states with more than 64 coordinates is not available.");
   // (12 bits: 4096 cells per coordinate, about 0.002 standard deviations
   // wide near the centre, so that particles rarely share a cell; more only
   // costs time, the index's work growing with the bits)

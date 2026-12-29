@@ -1,4 +1,5 @@
 #include "mcmc_adaptor.h"
+#include "hooks.h"
 #include <cmath>
 #include "distributions.h"
 #include "utils.h"
@@ -122,7 +123,7 @@ Particle UnadjustedMCMC::move(RandomNumberGenerator &rng,
 void UnadjustedMCMC::adaptive_move_in_place(RandomNumberGenerator &rng, Particle &particle, Particle &scratch)
 {
   if (this->proposal->adaptor_needs_acceptance())
-    Rcpp::stop("This adaptor reads the move's acceptance rate, which an unadjusted move does not have (control_variate is the adaptor for unadjusted moves).");
+    ilike::stop("This adaptor reads the move's acceptance rate, which an unadjusted move does not have (control_variate is the adaptor for unadjusted moves).");
   this->proposal->prepare_mcmc_adaptation();
   scratch = particle;
   this->move_in_place(rng, particle);

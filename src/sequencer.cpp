@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include <sstream>
 #include "sequencer.h"
 #include "smc_criterion.h"
@@ -77,7 +78,7 @@ namespace ilike
     this->number_of_bisections = number_of_bisections_in;
 
     if ((this->schedules.size() < 1) || (this->schedules.size() < 1) || (this->schedules.size() != this->variable_names.size()))
-      Rcpp::stop("Sequencer::setup - invalid schedule.");
+      ilike::stop("Sequencer::setup - invalid schedule.");
 
     std::vector<size_t> sizes;
     sizes.reserve(this->schedules.size());
@@ -87,7 +88,7 @@ namespace ilike
          ++i)
     {
       if (this->schedules[i].size() < 1)
-        Rcpp::stop("Sequencer::setup - invalid schedule.");
+        ilike::stop("Sequencer::setup - invalid schedule.");
       sizes.push_back(this->schedules[i].size());
 
       use_final.push_back(true);
@@ -448,7 +449,7 @@ namespace ilike
         {
           if (this->current_bisect_value < this->schedules.back()[1]) // don't think this can happen, but checking anyway
           {
-            Rcpp::stop("Sequencer::find_next_target_bisection - first non-infinite value of schedule set too small.");
+            ilike::stop("Sequencer::find_next_target_bisection - first non-infinite value of schedule set too small.");
           }
         }
 
@@ -538,7 +539,7 @@ namespace ilike
   {
     // for now, just move on to the next target in the list
 
-    Rcpp::stop("Sequencer::find_next_target_quantile - not yet implemented.");
+    ilike::stop("Sequencer::find_next_target_quantile - not yet implemented.");
   }
 
   // new method:
@@ -638,7 +639,7 @@ namespace ilike
   {
     for (const std::string &name : sequence_names)
       if (std::find(model_variables.begin(), model_variables.end(), name) != model_variables.end())
-        Rcpp::stop("The variable of the sequence is called " + name + ", which is also a variable of this model. Give the sequence's variable another "
+        ilike::stop("The variable of the sequence is called " + name + ", which is also a variable of this model. Give the sequence's variable another "
                    "name in the algorithm section, one that the model does not use: for example sequence = annealing(beta, [0, 1]), or "
                    "repeat(T, variable = beta)." + std::string((name == "power") ? " (A section with no sequence calls it power.)" : ""));
   }

@@ -1,4 +1,5 @@
 #include "precondition_adaptor.h"
+#include "hooks.h"
 #include "langevin_proposal_kernel.h"
 #include "gaussian_proposal_info.h"
 #include "particle.h"
@@ -32,16 +33,16 @@ void PreconditionAdaptor::adapt(const AdaptationStep &step)
 {
   LangevinProposalKernel* kernel = dynamic_cast<LangevinProposalKernel*>(this->proposal);
   if (kernel == NULL)
-    Rcpp::stop("ilike::precondition goes with langevin (under unadjusted(…) or metropolis_hastings(…)) or adaptive_langevin.");
+    ilike::stop("ilike::precondition goes with langevin (under unadjusted(…) or metropolis_hastings(…)) or adaptive_langevin.");
   // (C3880) with a metric that depends on the position langevin does not use
   // its covariance: the mass learnt was set and never read. (Checked here: the
   // metric is given to the kernel after its adaptor.)
   if (kernel->uses_local_metric())
-    Rcpp::stop("ilike::precondition: the proposal's metric is local (metric = hierarchical or expanded_mean), so it has no mass to set; "
+    ilike::stop("ilike::precondition: the proposal's metric is local (metric = hierarchical or expanded_mean), so it has no mass to set; "
                "adapt its step with scale(), or learn a hierarchical metric with score_fit().");
   const size_t warm_up = this->warm_up_length();
   if (warm_up == 0)
-    Rcpp::stop("ilike::precondition needs until = iterations(n): the mass is learnt over the first n iterations, then fixed.");
+    ilike::stop("ilike::precondition needs until = iterations(n): the mass is learnt over the first n iterations, then fixed.");
   this->seen = this->seen + 1;
   const std::vector<std::string> variables = kernel->moved_variables();
   if (2*this->seen > warm_up)
@@ -50,7 +51,7 @@ void PreconditionAdaptor::adapt(const AdaptationStep &step)
     {
       const arma::colvec x = step.current->get_transformed_parameters(kernel).get_colvec(v);
       if (!x.is_finite())
-        Rcpp::stop("ilike::precondition: the draw of " + v + " is not finite.");
+        ilike::stop("ilike::precondition: the draw of " + v + " is not finite.");
       const bool fresh = (this->second.find(v) == this->second.end());
       this->first[v] = fresh ? x : arma::colvec(this->first[v] + x);
       this->second[v] = fresh ? arma::colvec(x%x) : arma::colvec(this->second[v] + x%x);
@@ -60,7 +61,7 @@ void PreconditionAdaptor::adapt(const AdaptationStep &step)
       {
         const arma::colvec g = kernel->gradient_estimate(this->rng, *step.current, v);
         if (!g.is_finite())
-          Rcpp::stop("ilike::precondition: the gradient at a point of " + v + " is not finite.");
+          ilike::stop("ilike::precondition: the gradient at a point of " + v + " is not finite.");
         this->gradient_sum[v] = fresh ? g : arma::colvec(this->gradient_sum[v] + g);
         this->cross[v] = fresh ? arma::colvec(x%g) : arma::colvec(this->cross[v] + x%g);
         if (this->dense)
@@ -76,7 +77,7 @@ void PreconditionAdaptor::adapt(const AdaptationStep &step)
   {
     GaussianProposalInfo* info = kernel->get_gaussian_proposal_info(v);
     if (info == NULL)
-      Rcpp::stop("ilike::precondition: the move has no mass for " + v + ".");
+      ilike::stop("ilike::precondition: the move has no mass for " + v + ".");
     const arma::colvec mean = this->first[v]/c;
     const arma::colvec raw_variance = this->second[v]/c - mean%mean;
     const arma::colvec variance = arma::clamp(raw_variance, this->epsilon, arma::datum::inf);

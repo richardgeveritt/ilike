@@ -2,6 +2,7 @@
 #define FACTOR_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 using namespace Rcpp;
 
 #include "parameters.h"
@@ -43,7 +44,7 @@ public:
                                              const std::string &variable2,
                                              const Parameters &input) const
   {
-    Rcpp::stop("Second derivatives (a Hessian, needed by metric = hessian) are not available for one of the move's factors: "
+    ilike::stop("Second derivatives (a Hessian, needed by metric = hessian) are not available for one of the move's factors: "
                "give its density a second_gradient (density(log = …, gradient = …, second_gradient = …)).");
   }
   

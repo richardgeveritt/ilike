@@ -1,4 +1,5 @@
 #include "choice_proposal_kernel.h"
+#include "hooks.h"
 
 namespace ilike
 {
@@ -56,10 +57,10 @@ const ProposalKernel* ChoiceProposalKernel::chosen(const Particle &particle) con
 {
   const double* value = this->tuning_values(particle);
   if (value == NULL)
-    Rcpp::stop("choose([...]) is used in SMC_with_MCMC, where each particle carries the kernel it uses.");
+    ilike::stop("choose([...]) is used in SMC_with_MCMC, where each particle carries the kernel it uses.");
   long k = std::lround(value[0]);
   if ((k < 0) || (size_t(k) >= this->components.size()))
-    Rcpp::stop("choose: a particle's kernel index is out of range.");
+    ilike::stop("choose: a particle's kernel index is out of range.");
   return this->components[size_t(k)].get();
 }
 
@@ -87,14 +88,14 @@ Parameters ChoiceProposalKernel::simulate(RandomNumberGenerator &rng,
 Parameters ChoiceProposalKernel::subsample_simulate(RandomNumberGenerator &rng,
                                                     const Particle &particle) const
 {
-  Rcpp::stop("choose with subsampling is not available.");
+  ilike::stop("choose with subsampling is not available.");
 }
 
 Parameters ChoiceProposalKernel::subsample_simulate(RandomNumberGenerator &rng,
                                                     const std::string &variable,
                                                     const Particle &particle) const
 {
-  Rcpp::stop("choose with subsampling is not available.");
+  ilike::stop("choose with subsampling is not available.");
 }
 
 double ChoiceProposalKernel::specific_evaluate_kernel(const Particle &proposed_particle,
@@ -107,21 +108,21 @@ double ChoiceProposalKernel::specific_evaluate_kernel(const Particle &proposed_p
 double ChoiceProposalKernel::specific_subsample_evaluate_kernel(const Particle &proposed_particle,
                                                                 const Particle &old_particle) const
 {
-  Rcpp::stop("choose with subsampling is not available.");
+  ilike::stop("choose with subsampling is not available.");
 }
 
 arma::mat ChoiceProposalKernel::specific_gradient_of_log(const std::string &variable,
                                                          const Particle &proposed_particle,
                                                          const Particle &old_particle)
 {
-  Rcpp::stop("choose: the gradient of the proposal's log density is not available.");
+  ilike::stop("choose: the gradient of the proposal's log density is not available.");
 }
 
 arma::mat ChoiceProposalKernel::specific_subsample_gradient_of_log(const std::string &variable,
                                                                    const Particle &proposed_particle,
                                                                    const Particle &old_particle)
 {
-  Rcpp::stop("choose: the gradient of the proposal's log density is not available.");
+  ilike::stop("choose: the gradient of the proposal's log density is not available.");
 }
 
 void ChoiceProposalKernel::smc_adapt(SMCOutput* current_state)

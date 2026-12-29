@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include "discrete_gradient_proposal_kernel.h"
 #include "zeroth_order.h"
 #include "gradient_estimator.h"
@@ -75,12 +76,12 @@ void DiscreteGradientProposalKernel::categorical_changes(const Particle &particl
   x = arma::vectorise(static_cast<const Parameters&>(particle.parameters)[this->variable]);
   for (arma::uword i = 0; i < x.n_elem; ++i)
     if ((x(i) < 1.0) || (x(i) > double(K)) || (x(i) != std::floor(x(i))))
-      Rcpp::stop("ilike::" + own + "(" + this->variable + "): " + this->variable + " holds " + std::to_string(x(i)) +
+      ilike::stop("ilike::" + own + "(" + this->variable + "): " + this->variable + " holds " + std::to_string(x(i)) +
                  ", which is not one of its categories 1, …, " + std::to_string(K) + ".");
   const Data empty;
   const arma::mat G = this->onehot(particle.parameters, (this->data != NULL) ? *this->data : empty, K);
   if ((G.n_rows != x.n_elem) || (G.n_cols != K))
-    Rcpp::stop("ilike::" + own + "(" + this->variable + "): the one-hot gradient has the wrong size.");
+    ilike::stop("ilike::" + own + "(" + this->variable + "): the one-hot gradient has the wrong size.");
   D.set_size(x.n_elem, K);
   for (arma::uword i = 0; i < x.n_elem; ++i)
   {
@@ -140,12 +141,12 @@ void DiscreteGradientProposalKernel::estimated_flips(const Particle &particle, a
   x = arma::vectorise(static_cast<const Parameters&>(particle.parameters)[this->variable]);
   for (arma::uword i = 0; i < x.n_elem; ++i)
     if ((x(i) != 0.0) && (x(i) != 1.0))
-      Rcpp::stop("ilike::" + own + "(" + this->variable + "): " + this->variable + " holds " + std::to_string(x(i)) +
+      ilike::stop("ilike::" + own + "(" + this->variable + "): " + this->variable + " holds " + std::to_string(x(i)) +
                  "; it is for variables of 0/1 elements (bern), and categorical ones are not available yet.");
   GradientEstimatorOutput* output = particle.get_gradient_estimator_output(this);
   const arma::colvec g = arma::vectorise(output->get_gradient_of_log(this->variable, this->index.get(), particle));
   if (g.n_elem != x.n_elem)
-    Rcpp::stop("ilike::" + own + "(" + this->variable + "): the gradient has " + std::to_string(g.n_elem) + " elements, " +
+    ilike::stop("ilike::" + own + "(" + this->variable + "): the gradient has " + std::to_string(g.n_elem) + " elements, " +
                this->variable + " " + std::to_string(x.n_elem) + ".");
   d = g % (1.0 - 2.0*x);
   // (a NaN gradient, e.g. outside a support: no flip is informed)
@@ -327,28 +328,28 @@ double DiscreteGradientProposalKernel::specific_subsample_evaluate_kernel(const 
 Parameters DiscreteGradientProposalKernel::subsample_simulate(RandomNumberGenerator &rng,
                                                               const Particle &particle) const
 {
-  Rcpp::stop("DiscreteGradientProposalKernel::subsample_simulate - not written yet.");
+  ilike::stop("DiscreteGradientProposalKernel::subsample_simulate - not written yet.");
 }
 
 Parameters DiscreteGradientProposalKernel::subsample_simulate(RandomNumberGenerator &rng,
                                                               const std::string &variable,
                                                               const Particle &particle) const
 {
-  Rcpp::stop("DiscreteGradientProposalKernel::subsample_simulate - not written yet.");
+  ilike::stop("DiscreteGradientProposalKernel::subsample_simulate - not written yet.");
 }
 
 arma::mat DiscreteGradientProposalKernel::specific_gradient_of_log(const std::string &variable,
                                                                    const Particle &proposed_particle,
                                                                    const Particle &old_particle)
 {
-  Rcpp::stop("DiscreteGradientProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("DiscreteGradientProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 arma::mat DiscreteGradientProposalKernel::specific_subsample_gradient_of_log(const std::string &variable,
                                                                              const Particle &proposed_particle,
                                                                              const Particle &old_particle)
 {
-  Rcpp::stop("DiscreteGradientProposalKernel::specific_subsample_gradient_of_log - not written yet.");
+  ilike::stop("DiscreteGradientProposalKernel::specific_subsample_gradient_of_log - not written yet.");
 }
 
 void DiscreteGradientProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

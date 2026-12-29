@@ -1,4 +1,5 @@
 #include "coupled_draws.h"
+#include "hooks.h"
 #include "nan_weights.h"
 #include "reproject_transformation.h"
 #include "model_jump_transformation.h"
@@ -133,7 +134,7 @@ SMCMCMCMove::SMCMCMCMove(RandomNumberGenerator* rng_in,
   this->proposed_particles_inputted = true;
   
   if (initial_points_in.size()==0)
-    Rcpp::stop("SMCMCMCMove::SMCMCMCMove - need more than one initialising point.");
+    ilike::stop("SMCMCMCMove::SMCMCMCMove - need more than one initialising point.");
 
   this->parallel = parallel_in;
   this->the_worker.reset(new SequentialSMCWorker(this));
@@ -269,7 +270,7 @@ SMCMCMCMove::SMCMCMCMove(RandomNumberGenerator* rng_in,
   this->proposed_particles_inputted = true;
   
   if (initial_points_in.size()==0)
-    Rcpp::stop("SMCMCMCMove::SMCMCMCMove - need more than one initialising point.");
+    ilike::stop("SMCMCMCMove::SMCMCMCMove - need more than one initialising point.");
 
   this->parallel = parallel_in;
   this->the_worker.reset(new SequentialSMCWorker(this));
@@ -752,7 +753,7 @@ void SMCMCMCMove::link_kernel(const std::vector<const MCMC*> &moves)
 {
   SymmetricScanMCMC* scan = dynamic_cast<SymmetricScanMCMC*>(this->mcmc.get());
   if (scan == NULL)
-    Rcpp::stop("SMCMCMCMove::link_kernel: an annealed path's moves are a symmetric scan.");
+    ilike::stop("SMCMCMCMove::link_kernel: an annealed path's moves are a symmetric scan.");
   bool transform = !this->proposals_to_transform_for.empty();
   scan->link(moves);
   this->take_proposals(transform);
@@ -765,18 +766,18 @@ std::vector<Parameters> SMCMCMCMove::reference_backwards(const Parameters &end, 
   // made by the moves at its point g (after reweighting to it); the last
   // point only reweights, unless the moves also run there
   if (this->sequencer.schedules.size() != 1)
-    Rcpp::stop("A conditional run with its reference made backwards needs one schedule variable.");
+    ilike::stop("A conditional run with its reference made backwards needs one schedule variable.");
   const std::vector<double> &schedule = this->sequencer.schedules.back();
   if (schedule.size() < 2)
-    Rcpp::stop("A conditional run with its reference made backwards needs a schedule of at least two points.");
+    ilike::stop("A conditional run with its reference made backwards needs a schedule of at least two points.");
   const size_t G = schedule.size() - (this->mcmc_at_last_step ? 0 : 1);
   const arma::mat* last = end.find_vector(variable);
   if (last == NULL)
-    Rcpp::stop("A conditional run's reference: the point has no variable " + variable + ".");
+    ilike::stop("A conditional run's reference: the point has no variable " + variable + ".");
   std::vector<Parameters> reference(G);
   reference[G - 1][variable] = *last;
   if (!estimated.empty() && (chain == NULL))
-    Rcpp::stop("A conditional run with estimated factors needs the chain's particle.");
+    ilike::stop("A conditional run with estimated factors needs the chain's particle.");
   // (C3) an estimate whose target the sequence changes (sequence =
   // parameter(epsilon, …), epsilon read by its data term) is weighted again
   // at each value with the same random numbers (case b): an importance
@@ -787,7 +788,7 @@ std::vector<Parameters> SMCMCMCMove::reference_backwards(const Parameters &end, 
     const VectorFactors* factors = dynamic_cast<const VectorFactors*>(this->factors.get());
     const SMC* inner = (factors != NULL) ? dynamic_cast<const SMC*>(estimator_of(factors->get_likelihood_estimator(f))) : NULL;
     if ((inner != NULL) && inner->follows_caller() && (dynamic_cast<const ImportanceSampler*>(inner) == NULL))
-      Rcpp::stop("conditional_smc(" + variable + ", …, sequence = parameter(…)): factor " + std::to_string(f + 1) + ", which reads " + variable +
+      ilike::stop("conditional_smc(" + variable + ", …, sequence = parameter(…)): factor " + std::to_string(f + 1) + ", which reads " + variable +
                  " and the sequence's parameter, is an estimate that draws again at each value of the parameter (an inner SMC "
                  "sampler or filter following it); only estimates by importance sampling, weighted again at each value with the "
                  "same points, are available with a parameter sequence.");
@@ -846,7 +847,7 @@ std::vector<Parameters> SMCMCMCMove::reference_backwards(const Parameters &end, 
   if (M > 0)
   {
     if ((M >= this->number_of_particles) || ((this->number_of_particles % M) != 0))
-      Rcpp::stop("A conditional run with waste-free chains: the number of chains must divide the number of particles, with at least two states each.");
+      ilike::stop("A conditional run with waste-free chains: the number of chains must divide the number of particles, with at least two states each.");
     this->reference_chain_states.resize(G);
     this->reference_rows.assign(G, 0);
   }
@@ -921,7 +922,7 @@ arma::mat SMCMCMCMove::run_conditionally_from(std::vector<Parameters> &points, c
                                               const Particle* chain, const std::vector<size_t> &estimated, Particle* chosen)
 {
   if (points.empty())
-    Rcpp::stop("A conditional run needs its first generation.");
+    ilike::stop("A conditional run needs its first generation.");
   // (the factors set up for these points before the reference is made)
   this->set_initial_particles(points, true);
   this->setup(Parameters());
@@ -941,7 +942,7 @@ arma::mat SMCMCMCMove::run_conditionally_from(std::vector<Parameters> &points, c
   output->write_to_file_flag = false;
   Particles &last = output->back();
   if (last.normalised_log_weights.n_elem != this->number_of_particles)
-    Rcpp::stop("A conditional run's last generation has " + std::to_string(last.normalised_log_weights.n_elem) + " weights, not " +
+    ilike::stop("A conditional run's last generation has " + std::to_string(last.normalised_log_weights.n_elem) + " weights, not " +
                std::to_string(this->number_of_particles) + ".");
   size_t k = LatentCandidates::draw_from(*this->rng, arma::rowvec(last.normalised_log_weights.t()));
   // (unbiased MCMC, UM-17) in a coupled step, the final draw coupled maximally
@@ -952,7 +953,7 @@ arma::mat SMCMCMCMove::run_conditionally_from(std::vector<Parameters> &points, c
   if (chosen != NULL)
   {
     if (last.is_flat())
-      Rcpp::stop("A conditional run with estimated factors: its last generation was kept flat, without the points' estimates.");
+      ilike::stop("A conditional run with estimated factors: its last generation was kept flat, without the points' estimates.");
     *chosen = last[k]->back();
   }
   return point[variable];
@@ -1027,7 +1028,7 @@ static void add_prior_draw_gradients(const Parameters &template_parameters, Subs
 static void estimate_points_basis_from_rows(SubspaceBasis &basis, const std::vector<arma::rowvec> &rows)
 {
   if (rows.empty())
-    Rcpp::stop("subspace " + basis.get_name() + " = active_subspace(" + basis.get_variable() + ", …, estimate = prior): no prior draw has a finite gradient.");
+    ilike::stop("subspace " + basis.get_name() + " = active_subspace(" + basis.get_variable() + ", …, estimate = prior): no prior draw has a finite gradient.");
   arma::mat G(rows.size(), rows[0].n_elem);
   for (size_t r = 0; r < rows.size(); ++r)
     G.row(r) = rows[r];
@@ -1078,7 +1079,7 @@ void SMCMCMCMove::share_initial_active_parts(SMCOutput* current_state)
     return;
   Particles &generation = current_state->back();
   if (generation.is_flat())
-    Rcpp::stop("subspace of points: the particles are not kept whole.");
+    ilike::stop("subspace of points: the particles are not kept whole.");
   for (auto &entry : this->prior_points_subspaces)
   {
     if (!entry.first->is_estimated())
@@ -1118,7 +1119,7 @@ void SMCMCMCMove::estimate_subspaces_before_run(const Parameters &template_param
     if (!entry.first->is_estimated())
     {
       if (entry.first->prior_draws() == 0)
-        Rcpp::stop("subspace " + entry.first->get_name() + ": estimated before the run only from prior draws (draws = n).");
+        ilike::stop("subspace " + entry.first->get_name() + ": estimated before the run only from prior draws (draws = n).");
       std::vector<arma::rowvec> rows;
       add_prior_draw_gradients(template_parameters, *entry.first, *entry.second, this->subspace_annealing_variable, rows);
       estimate_points_basis_from_rows(*entry.first, rows);
@@ -1181,7 +1182,7 @@ void SMCMCMCMove::add_population_adaptation()
   if (!this->factors->adapts_from_population())
     return;
   if (!this->factors->refreshes_after_adapt())
-    Rcpp::stop("SMC_with_MCMC: sav(…, at = adaptive) moves theta_hat between steps, so each particle's estimate must be re-evaluated at its own "
+    ilike::stop("SMC_with_MCMC: sav(…, at = adaptive) moves theta_hat between steps, so each particle's estimate must be re-evaluated at its own "
                "draws; that is written for path = nodes(…) (sav(at = adaptive, path = nodes(…))), or give at = a value.");
   this->add_transformation(std::make_shared<PathCacheTransformation>(this->factors.get(), this->index.get()));
 }
@@ -1311,7 +1312,7 @@ void SMCMCMCMove::transform_before_weighting(SMCOutput* current_state, const Par
     return;
   Particles &generation = current_state->back();
   if (generation.is_flat())
-    Rcpp::stop("transformation = reproject(…): the particles are not kept whole (an SMC with transformations keeps rich generations).");
+    ilike::stop("transformation = reproject(…): the particles are not kept whole (an SMC with transformations keeps rich generations).");
   Parameters chosen = this->sequencer.schedule_parameters.deep_copy();
   set_schedule_in_place(this->sequencer.schedule_parameters, previous_schedule);
   try
@@ -1493,11 +1494,11 @@ void SMCMCMCMove::prepare_tuning(SMCOutput* current_state, bool conditioned)
   if (this->tuners.empty())
     return;
   if (this->waste_free_chains > 0)
-    Rcpp::stop("smc_adapt = esjd(…) is not available with waste-free SMC.");
+    ilike::stop("smc_adapt = esjd(…) is not available with waste-free SMC.");
   // ((L1) a conditioned run moves rich particles through the sequential
   // worker, which reads the tunings: no restriction on the factors)
   if (!conditioned && !this->can_move_flat() && (this->rich_chunk_mode() == 0))
-    Rcpp::stop("smc_adapt = esjd(…) is not available for this model's SMC moves (the factors must be exact, "
+    ilike::stop("smc_adapt = esjd(…) is not available for this model's SMC moves (the factors must be exact, "
                "annealed, or support parallel chunks or copies).");
 
   size_t N = this->number_of_particles;
@@ -1819,7 +1820,7 @@ void SMCMCMCMove::simulate_rich_in_chunks(SMCOutput* current_state)
                          // what is kept outlives the group's copy
                          if (own_factors && (particles[j].factor_variables != NULL) &&
                              !particles[j].factor_variables->repoint_to(this->factors.get()))
-                           Rcpp::stop("SMCMCMCMove::simulate_rich_in_chunks: the factors could not be repointed.");
+                           ilike::stop("SMCMCMCMove::simulate_rich_in_chunks: the factors could not be repointed.");
                          made[first + j].reset(new SinglePointMoveOutput(std::move(particles[j])));
                        }
                      }
@@ -1828,7 +1829,7 @@ void SMCMCMCMove::simulate_rich_in_chunks(SMCOutput* current_state)
   {
     for (auto &m : made)
       if ((m != NULL) && !m->repoint_to(this->factors.get()))
-        Rcpp::stop("SMCMCMCMove::simulate_rich_in_chunks: the factors could not be repointed.");
+        ilike::stop("SMCMCMCMove::simulate_rich_in_chunks: the factors could not be repointed.");
   }
   for (auto &m : made)
     generation->push_back(m.release());
@@ -1937,7 +1938,7 @@ void SMCMCMCMove::restore_particle(Particle &particle,
                                                       this->cancelled_index.get(),
                                                       generation.adaptive_summaries.colptr(row),
                                                       restore_parameters))
-    Rcpp::stop("SMCMCMCMove::restore_particle: the factors of a particle could not be restored.");
+    ilike::stop("SMCMCMCMove::restore_particle: the factors of a particle could not be restored.");
   if (particle.ensemble_factor_variables != NULL)
   {
     particle.ensemble_factor_variables.reset();
@@ -2002,7 +2003,7 @@ void SMCMCMCMove::move_waste_free(Particles* next_particles,
       if (keep_records && (state.factor_variables != NULL))
       {
         if (!state.factor_variables->has_compact_values())
-          Rcpp::stop("SMCMCMCMove::move_waste_free: a factor has no compact record.");
+          ilike::stop("SMCMCMCMove::move_waste_free: a factor has no compact record.");
         number_of_records = state.factor_variables->number_of_compact_values();
         next_particles->flat_points.set_number_of_extra_columns(number_of_records);
         next_particles->flat_record_writer.reset(state.factor_variables->duplicate());
@@ -2010,7 +2011,7 @@ void SMCMCMCMove::move_waste_free(Particles* next_particles,
       }
       next_particles->flat_points.prepare(state.parameters, N);
       if (size < 0)
-        Rcpp::stop("SMCMCMCMove::move_waste_free: a factor has no adaptive summary.");
+        ilike::stop("SMCMCMCMove::move_waste_free: a factor has no adaptive summary.");
       summary_size = size;
       next_particles->adaptive_summaries.set_size(size_t(summary_size), N);
       next_particles->flat_summary_evaluator.reset(factor_variables->duplicate());
@@ -2020,7 +2021,7 @@ void SMCMCMCMove::move_waste_free(Particles* next_particles,
       next_particles->adaptive_summary_state = 1;
     });
     if (size != summary_size)
-      Rcpp::stop("SMCMCMCMove::move_waste_free: the particles' adaptive summaries differ in size.");
+      ilike::stop("SMCMCMCMove::move_waste_free: the particles' adaptive summaries differ in size.");
     if (number_of_records > 0)
     {
       records.resize(number_of_records);
@@ -2108,7 +2109,7 @@ void SMCMCMCMove::waste_free_step(Particles* next_particles, Particles* current_
                                   bool flat_possible, const std::string &who)
 {
   if (this->adaptive_termination() != NULL)
-    Rcpp::stop(who + " needs a fixed number of MCMC iterations, not adaptive_iterations.");
+    ilike::stop(who + " needs a fixed number of MCMC iterations, not adaptive_iterations.");
   if (flat_possible)
   {
     this->move_waste_free(next_particles, current_particles, generation);
@@ -2118,7 +2119,7 @@ void SMCMCMCMove::waste_free_step(Particles* next_particles, Particles* current_
   if (!rich.empty())
   {
     const std::string flat = this->flat_move_obstacle();
-    Rcpp::stop(who + " is not available here: " + rich + (flat.empty() ? std::string() : " (and for flat generations: " + flat + ")") + ".");
+    ilike::stop(who + " is not available here: " + rich + (flat.empty() ? std::string() : " (and for flat generations: " + flat + ")") + ".");
   }
   this->move_waste_free_rich(next_particles, current_particles, generation);
 }
@@ -2140,7 +2141,7 @@ void SMCMCMCMove::move_waste_free_rich(Particles* next_particles,
                                        size_t generation)
 {
   if (current_particles->is_flat())
-    Rcpp::stop("SMCMCMCMove::move_waste_free_rich: the current generation is flat.");
+    ilike::stop("SMCMCMCMove::move_waste_free_rich: the current generation is flat.");
   WasteFreeChains plan = this->plan_waste_free_chains(next_particles, current_particles, generation);
   const size_t N = this->number_of_particles, M = plan.M, P = plan.P, B = plan.B, K = plan.K;
   const int mode = this->rich_chunk_mode();
@@ -2176,7 +2177,7 @@ void SMCMCMCMove::move_waste_free_rich(Particles* next_particles,
                        drawing.reset(new FactorsDrawingFromGroup(this->factors.get(), &group_rng, &group_seed, this->factor_rng_pointer(), this->factor_seed_pointer()));
                      auto use_group_factors = [&](Particle &particle) {
                        if (group_copy && (particle.factor_variables != NULL) && !particle.factor_variables->repoint_to(factors_for_group))
-                         Rcpp::stop("SMCMCMCMove::move_waste_free_rich: the factors could not be repointed.");
+                         ilike::stop("SMCMCMCMove::move_waste_free_rich: the factors could not be repointed.");
                      };
                      Particle current;
                      Particle scratch;
@@ -2192,7 +2193,7 @@ void SMCMCMCMove::move_waste_free_rich(Particles* next_particles,
                          auto keep = [&](const Particle &state, size_t row) {
                            Particle kept = state;
                            if (group_copy && (kept.factor_variables != NULL) && !kept.factor_variables->repoint_to(this->factors.get()))
-                             Rcpp::stop("SMCMCMCMove::move_waste_free_rich: the factors could not be repointed.");
+                             ilike::stop("SMCMCMCMove::move_waste_free_rich: the factors could not be repointed.");
                            kept.target_evaluated = kept.get_cached_likelihoods(this->index.get());
                            kept.previous_self = &ancestor;
                            kept.tuning = NULL;
@@ -2261,7 +2262,7 @@ SMCMCMCMove::WasteFreeChains SMCMCMCMove::plan_waste_free_chains(Particles* next
   const size_t N = this->number_of_particles;
   const size_t M = this->waste_free_chains;
   if ((M == 0) || (M > N) || ((N % M) != 0))
-    Rcpp::stop("SMC_with_MCMC: waste_free_chains must divide the number of particles.");
+    ilike::stop("SMC_with_MCMC: waste_free_chains must divide the number of particles.");
   const size_t P = N/M;
   plan.M = M;
   plan.P = P;
@@ -2278,10 +2279,10 @@ SMCMCMCMove::WasteFreeChains SMCMCMCMove::plan_waste_free_chains(Particles* next
   if (!this->reference.empty())
   {
     if ((generation == 0) || (generation >= this->reference_rows.size()) || (generation >= this->reference_chain_states.size()))
-      Rcpp::stop("A conditional run with waste-free chains has more generations than its reference.");
+      ilike::stop("A conditional run with waste-free chains has more generations than its reference.");
     plan.reference_chain = &this->reference_chain_states[generation];
     if (plan.reference_chain->empty() || (plan.reference_chain->size() > P))
-      Rcpp::stop("A conditional run with waste-free chains: the reference chain does not fit the chains of the run.");
+      ilike::stop("A conditional run with waste-free chains: the reference chain does not fit the chains of the run.");
     const size_t r = this->reference_rows[generation - 1];
     plan.ancestors[0] = r;
     const bool multinomial = !this->is_resampling_scheme_given() || (this->get_resampling_scheme() == ResamplingScheme::multinomial);
@@ -2471,7 +2472,7 @@ void SMCMCMCMove::move_flat(Particles* next_particles,
       if (keep_records && (current.factor_variables != NULL))
       {
         if (!current.factor_variables->has_compact_values())
-          Rcpp::stop("SMCMCMCMove::move_flat: a factor has no compact record.");
+          ilike::stop("SMCMCMCMove::move_flat: a factor has no compact record.");
         number_of_records = current.factor_variables->number_of_compact_values();
         next_particles->flat_points.set_number_of_extra_columns(number_of_records);
         next_particles->flat_record_writer.reset(current.factor_variables->duplicate());
@@ -2553,7 +2554,7 @@ void SMCMCMCMove::move_flat(Particles* next_particles,
       {
         next_particles->flat_final_points.prepare(current.parameters, N);
         if (size < 0)
-          Rcpp::stop("SMCMCMCMove::move_flat: a factor has no adaptive summary.");
+          ilike::stop("SMCMCMCMove::move_flat: a factor has no adaptive summary.");
         summary_size = size;
         next_particles->adaptive_summaries.set_size(size_t(summary_size), N);
         next_particles->flat_summary_evaluator.reset(factor_variables->duplicate());
@@ -2565,7 +2566,7 @@ void SMCMCMCMove::move_flat(Particles* next_particles,
       next_particles->flat_final_points.set_point(i, current.parameters);
       if (size != summary_size)
       {
-        Rcpp::stop("SMCMCMCMove::move_flat: the particles' adaptive summaries differ in size.");
+        ilike::stop("SMCMCMCMove::move_flat: the particles' adaptive summaries differ in size.");
       }
       if (summary_size > 0)
         factor_variables->adaptive_summary(this->index.get(), next_particles->adaptive_summaries.colptr(i));
@@ -2656,10 +2657,10 @@ void SMCMCMCMove::adapt_moves(SMCOutput* current_state)
   // the previous round's population for this step (chosen in R, by the
   // nearest position on the path's barrier scale)
   if (call >= this->adaptation_map.size())
-    Rcpp::stop("SMC_with_MCMC with rounds: this round has more steps than the previous round's populations were matched to.");
+    ilike::stop("SMC_with_MCMC with rounds: this round has more steps than the previous round's populations were matched to.");
   const size_t entry = this->adaptation_map[call];
   if (entry >= this->adaptation_source->populations.size())
-    Rcpp::stop("SMC_with_MCMC with rounds: a step is matched to a population the previous round did not record.");
+    ilike::stop("SMC_with_MCMC with rounds: a step is matched to a population the previous round did not record.");
   SMCOutput stand_in;
   stand_in.hold_generation(this->adaptation_source->populations[entry]);
   this->mcmc->smc_adapt(&stand_in);
@@ -2691,7 +2692,7 @@ void SMCMCMCMove::evaluate_surrogates(Particles &generation)
 {
   const std::string obstacle = this->surrogate_obstacle();
   if (!obstacle.empty())
-    Rcpp::stop("surrogate factors (screen = […])" + std::string(this->chains_only ? "" : " in SMC with MCMC moves") + ": not available when " + obstacle + ".");
+    ilike::stop("surrogate factors (screen = […])" + std::string(this->chains_only ? "" : " in SMC with MCMC moves") + ": not available when " + obstacle + ".");
   if (generation.is_flat())
     this->make_generation_whole(generation);
   const Index* surrogates = this->mcmc->get_surrogate_index();
@@ -2832,7 +2833,7 @@ void SMCMCMCMove::choose_screen_tolerance(Particles &generation, std::unique_ptr
     this->make_generation_whole(generation);
   const size_t n = generation.size();
   if (pass->reuse && (this->waste_free_chains > 0))
-    Rcpp::stop("smc_adapt = pass(" + pass->variable + ", …, reuse = TRUE): not available with waste-free chains.");
+    ilike::stop("smc_adapt = pass(" + pass->variable + ", …, reuse = TRUE): not available with waste-free chains.");
   auto ancestor = [&generation, n](size_t i) { return (generation.ancestor_variables.size() == n) ? generation.ancestor_variables[i] : i; };
   // trial proposals (discarded), and each point's first-stage summary
   std::vector<Particle> trials(n);
@@ -2852,12 +2853,12 @@ void SMCMCMCMove::choose_screen_tolerance(Particles &generation, std::unique_ptr
       current.factor_variables->evaluate_likelihoods(this->cancelled_index.get());
     made[i] = this->mcmc->screen_trial(*this->rng, current, trials[i], log_terms[i]);
     if (!made[i])
-      Rcpp::stop("smc_adapt = pass(" + pass->variable + ", …): this move cannot make the pilot's trial proposals.");
+      ilike::stop("smc_adapt = pass(" + pass->variable + ", …): this move cannot make the pilot's trial proposals.");
     if (m < 0)
       m = current.factor_variables->adaptive_summary_size(first);
   }
   if (m < 0)
-    Rcpp::stop("smc_adapt = pass(" + pass->variable + ", …): the first stage's factors cannot be evaluated again at another "
+    ilike::stop("smc_adapt = pass(" + pass->variable + ", …): the first stage's factors cannot be evaluated again at another "
                "tolerance from what they stored (use an ABC sbi(…) surrogate).");
   arma::mat current_summaries(std::max(m, 1), n, arma::fill::zeros), trial_summaries(std::max(m, 1), n, arma::fill::zeros);
   for (size_t i = 0; i < n; ++i)
@@ -2908,7 +2909,7 @@ void SMCMCMCMove::choose_screen_tolerance(Particles &generation, std::unique_ptr
     {
       VectorFactorVariables* variables = dynamic_cast<VectorFactorVariables*>(generation[ancestor(i)]->back().factor_variables.get());
       if (variables == NULL)
-        Rcpp::stop("smc_adapt = pass(" + pass->variable + ", …): not available with this model's factors.");
+        ilike::stop("smc_adapt = pass(" + pass->variable + ", …): not available with this model's factors.");
       variables->set_values_from_summary(first, current_summaries.colptr(i), this->sequencer.schedule_parameters);
     }
   // (reuse = TRUE, Everitt & Rowińska) each trial is the particle's first
@@ -2925,10 +2926,10 @@ void SMCMCMCMove::choose_screen_tolerance(Particles &generation, std::unique_ptr
         continue;
       VectorFactorVariables* trial_variables = dynamic_cast<VectorFactorVariables*>(trials[i].factor_variables.get());
       if (trial_variables == NULL)
-        Rcpp::stop("smc_adapt = pass(" + pass->variable + ", …, reuse = TRUE): not available with this model's factors.");
+        ilike::stop("smc_adapt = pass(" + pass->variable + ", …, reuse = TRUE): not available with this model's factors.");
       trial_variables->set_values_from_summary(first, trial_summaries.colptr(i), this->sequencer.schedule_parameters);
       if (!this->mcmc->move_from_trial(*this->rng, (*started)[i]->back(), trials[i]))
-        Rcpp::stop("smc_adapt = pass(" + pass->variable + ", …, reuse = TRUE): available for metropolis, metropolis_hastings "
+        ilike::stop("smc_adapt = pass(" + pass->variable + ", …, reuse = TRUE): available for metropolis, metropolis_hastings "
                    "and independent_mh moves (not exchange).");
     }
     started->ancestor_variables.resize(n);
@@ -3003,12 +3004,12 @@ void SMCMCMCMove::make_first_generation(SMCOutput* current_state)
 void SMCMCMCMove::run_chains(SMCOutput* output)
 {
   if (this->adaptive_termination() != NULL)
-    Rcpp::stop("adaptive_iterations chooses the number of iterations of each SMC step from the particles: "
+    ilike::stop("adaptive_iterations chooses the number of iterations of each SMC step from the particles: "
                "it is for SMC moves, not MCMC (use iterations(n)).");
   for (const ProposalKernel* kernel : this->mcmc->get_proposals())
     if (ESJDAdaptor* tuner = dynamic_cast<ESJDAdaptor*>(kernel->get_smc_adaptor()))
       if (tuner->is_choice())
-        Rcpp::stop("choose([...]) is used in SMC_with_MCMC, where the particles show which proposal moves them best "
+        ilike::stop("choose([...]) is used in SMC_with_MCMC, where the particles show which proposal moves them best "
                    "(in MCMC each chain would keep the proposal drawn at its start).");
   check_interrupt();
   // the starting points
@@ -3113,7 +3114,7 @@ void SMCMCMCMove::simulate_generation(SMCOutput* current_state, const Parameters
       {
         const std::string obstacle = this->adaptation_obstacle();
         if (!obstacle.empty())
-          Rcpp::stop("SMC_with_MCMC with rounds: not available when " + obstacle +
+          ilike::stop("SMC_with_MCMC with rounds: not available when " + obstacle +
                      " (each round takes its moves' tuning from the previous round's particles).");
       }
     }
@@ -3169,7 +3170,7 @@ void SMCMCMCMove::simulate_generation(SMCOutput* current_state, const Parameters
     }
     // update MCMC proposals (OA2a: or from another run's recorded population)
     if (!standalone && (this->adaptation_record || this->adaptation_source))
-      Rcpp::stop("SMC_with_MCMC with rounds: not available for an SMC inside another algorithm.");
+      ilike::stop("SMC_with_MCMC with rounds: not available for an SMC inside another algorithm.");
     this->adapt_moves(current_state);
     
     current_state->normalise_and_resample_weights();
@@ -3316,7 +3317,7 @@ void SMCMCMCMove::evaluate_smcfixed_part_smc(SMCOutput* current_state)
 void SMCMCMCMove::evaluate_smcadaptive_part_given_smcfixed_smc(SMCOutput* current_state)
 {
   if (!this->sequencer_limit_is_fixed)
-    Rcpp::stop("SMCMCMCMove::evaluate_smcadaptive_part_given_smcfixed_smc - need fixed sequencer limit if we are not conditioning on parameters.");
+    ilike::stop("SMCMCMCMove::evaluate_smcadaptive_part_given_smcfixed_smc - need fixed sequencer limit if we are not conditioning on parameters.");
 
   this->run_steps(current_state, NULL);
 }
@@ -3855,7 +3856,7 @@ void SMCMCMCMove::exchange_inner_filters(SMCOutput *current_state)
         Particle &particle = generation[i]->back();
         VectorFactorVariables* variables = dynamic_cast<VectorFactorVariables*>(particle.factor_variables.get());
         if (variables == NULL)
-          Rcpp::stop("SMC^2: the exchange step needs the particles' factor variables.");
+          ilike::stop("SMC^2: the exchange step needs the particles' factor variables.");
         double change = variables->replace_output(j);
         if (std::isnan(change))
           change = -arma::datum::inf; // (an old estimate of zero stays at weight zero)
@@ -3865,7 +3866,7 @@ void SMCMCMCMove::exchange_inner_filters(SMCOutput *current_state)
       arma::colvec weights = generation.previous_normalised_log_weights + log_u;
       double log_mean = log_sum_exp(weights);
       if (log_mean == -arma::datum::inf)
-        Rcpp::stop("SMC^2: after the exchange step every particle has weight zero.");
+        ilike::stop("SMC^2: after the exchange step every particle has weight zero.");
       generation.previous_normalised_log_weights = weights - log_mean;
       current_state->log_likelihood = current_state->log_likelihood + log_mean;
     }
@@ -4002,14 +4003,14 @@ double SMCMCMCMove::run_with_threshold(SMCOutput* simulation,
 void SMCMCMCMove::check_conditional_run(const std::string &who) const
 {
   if (this->follows_caller_target)
-    Rcpp::stop(who + ": an SMC sampler following its caller's sequence (SMC^2) cannot be run conditionally.");
+    ilike::stop(who + ": an SMC sampler following its caller's sequence (SMC^2) cannot be run conditionally.");
   if (this->waste_free_chains > 0)
-    Rcpp::stop(who + ": waste-free chains in a conditional run are not written yet.");
+    ilike::stop(who + ": waste-free chains in a conditional run are not written yet.");
   if (this->move_only_after_resampling)
-    Rcpp::stop(who + ": an SMC sampler that moves only after resampling cannot be run conditionally (whether it moves would depend "
+    ilike::stop(who + ": an SMC sampler that moves only after resampling cannot be run conditionally (whether it moves would depend "
                "on the whole population, the reference's weight included).");
   if ((this->mcmc != NULL) && this->mcmc->adapts())
-    Rcpp::stop(who + ": an SMC sampler whose moves are tuned from the population cannot be run conditionally (the reference "
+    ilike::stop(who + ": an SMC sampler whose moves are tuned from the population cannot be run conditionally (the reference "
                "is fixed before the run): give the moves fixed settings.");
 }
 
@@ -4042,14 +4043,14 @@ namespace ilike
 void SMCMCMCMove::set_coupled_pairs(size_t length, size_t lag, const std::vector<std::string> &unmoved, size_t cap)
 {
   if ((this->number_of_particles % 2) != 0)
-    Rcpp::stop("unbiased MCMC: the chains come in pairs (an even number of chains).");
+    ilike::stop("unbiased MCMC: the chains come in pairs (an even number of chains).");
   if (lag < 1)
-    Rcpp::stop("unbiased MCMC: the lag is at least 1.");
+    ilike::stop("unbiased MCMC: the lag is at least 1.");
   std::string why;
   if (!this->mcmc->can_couple(why))
-    Rcpp::stop("unbiased MCMC: " + why + ".");
+    ilike::stop("unbiased MCMC: " + why + ".");
   if (!this->mcmc->can_meet())
-    Rcpp::stop("unbiased MCMC: the chains would never meet: no move makes the two chains' proposals coincide (coupling = common "
+    ilike::stop("unbiased MCMC: the chains would never meet: no move makes the two chains' proposals coincide (coupling = common "
                "only brings the chains closer). Add a move whose proposals can be coupled to meet, such as a random walk.");
   // (UM-8.4) estimates: both chains' drawn from the same random numbers, so the
   // factors must say where their estimators draw them from
@@ -4059,10 +4060,10 @@ void SMCMCMCMove::set_coupled_pairs(size_t length, size_t lag, const std::vector
     std::vector<size_t*> seeds;
     size_t number_of_factors = 0;
     if (!this->factors->estimate_sources(generators, seeds, number_of_factors))
-      Rcpp::stop("unbiased MCMC: a factor's value is an estimate whose random numbers the coupling cannot reach (the factors of a "
+      ilike::stop("unbiased MCMC: a factor's value is an estimate whose random numbers the coupling cannot reach (the factors of a "
                  "state-space model); not available yet.");
     if (this->factors->adapts_from_population() || this->factors->advances_at_caller_target())
-      Rcpp::stop("unbiased MCMC: a factor's estimator changes as the algorithm runs (set from a population, or following an SMC's "
+      ilike::stop("unbiased MCMC: a factor's estimator changes as the algorithm runs (set from a population, or following an SMC's "
                  "target); the kernel of a coupled pair must stay the same.");
   }
   // the pairs need each chain's particle (not the flat form of a generation)
@@ -4072,21 +4073,21 @@ void SMCMCMCMove::set_coupled_pairs(size_t length, size_t lag, const std::vector
   this->coupled_pairs->lag = lag;
   this->coupled_pairs->unmoved = unmoved;
   if ((cap > 0) && ((cap < length) || (cap <= lag)))
-    Rcpp::stop("unbiased MCMC: the cap is at least the length and more than the lag.");
+    ilike::stop("unbiased MCMC: the cap is at least the length and more than the lag.");
   this->coupled_pairs->cap = cap;
 }
 
 const std::vector<bool>& SMCMCMCMove::get_pairs_met() const
 {
   if (!this->coupled_pairs)
-    Rcpp::stop("SMCMCMCMove::get_pairs_met: not a run of coupled pairs.");
+    ilike::stop("SMCMCMCMove::get_pairs_met: not a run of coupled pairs.");
   return this->coupled_pairs->met;
 }
 
 const std::vector<size_t>& SMCMCMCMove::get_meeting_times() const
 {
   if (!this->coupled_pairs)
-    Rcpp::stop("SMCMCMCMove::get_meeting_times: not a run of coupled pairs.");
+    ilike::stop("SMCMCMCMove::get_meeting_times: not a run of coupled pairs.");
   return this->coupled_pairs->meeting_times;
 }
 
@@ -4130,7 +4131,7 @@ void SMCMCMCMove::move_coupled_pairs(Particles* next_particles,
         continue;
       if ((a->n_rows == b->n_rows) && (a->n_cols == b->n_cols) && arma::approx_equal(*a, *b, "absdiff", 0.0))
         continue;
-      Rcpp::stop("unbiased MCMC: no move changes " + v + ", and the two chains of a pair start with different values of it, so "
+      ilike::stop("unbiased MCMC: no move changes " + v + ", and the two chains of a pair start with different values of it, so "
                  "they could never meet. Add a move on " + v + ", or start every chain at the same value of it (initial_values).");
     }
 

@@ -1,4 +1,5 @@
 #include "custom_proposal_kernel.h"
+#include "hooks.h"
 #include "likelihood_estimator_output.h"
 #include "likelihood_estimator.h"
 
@@ -98,21 +99,21 @@ Parameters CustomProposalKernel::subsample_simulate(RandomNumberGenerator &rng,
                                                     const Particle &particle) const
 {
   // no difference since size of data set does not impact on proposal
-  Rcpp::stop("CustomProposalKernel::subsample_simulate - not implemented.");
+  ilike::stop("CustomProposalKernel::subsample_simulate - not implemented.");
 }
 
 arma::mat CustomProposalKernel::specific_gradient_of_log(const std::string &variable,
                                                          const Particle &proposed_particle,
                                                          const Particle &old_particle)
 {
-  Rcpp::stop("CustomProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("CustomProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 arma::mat CustomProposalKernel::specific_subsample_gradient_of_log(const std::string &variable,
                                                                    const Particle &proposed_particle,
                                                                    const Particle &old_particle)
 {
-  Rcpp::stop("CustomProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("CustomProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 void CustomProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

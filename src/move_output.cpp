@@ -1,4 +1,5 @@
 #include "move_output.h"
+#include "hooks.h"
 
 #include <numeric>
 #include <unordered_map>
@@ -37,7 +38,7 @@ std::vector<size_t> positions_of_names(const std::vector<std::string> &names, co
   std::vector<size_t> positions = find_names(names, all);
   for (size_t k = 0; k < names.size(); ++k)
     if (positions[k] == all.size())
-      Rcpp::stop("The output of an adapting move: the column " + names[k] + " was not found.");
+      ilike::stop("The output of an adapting move: the column " + names[k] + " was not found.");
   return positions;
 }
 

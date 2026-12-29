@@ -1,4 +1,5 @@
 #include "coupled_draws.h"
+#include "hooks.h"
 #include "latent_candidates.h"
 #include <algorithm>
 #include <numeric>
@@ -413,7 +414,7 @@ void SMCOutput::evaluate_smcadaptive_part_given_smcfixed(const Parameters &given
 // an SMC has no steps of that kind
 static void no_smc_on_subsamples()
 {
-  Rcpp::stop("An SMC sampler or particle filter as a factor is not available on subsamples of the data.");
+  ilike::stop("An SMC sampler or particle filter as a factor is not available on subsamples of the data.");
 }
 
 void SMCOutput::subsample_simulate()
@@ -454,12 +455,12 @@ Parameters SMCOutput::stored_point(size_t g, size_t i) const
   // (CS2b-1) particle i's columns are its stored states (an SMC sampler's
   // particle may keep its MCMC chain: output_lengths), the last its point
   if (i >= generation.output_lengths.size())
-    Rcpp::stop("A path through an SMC run: a stored generation has fewer points than its weights.");
+    ilike::stop("A path through an SMC run: a stored generation has fewer points than its weights.");
   size_t column = 0;
   for (size_t j = 0; j <= i; ++j)
     column += size_t(generation.output_lengths[j]);
   if ((column == 0) || (column > generation.points_transposed.n_cols))
-    Rcpp::stop("A path through an SMC run: a stored generation's particle " + std::to_string(i) + " has no point.");
+    ilike::stop("A path through an SMC run: a stored generation's particle " + std::to_string(i) + " has no point.");
   i = column - 1;
   Parameters point;
   size_t row = 0;
@@ -477,11 +478,11 @@ std::vector<size_t> SMCOutput::select_path(RandomNumberGenerator &rng, bool back
 {
   const size_t G = this->number_of_stored_generations();
   if (G == 0)
-    Rcpp::stop("A path through an SMC run needs its generations kept.");
+    ilike::stop("A path through an SMC run needs its generations kept.");
   if (!this->compacted)
     for (const Particles &generation : this->all_particles)
       if (generation.flat)
-        Rcpp::stop("A path through an SMC run needs its particles kept individually.");
+        ilike::stop("A path through an SMC run needs its particles kept individually.");
   // a generation's weights (unnormalised: a run inside a factor ends without
   // normalising its last generation's; the draws need them only up to a
   // constant per generation) and its number of points
@@ -499,7 +500,7 @@ std::vector<size_t> SMCOutput::select_path(RandomNumberGenerator &rng, bool back
   std::vector<size_t> chosen(G, 0);
   const arma::colvec &last = weights(G - 1);
   if (last.n_elem == 0)
-    Rcpp::stop("A path through an SMC run needs its last generation's weights.");
+    ilike::stop("A path through an SMC run needs its last generation's weights.");
   chosen[G - 1] = LatentCandidates::draw_from(rng, arma::rowvec(last.t()));
   if (coupled != NULL)
     chosen[G - 1] = coupled->couple_one("final", probabilities_of_log_weights(last), chosen[G - 1]);
@@ -531,7 +532,7 @@ std::vector<size_t> SMCOutput::select_path(RandomNumberGenerator &rng, bool back
       const std::vector<size_t> &ancestors = this->compacted ? this->compact_generations[g].ancestors
                                                              : this->all_particles[g - 1].ancestor_variables;
       if (ancestors.size() <= chosen[g])
-        Rcpp::stop("A path through an SMC run needs each generation's ancestors.");
+        ilike::stop("A path through an SMC run needs each generation's ancestors.");
       chosen[g - 1] = ancestors[chosen[g]];
     }
   }
@@ -546,11 +547,11 @@ arma::mat SMCOutput::path_matrix(const std::vector<size_t> &chosen, const std::s
     Parameters point = this->stored_point(g, chosen[g]);
     const arma::mat* found = static_cast<const Parameters&>(point).find_vector(variable);
     if (found == NULL)
-      Rcpp::stop(who + ": the inner algorithm's points have no variable " + variable + " (it takes the name of the inner state).");
+      ilike::stop(who + ": the inner algorithm's points have no variable " + variable + " (it takes the name of the inner state).");
     if (g == 0)
       path.set_size(chosen.size(), found->n_elem);
     if (found->n_elem != path.n_cols)
-      Rcpp::stop(who + ": " + variable + " changes size between times.");
+      ilike::stop(who + ": " + variable + " changes size between times.");
     path.row(g) = arma::rowvec(arma::vectorise(*found).t());
   }
   return path;
@@ -926,13 +927,13 @@ arma::mat SMCOutput::get_gradient_of_log(const std::string &variable,
   // (generalised-bayes.md GB-19 S2) an ABC likelihood through a generator
   if ((sampler != NULL) && sampler->has_abc_gradient())
     return sampler->abc_gradient_of_log(x, variable, this);
-  Rcpp::stop("SMCOutput::get_gradient_of_log - not yet implemented.");
+  ilike::stop("SMCOutput::get_gradient_of_log - not yet implemented.");
 }
 
 arma::mat SMCOutput::subsample_get_gradient_of_log(const std::string &variable,
                                                    const Parameters &x)
 {
-  Rcpp::stop("SMCOutput::get_gradient_of_log - not yet implemented.");
+  ilike::stop("SMCOutput::get_gradient_of_log - not yet implemented.");
 }
 
 void SMCOutput::set_time()
@@ -1268,7 +1269,7 @@ void SMCOutput::compact_values(double *values) const
   // only read here)
   Particles &particles = const_cast<SMCOutput*>(this)->all_particles[g];
   if ((particles.size() != N) || (particles.unnormalised_log_weights.n_elem != N))
-    Rcpp::stop("SMCOutput::compact_values: the generation to record does not have the filter's number of points (internal error).");
+    ilike::stop("SMCOutput::compact_values: the generation to record does not have the filter's number of points (internal error).");
   values[1] = 1.0;
   values[2] = this->log_likelihood;
   values[3] = this->times.empty() ? 0.0 : this->times.back();
@@ -1283,7 +1284,7 @@ void SMCOutput::compact_values(double *values) const
   // written as they are: write_to_file)
   const bool filter = (dynamic_cast<const ParticleFilter*>(this->estimator) != NULL);
   if (!filter && (particles.normalised_log_weights.n_elem != N))
-    Rcpp::stop("SMCOutput::compact_values: the generation to record does not have a normalised weight for each point (internal error).");
+    ilike::stop("SMCOutput::compact_values: the generation to record does not have a normalised weight for each point (internal error).");
   const double log_total = filter ? log_sum_exp(particles.unnormalised_log_weights) : 0.0;
   for (size_t i = 0; i < N; ++i)
   {
@@ -1301,7 +1302,7 @@ void SMCOutput::compact_values(double *values) const
   {
     arma::rowvec point = particles.particles[i]->back().get_rowvec(this->estimator->vector_variables);
     if (point.n_elem != d)
-      Rcpp::stop("SMCOutput::compact_values: a point does not have the filter's dimension (internal error).");
+      ilike::stop("SMCOutput::compact_values: a point does not have the filter's dimension (internal error).");
     std::copy(point.begin(), point.end(), points + i*d);
   }
 }
@@ -1453,7 +1454,7 @@ void SMCOutput::write_to_file(const std::string &dir_name,
       // iteration and must stay aligned.
       if ((deque_index >= this->llhds.size()) || (deque_index >= this->times.size()))
       {
-        Rcpp::stop("SMCOutput::write_to_file: output for SMC iteration " +
+        ilike::stop("SMCOutput::write_to_file: output for SMC iteration " +
                    std::to_string(iteration+1) + " is incomplete (" +
                    std::to_string(this->all_particles.size()) + " particle sets, " +
                    std::to_string(this->llhds.size()) + " log-likelihoods, " +
@@ -1531,13 +1532,13 @@ void SMCOutput::write_to_file(const std::string &dir_name,
           {
             size_t remaining = total_rows - column_offset;
             if (size_t(p->length()) > remaining)
-              Rcpp::stop("SMCOutput::write_to_file: a particle's points do not match the expected output size.");
+              ilike::stop("SMCOutput::write_to_file: a particle's points do not match the expected output size.");
             column_offset += p->fill_vector_points_transposed(written_names,
                                                               combined_transposed,
                                                               column_offset);
           }
           if (column_offset != total_rows)
-            Rcpp::stop("SMCOutput::write_to_file: the particles' points do not match the stored output lengths.");
+            ilike::stop("SMCOutput::write_to_file: the particles' points do not match the stored output lengths.");
           h5_write_mat_transposed(iter_grp, "vector_points", combined_transposed);
         }
       }
@@ -1589,7 +1590,7 @@ void SMCOutput::write_to_file(const std::string &dir_name,
             {
               arma::mat chain_trace(trace_columns, rows);
               if (particles[i]->fill_adaptation_trace_transposed(chain_trace, 0)!=rows)
-                Rcpp::stop("SMCOutput::write_to_file: a chain's adaptation trace does not match its stored points.");
+                ilike::stop("SMCOutput::write_to_file: a chain's adaptation trace does not match its stored points.");
               const std::vector<size_t> positions = positions_of_names(chain_trace_names, trace_names);
               for (size_t c=0; c<trace_columns; ++c)
                 trace_transposed(positions[c], arma::span(column_offset, column_offset + rows - 1)) = chain_trace.row(c);
@@ -1636,10 +1637,10 @@ void SMCOutput::write_to_file(const std::string &dir_name,
           for (size_t i=0; i<particles.size(); ++i)
           {
             if (particles[i]->diagnostics_columns()!=columns)
-              Rcpp::stop("SMCOutput::write_to_file: not every chain has the same diagnostics.");
+              ilike::stop("SMCOutput::write_to_file: not every chain has the same diagnostics.");
             size_t rows = particles[i]->fill_diagnostics_transposed(transposed, column_offset);
             if (rows!=particles[i]->length())
-              Rcpp::stop("SMCOutput::write_to_file: a chain's diagnostics do not match its stored points.");
+              ilike::stop("SMCOutput::write_to_file: a chain's diagnostics do not match its stored points.");
             column_offset += rows;
           }
           h5_write_mat_transposed(iter_grp, "diagnostics", transposed);
@@ -1713,7 +1714,7 @@ void SMCOutput::write_to_file(const std::string &dir_name,
           {
             size_t rows = p->fill_signs(signs);
             if (rows != p->length())
-              Rcpp::stop("SMCOutput::write_to_file: a chain's signs do not match its stored points.");
+              ilike::stop("SMCOutput::write_to_file: a chain's signs do not match its stored points.");
           }
           h5_write_vec(iter_grp, "signs", arma::colvec(signs));
         }
@@ -1761,7 +1762,7 @@ void SMCOutput::write_to_file(const std::string &dir_name,
       // this, a generation whose outputs the moves took would be left out of
       // the files with no message
       if (this->all_particles[deque_index].factors_handed_over)
-        Rcpp::stop("SMC output: the factor outputs of iteration " + std::to_string(iteration + 1) + " cannot be written, because the MCMC moves have already passed them on to the next iteration's particles (internal error).");
+        ilike::stop("SMC output: the factor outputs of iteration " + std::to_string(iteration + 1) + " cannot be written, because the MCMC moves have already passed them on to the next iteration's particles (internal error).");
       // (generalised-bayes.md GB-16) the factors are told when this is the
       // run's final generation (after terminate(), the last one stored)
       const bool final_generation = this->run_terminated && (distance_from_end == 0);
@@ -1800,7 +1801,7 @@ void SMCOutput::write_to_file(const std::string &dir_name,
         }
         else if (generation.size()>0)
         {
-          Rcpp::stop("SMCOutput::write_to_file: the factor outputs of this generation were not kept.");
+          ilike::stop("SMCOutput::write_to_file: the factor outputs of this generation were not kept.");
         }
       }
       for (size_t i = 0;
@@ -2024,9 +2025,9 @@ bool SMCOutput::repoint_estimator(LikelihoodEstimator* estimator_in)
 const Particles& SMCOutput::stored_generation(size_t g) const
 {
   if (this->compacted)
-    Rcpp::stop("SMCOutput::stored_generation: the run's generations were compacted (internal error).");
+    ilike::stop("SMCOutput::stored_generation: the run's generations were compacted (internal error).");
   if (g >= this->all_particles.size())
-    Rcpp::stop("SMCOutput::stored_generation: generation " + std::to_string(g) + " was not stored (internal error).");
+    ilike::stop("SMCOutput::stored_generation: generation " + std::to_string(g) + " was not stored (internal error).");
   return this->all_particles[g];
 }
 }

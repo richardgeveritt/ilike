@@ -2,6 +2,7 @@
 #define CONTROLLEDRUNS_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 using namespace Rcpp;
 
 #include <vector>
@@ -85,7 +86,7 @@ public:
   // (FN2) the policy the iterations start from, in place of psi = 1
   // (start = coarse; refused by the builders where not written)
   virtual void controlled_start(QuadraticPolicy &policy, const Parameters* conditioned_on_parameters)
-  { Rcpp::stop("controlled(start = \"coarse\") is not available here (internal error)."); }
+  { ilike::stop("controlled(start = \"coarse\") is not available here (internal error)."); }
 };
 
 class ControlledRuns

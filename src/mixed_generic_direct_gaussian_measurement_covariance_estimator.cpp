@@ -1,4 +1,5 @@
 #include "transform.h"
+#include "hooks.h"
 
 #include "mixed_generic_direct_gaussian_measurement_covariance_estimator.h"
 #include "mixed_generic_direct_gaussian_measurement_covariance_estimator_output.h"
@@ -180,7 +181,7 @@ arma::mat MixedGenericDirectGaussianMeasurementCovarianceEstimator::get_sqrt_adj
                                                                                         const arma::mat &Cyy,
                                                                                         double inverse_incremental_temperature) const
 {
-  Rcpp::stop("MixedGenericDirectGaussianMeasurementCovarianceEstimator::get_sqrt_adjustment - not yet implemented.");
+  ilike::stop("MixedGenericDirectGaussianMeasurementCovarianceEstimator::get_sqrt_adjustment - not yet implemented.");
   
 }
 
@@ -342,7 +343,7 @@ void MixedGenericDirectGaussianMeasurementCovarianceEstimator::change_data()
   }
   else
   {
-    Rcpp::stop("MixedGenericDirectGaussianMeasurementCovarianceEstimator::change_data - need measurement_variables.");
+    ilike::stop("MixedGenericDirectGaussianMeasurementCovarianceEstimator::change_data - need measurement_variables.");
   }
   
   if (this->prior_measurement_variables.size()>0)
@@ -356,7 +357,7 @@ void MixedGenericDirectGaussianMeasurementCovarianceEstimator::change_data()
   }
   else
   {
-    Rcpp::stop("MixedGenericDirectGaussianMeasurementCovarianceEstimator::change_data - need prior_measurement_variables.");
+    ilike::stop("MixedGenericDirectGaussianMeasurementCovarianceEstimator::change_data - need prior_measurement_variables.");
   }
 }
 

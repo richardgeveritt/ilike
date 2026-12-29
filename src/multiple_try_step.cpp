@@ -1,4 +1,5 @@
 #include "multiple_try_step.h"
+#include "hooks.h"
 #include "proposal_kernel.h"
 #include "particle.h"
 #include "distributions.h"
@@ -23,7 +24,7 @@ double MultipleTryStep::draw_state(RandomNumberGenerator &rng,
                                    Particle &proposed) const
 {
   if (this->proposal == NULL)
-    Rcpp::stop("multiple_try: the move's proposal is not known.");
+    ilike::stop("multiple_try: the move's proposal is not known.");
   if (this->adaptive)
     return this->draw_adaptive(rng, index, current, proposed);
   const size_t n = this->tries;

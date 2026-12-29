@@ -1,4 +1,5 @@
 #include <cmath>
+#include "hooks.h"
 #include "spsa_adaptor.h"
 #include "proposal_kernel.h"
 #include "hmc_proposal_kernel.h"
@@ -101,7 +102,7 @@ void SPSAAdaptor::set_proposal(ProposalKernel* proposal_in)
         else if (setting == "steps")
           this->slots.push_back(1);
         else
-          Rcpp::stop("adapt = spsa(…): hmc and nuts are tuned by step and steps (hmc), not " + setting + ".");
+          ilike::stop("adapt = spsa(…): hmc and nuts are tuned by step and steps (hmc), not " + setting + ".");
       }
     }
     else if (walk)
@@ -112,16 +113,16 @@ void SPSAAdaptor::set_proposal(ProposalKernel* proposal_in)
       for (const std::string &setting : this->settings)
       {
         if (setting != "scale")
-          Rcpp::stop("adapt = spsa(…): random walks and langevin are tuned by scale (a multiplier of the step), not " + setting + ".");
+          ilike::stop("adapt = spsa(…): random walks and langevin are tuned by scale (a multiplier of the step), not " + setting + ".");
         this->slots.push_back(0);
       }
     }
     else
-      Rcpp::stop("adapt = spsa(…) is available for ilike::norm_rw, ilike::mvnorm_rw, ilike::componentwise_rw, ilike::pc_rw, ilike::langevin, ilike::hop, ilike::hmc and ilike::nuts.");
+      ilike::stop("adapt = spsa(…) is available for ilike::norm_rw, ilike::mvnorm_rw, ilike::componentwise_rw, ilike::pc_rw, ilike::langevin, ilike::hop, ilike::hmc and ilike::nuts.");
     for (size_t i = 0; i < this->slots.size(); ++i)
       for (size_t j = 0; j < i; ++j)
         if (this->slots[i] == this->slots[j])
-          Rcpp::stop("adapt = spsa(…): " + this->settings[i] + " is named twice.");
+          ilike::stop("adapt = spsa(…): " + this->settings[i] + " is named twice.");
     this->theta = arma::zeros(this->slots.size());
     for (size_t i = 0; i < this->slots.size(); ++i)
       this->theta(i) = std::log(this->values[this->slots[i]]);
@@ -145,7 +146,7 @@ void SPSAAdaptor::write_values(double sign)
 void SPSAAdaptor::prepare_for_move()
 {
   if (this->proposal == NULL)
-    Rcpp::stop("MCMC adaptor: not attached to a proposal.");
+    ilike::stop("MCMC adaptor: not attached to a proposal.");
   this->write_values(this->has_stopped() ? 0.0 : ((this->phase == 0) ? 1.0 : -1.0));
 }
 

@@ -1,4 +1,5 @@
 #include <fstream>
+#include "hooks.h"
 #include <cstdlib>
 #include <cmath>
 #include <cstdio>
@@ -216,7 +217,7 @@ std::string RecipeValue::kind_name() const
 void RecipeValue::require(bool condition, const std::string &wanted) const
 {
   if (!condition)
-    Rcpp::stop("Recipe: expected " + wanted + ", found " + this->kind_name() + ".");
+    ilike::stop("Recipe: expected " + wanted + ", found " + this->kind_name() + ".");
 }
 
 bool RecipeValue::is_null() const { return this->node->kind == Kind::Null; }
@@ -266,7 +267,7 @@ void setting_not_read(const std::string &message)
     return;
   if (mode == "warn")
   {
-    Rcpp::warning(message);
+    ilike::warning(message);
     return;
   }
   if (mode.rfind("report:", 0) == 0)
@@ -275,7 +276,7 @@ void setting_not_read(const std::string &message)
     file << message << "\n";
     return;
   }
-  Rcpp::stop(message);
+  ilike::stop(message);
 }
 
 void RecipeValue::track_lookups()
@@ -313,14 +314,14 @@ const RecipeValue &RecipeValue::operator[](const std::string &name) const
     if (this->node->keys[i] == name)
       return this->node->items[i];
   }
-  Rcpp::stop("Recipe: no element named \"" + name + "\".");
+  ilike::stop("Recipe: no element named \"" + name + "\".");
 }
 
 const RecipeValue &RecipeValue::operator[](size_t index) const
 {
   this->require(this->node->kind == Kind::List, "a list");
   if (index >= this->node->items.size())
-    Rcpp::stop("Recipe: index " + std::to_string(index) + " out of range (list of length " +
+    ilike::stop("Recipe: index " + std::to_string(index) + " out of range (list of length " +
                std::to_string(this->node->items.size()) + ").");
   return this->node->items[index];
 }
@@ -328,7 +329,7 @@ const RecipeValue &RecipeValue::operator[](size_t index) const
 const RecipeValue &RecipeValue::operator[](int index) const
 {
   if (index < 0)
-    Rcpp::stop("Recipe: negative index.");
+    ilike::stop("Recipe: negative index.");
   return (*this)[size_t(index)];
 }
 
@@ -358,7 +359,7 @@ double RecipeValue::as_double() const
     default:
       break;
   }
-  Rcpp::stop("Recipe: expected a number, found " + this->kind_name() +
+  ilike::stop("Recipe: expected a number, found " + this->kind_name() +
              (this->size() == 0 ? " of length 0" : "") + ".");
 }
 
@@ -371,7 +372,7 @@ size_t RecipeValue::as_size_t() const
 {
   double value = this->as_double();
   if (value < 0.0)
-    Rcpp::stop("Recipe: expected a non-negative whole number.");
+    ilike::stop("Recipe: expected a non-negative whole number.");
   return size_t(value);
 }
 
@@ -427,7 +428,7 @@ std::vector<double> RecipeValue::as_doubles() const
     default:
       break;
   }
-  Rcpp::stop("Recipe: expected numbers, found " + this->kind_name() + ".");
+  ilike::stop("Recipe: expected numbers, found " + this->kind_name() + ".");
 }
 
 std::vector<int> RecipeValue::as_ints() const
@@ -444,7 +445,7 @@ std::vector<size_t> RecipeValue::as_size_ts() const
   for (double value : this->as_doubles())
   {
     if (value < 0.0)
-      Rcpp::stop("Recipe: expected non-negative whole numbers.");
+      ilike::stop("Recipe: expected non-negative whole numbers.");
     output.push_back(size_t(value));
   }
   return output;

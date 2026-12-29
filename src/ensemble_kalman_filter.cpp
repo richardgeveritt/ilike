@@ -1,4 +1,5 @@
 #include "ensemble_kalman_filter.h"
+#include "hooks.h"
 #include "rqmc_points.h"
 #include "utils.h"
 #include "caller_tempering.h"
@@ -261,7 +262,7 @@ void EnsembleKalmanFilter::ensemble_kalman_evaluate(EnsembleKalmanOutput* curren
 {
   if (!this->sequencer_limit_is_fixed)
   {
-    Rcpp::stop("EnsembleKalmanFilter::evaluate - need to read in a parameter to determine last measurement index.");
+    ilike::stop("EnsembleKalmanFilter::evaluate - need to read in a parameter to determine last measurement index.");
   }
   else
   {
@@ -369,7 +370,7 @@ void EnsembleKalmanFilter::ensemble_kalman_evaluate_smcadaptive_part_given_smcfi
 {
   // set sequencer to have values from conditioned_on_parameters
   if (!this->sequencer_limit_is_fixed)
-    Rcpp::stop("EnsembleKalmanFilter::evaluate_smcadaptive_part_given_smcfixed_smc - need fixed sequencer limit if we are not conditioning on parameters.");
+    ilike::stop("EnsembleKalmanFilter::evaluate_smcadaptive_part_given_smcfixed_smc - need fixed sequencer limit if we are not conditioning on parameters.");
   
   // If first step, then weight then check termination. What to do about find desired criterion and find next target? See below - make it different in first iteration?
   
@@ -535,7 +536,7 @@ void EnsembleKalmanFilter::ensemble_kalman_evaluate(EnsembleKalmanOutput* curren
   const Parameters &conditioned_on_parameters = this->without_path(conditioned_on_parameters_given, ilike_visible_storage);
   if (!this->sequencer_limit_is_fixed)
   {
-    Rcpp::stop("EnsembleKalmanFilter::evaluate - setting limit with parameters not yet written.");
+    ilike::stop("EnsembleKalmanFilter::evaluate - setting limit with parameters not yet written.");
   }
   else
   {
@@ -561,7 +562,7 @@ void EnsembleKalmanFilter::ensemble_kalman_subsample_evaluate(EnsembleKalmanOutp
   const Parameters &conditioned_on_parameters = this->without_path(conditioned_on_parameters_given, ilike_visible_storage);
   if (!this->sequencer_limit_is_fixed)
   {
-    Rcpp::stop("EnsembleKalmanFilter::evaluate - setting limit with parameters not yet written.");
+    ilike::stop("EnsembleKalmanFilter::evaluate - setting limit with parameters not yet written.");
   }
   else
   {
@@ -871,10 +872,10 @@ void EnsembleKalmanFilter::set_random_numbers(int random_numbers_in)
   if (random_numbers_in == 0)
     return;
   if (this->correlated)
-    Rcpp::stop("The ensemble Kalman filter with random_numbers = rqmc gives new quasi-random points to each run: it cannot also carry "
+    ilike::stop("The ensemble Kalman filter with random_numbers = rqmc gives new quasi-random points to each run: it cannot also carry "
                "its random numbers from one estimate to the next (correlated = …).");
   if (this->unbiased_density)
-    Rcpp::stop("The ensemble Kalman filter with random_numbers = rqmc cannot use estimator = unbiased_gaussian: that estimate is "
+    ilike::stop("The ensemble Kalman filter with random_numbers = rqmc cannot use estimator = unbiased_gaussian: that estimate is "
                "unbiased only when the members' predicted measurements are independent, and quasi-random points are not.");
 }
 
@@ -995,7 +996,7 @@ double EnsembleKalmanFilter::assimilate(EnsembleKalmanOutput* current_state, boo
     {
       Particle &member = ensemble->members[m]->back();
       if (!member.ensemble_factor_variables->recompute_measurement_state(j, member.parameters))
-        Rcpp::stop("enkf: with several measurement factors, each must be a Gaussian data model (linear_gaussian or nonlinear_gaussian).");
+        ilike::stop("enkf: with several measurement factors, each must be a Gaussian data model (linear_gaussian or nonlinear_gaussian).");
     }
   };
 
@@ -1066,7 +1067,7 @@ double EnsembleKalmanFilter::follow_trial_value(EnsembleKalmanOutput* current_st
       }
       return value + ((r > 0.0) ? r : 1.0)*current_state->next_increment;
     default:
-      Rcpp::stop(caller_trial_too_far_message());
+      ilike::stop(caller_trial_too_far_message());
   }
   return value;
 }
@@ -1143,16 +1144,16 @@ void EnsembleKalmanFilter::restore_following(EnsembleKalmanOutput* current_state
                                              size_t committed)
 {
   if (!this->follows_caller_target)
-    Rcpp::stop("continue_SMC: an ensemble Kalman filter is continued only when the SMC's data sequence takes in its observations.");
+    ilike::stop("continue_SMC: an ensemble Kalman filter is continued only when the SMC's data sequence takes in its observations.");
   const bool weighted_only = (log_likelihood != committed_log_likelihood);
   if ((committed == 0) || (committed + (weighted_only ? 1 : 0) > this->observations()))
-    Rcpp::stop("continue_SMC: the stored run took in " + std::to_string(committed + (weighted_only ? 1 : 0)) +
+    ilike::stop("continue_SMC: the stored run took in " + std::to_string(committed + (weighted_only ? 1 : 0)) +
                " of the filter's observations, and the filter now has " + std::to_string(this->observations()) + ".");
   const size_t M = this->number_of_ensemble_members;
   const std::vector<std::pair<size_t, size_t>> &ranges = this->packing_instructions.states_start_and_end;
   const size_t S = ranges.empty() ? 0 : ranges.back().second + 1;
   if ((points.n_cols != M) || (points.n_rows != S))
-    Rcpp::stop("continue_SMC: the stored ensembles have " + std::to_string(points.n_cols) + " members of " + std::to_string(points.n_rows) +
+    ilike::stop("continue_SMC: the stored ensembles have " + std::to_string(points.n_cols) + " members of " + std::to_string(points.n_rows) +
                " numbers, and the filter's have " + std::to_string(M) + " of " + std::to_string(S) + ".");
   std::vector<Parameters> members(M);
   for (size_t i = 0; i < M; ++i)
@@ -1196,7 +1197,7 @@ void EnsembleKalmanFilter::restore_following(EnsembleKalmanOutput* current_state
   {
     double value = this->follow_trial_value(current_state, conditioned_on_parameters, committed + 1, 0.0);
     if (!(std::fabs(value - log_likelihood) <= 1e-8*std::max(1.0, std::fabs(log_likelihood))))
-      Rcpp::stop("continue_SMC: the ensemble Kalman filter's estimate at the stored run's end (" + std::to_string(log_likelihood) +
+      ilike::stop("continue_SMC: the ensemble Kalman filter's estimate at the stored run's end (" + std::to_string(log_likelihood) +
                  ") is not reproduced from its members' states (" + std::to_string(value) + "): its members' measurements are drawn " +
                  "with them, and the stored run does not keep those draws, so it cannot be continued.");
     current_state->log_likelihood = log_likelihood;
@@ -1303,7 +1304,7 @@ void EnsembleKalmanFilter::set_number_of_inner_particles(size_t number_of_inner_
   this->number_of_ensemble_members = number_of_inner_particles_in;
   SequentialEnsembleKalmanWorker* worker = dynamic_cast<SequentialEnsembleKalmanWorker*>(this->the_worker.get());
   if (worker == NULL)
-    Rcpp::stop("SMC^2: the exchange step needs the ensemble filter's sequential worker.");
+    ilike::stop("SMC^2: the exchange step needs the ensemble filter's sequential worker.");
   worker->resize_for_members();
 }
 
@@ -1337,19 +1338,19 @@ double EnsembleKalmanFilter::latent_assimilate(EnsembleKalmanOutput* current_sta
 {
   const std::string who = "enkf with data whose density reads " + this->latent_variable + " (a latent Gaussian observation)";
   if (this->ensemble_factors->number_of_measurement_factors() != 1)
-    Rcpp::stop(who + ": the model has one Gaussian measurement factor, whose data is " + this->latent_variable + ".");
+    ilike::stop(who + ": the model has one Gaussian measurement factor, whose data is " + this->latent_variable + ".");
   Ensemble* ensemble = &current_state->back();
   this->the_worker->pack(ensemble);
   this->find_measurement_covariances(current_state);
   MeasurementCovarianceEstimator* measurement = this->ensemble_factors->get_measurement_covariance_estimator(0);
   if ((measurement == NULL) || (measurement->get_current_data() == NULL))
-    Rcpp::stop(who + ": its Gaussian measurement factor is not available.");
+    ilike::stop(who + ": its Gaussian measurement factor is not available.");
   const Data &slice = *measurement->get_current_data();
   const arma::mat S = measurement->get_unconditional_measurement_covariance(ensemble->Cyys[0], 1.0);
   const arma::mat R = measurement->get_Cygivenx();
   arma::mat S_inverse;
   if (!arma::inv_sympd(S_inverse, S))
-    Rcpp::stop(who + ": the predictive covariance of " + this->latent_variable + " is not positive definite at index " +
+    ilike::stop(who + ": the predictive covariance of " + this->latent_variable + " is not positive definite at index " +
                std::to_string(this->current_index) + ".");
   const arma::mat K = ensemble->Cxys[0] * S_inverse;
   const arma::mat G = ensemble->Cyys[0] * S_inverse;
@@ -1416,7 +1417,7 @@ double EnsembleKalmanFilter::latent_assimilate(EnsembleKalmanOutput* current_sta
   // the step's density
   arma::mat S_lower, R_lower;
   if (!arma::chol(S_lower, S, "lower") || !arma::chol(R_lower, R, "lower"))
-    Rcpp::stop(who + ": a covariance of " + this->latent_variable + " is not positive definite at index " + std::to_string(this->current_index) + ".");
+    ilike::stop(who + ": a covariance of " + this->latent_variable + " is not positive definite at index " + std::to_string(this->current_index) + ".");
   const arma::colvec mean = ensemble->myys[0];
   const size_t d = mean.n_elem;
   arma::colvec log_values(this->latent_draws);
@@ -1431,7 +1432,7 @@ double EnsembleKalmanFilter::latent_assimilate(EnsembleKalmanOutput* current_sta
   if (quasi_random)
   {
     if (d > RQMCPoints::maximum_coordinates())
-      Rcpp::stop(who + ": " + this->latent_variable + " has " + std::to_string(d) + " elements, more than the quasi-random points' " +
+      ilike::stop(who + ": " + this->latent_variable + " has " + std::to_string(d) + " elements, more than the quasi-random points' " +
                  std::to_string(RQMCPoints::maximum_coordinates()) + " coordinates (latent_random_numbers = independent).");
     points.key = step_rng();
     points.scramble = this->latent_random_numbers;
@@ -1624,14 +1625,14 @@ void EnsembleKalmanFilter::smoother_step(EnsembleKalmanOutput* current_state, co
 arma::mat EnsembleKalmanFilter::smoothed_path(const EnsembleKalmanOutput &output, size_t k, const std::string &variable) const
 {
   if (k >= output.smoothed.size())
-    Rcpp::stop("sample_path(" + variable + "): the ensemble Kalman filter's run kept no smoothed path (enkf(…, path = " + variable + ")).");
+    ilike::stop("sample_path(" + variable + "): the ensemble Kalman filter's run kept no smoothed path (enkf(…, path = " + variable + ")).");
   for (size_t j = 0; j < this->packing_instructions.states_names.size(); ++j)
     if (this->packing_instructions.states_names[j] == variable)
     {
       const std::pair<size_t, size_t> &span = this->packing_instructions.states_start_and_end[j];
       return output.smoothed[k].cols(span.first, span.second);
     }
-  Rcpp::stop("sample_path(" + variable + "): " + variable + " is not a state of the ensemble Kalman filter's inner model.");
+  ilike::stop("sample_path(" + variable + "): " + variable + " is not a state of the ensemble Kalman filter's inner model.");
 }
 
 Rcpp::NumericVector EnsembleKalmanFilter::smoothed_array(const EnsembleKalmanOutput &output) const

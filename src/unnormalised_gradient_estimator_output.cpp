@@ -1,4 +1,5 @@
 #include "unnormalised_gradient_estimator_output.h"
+#include "hooks.h"
 #include "unnormalised_gradient_estimator.h"
 
 namespace ilike
@@ -73,17 +74,17 @@ void UnnormalisedGradientEstimatorOutput::evaluate_smcadaptive_part_given_smcfix
 
 void UnnormalisedGradientEstimatorOutput::subsample_simulate(const Parameters &parameters)
 {
-  Rcpp::stop("Subsampling is not available for the gradient of a normalising constant.");
+  ilike::stop("Subsampling is not available for the gradient of a normalising constant.");
 }
 
 void UnnormalisedGradientEstimatorOutput::subsample_evaluate_smcfixed_part(const Parameters &parameters)
 {
-  Rcpp::stop("Subsampling is not available for the gradient of a normalising constant.");
+  ilike::stop("Subsampling is not available for the gradient of a normalising constant.");
 }
 
 void UnnormalisedGradientEstimatorOutput::subsample_evaluate_smcadaptive_part_given_smcfixed(const Parameters &parameters)
 {
-  Rcpp::stop("Subsampling is not available for the gradient of a normalising constant.");
+  ilike::stop("Subsampling is not available for the gradient of a normalising constant.");
 }
 
 LikelihoodEstimator* UnnormalisedGradientEstimatorOutput::get_likelihood_estimator() const

@@ -1,4 +1,5 @@
 #include "reinforce_gradient_estimator.h"
+#include "hooks.h"
 #include "utils.h"
 #include "gradient_estimator_output.h"
 #include "reinforce_gradient_estimator_output.h"
@@ -143,7 +144,7 @@ arma::mat ReinforceGradientEstimator::subsample_get_gradient_of_log(const std::s
                                                                     const Particle &particle)
 {
   // not used, since would need to have subsample of subsample, and need a different approach to doing the scaling
-  Rcpp::stop("ReinforceGradientEstimator::subsample_get_gradient_of_log - not implemented.");
+  ilike::stop("ReinforceGradientEstimator::subsample_get_gradient_of_log - not implemented.");
 }
 
 }

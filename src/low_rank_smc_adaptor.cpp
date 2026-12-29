@@ -1,4 +1,5 @@
 #include "low_rank_smc_adaptor.h"
+#include "hooks.h"
 #include "proposal_kernel.h"
 #include "gaussian_proposal_info.h"
 #include "covariance_tools.h"
@@ -41,16 +42,16 @@ void LowRankSMCAdaptor::smc_adapt(SMCOutput* current_state)
 {
   const std::string who = "smc_adapt = low_rank(" + this->basis->get_name() + ")";
   if (this->proposal == NULL)
-    Rcpp::stop(who + ": not attached to a proposal.");
+    ilike::stop(who + ": not attached to a proposal.");
   if (!this->basis->is_estimated())
     return;
   if (this->variable != this->basis->get_variable())
-    Rcpp::stop(who + ": the proposal moves " + this->variable + ", the subspace is of " + this->basis->get_variable() + ".");
+    ilike::stop(who + ": the proposal moves " + this->variable + ", the subspace is of " + this->basis->get_variable() + ".");
   if (this->proposal->get_transform() != NULL)
-    Rcpp::stop(who + ": the proposal moves on a transformed scale (transform = …); the preconditioner is on " + this->variable + "'s own scale.");
+    ilike::stop(who + ": the proposal moves on a transformed scale (transform = …); the preconditioner is on " + this->variable + "'s own scale.");
   GaussianProposalInfo* info = this->proposal->get_gaussian_proposal_info(this->variable);
   if (info == NULL)
-    Rcpp::stop(who + ": the proposal has no covariance to set (langevin, hmc, mvnorm_rw).");
+    ilike::stop(who + ": the proposal has no covariance to set (langevin, hmc, mvnorm_rw).");
   Particles &generation = current_state->back();
   std::vector<std::string> names{this->variable};
   std::vector<size_t> offsets;
@@ -80,7 +81,7 @@ void LowRankSMCAdaptor::smc_adapt(SMCOutput* current_state)
   else
   {
     if (!this->basis->has_gaussian_prior())
-      Rcpp::stop(who + ": without sd = s, the other directions take " + this->variable + "'s prior covariance, so its prior must be a "
+      ilike::stop(who + ": without sd = s, the other directions take " + this->variable + "'s prior covariance, so its prior must be a "
                  "Gaussian known when compiling (" + this->variable + " ~ mvnorm(m, S), or for (j in 1:d) " + this->variable + "[j] ~ norm(m, s)).");
     arma::mat sigma_b = B.t()*this->basis->prior_covariance_matrix()*B;
     other = B*sigma_b*B.t();
@@ -92,7 +93,7 @@ void LowRankSMCAdaptor::smc_adapt(SMCOutput* current_state)
 
 void LowRankSMCAdaptor::ensemble_adapt(EnsembleKalmanOutput* current_state)
 {
-  Rcpp::stop("smc_adapt = low_rank(…) is for SMC.");
+  ilike::stop("smc_adapt = low_rank(…) is for SMC.");
 }
 
 }

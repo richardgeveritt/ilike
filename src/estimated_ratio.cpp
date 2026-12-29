@@ -1,4 +1,5 @@
 #include <cmath>
+#include "hooks.h"
 #include "estimated_ratio.h"
 #include "annealed_path.h"
 #include "particle.h"
@@ -72,7 +73,7 @@ static Particle back_towards(const Particle &from_state, const Particle &current
 double EstimatedRatio::averaged_state_log_term(RandomNumberGenerator &rng, const Index* index, const Particle &current, Particle &proposed) const
 {
   if (!this->step->averages())
-    Rcpp::stop("points = N is not available with this move (its draws change the state, and it has no averaged form).");
+    ilike::stop("points = N is not available with this move (its draws change the state, and it has no averaged form).");
   const size_t N = this->points;
   const double omega_forward_1 = this->step->first_direction_probability(current, proposed);
   const bool first = runif(rng) < omega_forward_1;

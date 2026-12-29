@@ -1,4 +1,5 @@
 #include <map>
+#include "hooks.h"
 #include <functional>
 #include <cmath>
 #include <algorithm>
@@ -157,14 +158,14 @@ void LaplaceLikelihoodEstimator::find_shapes(const Parameters &parameters, const
       if (!have_draw)
       {
         if (this->simulate == NULL)
-          Rcpp::stop(who + ": the size of " + name + " is not known.");
+          ilike::stop(who + ": the size of " + name + " is not known.");
         RandomNumberGenerator generator(*this->rng);
         drawn = this->simulate(generator, parameters);
         have_draw = true;
       }
       given = static_cast<const Parameters&>(drawn).find_vector(name);
       if (given == NULL)
-        Rcpp::stop(who + ": a draw of " + name + " from its distribution has no value.");
+        ilike::stop(who + ": a draw of " + name + " from its distribution has no value.");
     }
     rows.push_back(given->n_rows);
     columns.push_back(given->n_cols);
@@ -189,7 +190,7 @@ void LaplaceLikelihoodEstimator::write_latent(Parameters &parameters, const arma
     return;
   }
   if (this->shape_rows.size() != this->names.size())
-    Rcpp::stop("integrate [" + this->variable + "] with laplace(…): the shapes of the variables are not known yet.");
+    ilike::stop("integrate [" + this->variable + "] with laplace(…): the shapes of the variables are not known yet.");
   const arma::colvec all = arma::vectorise(z);
   for (size_t k = 0; k < this->names.size(); ++k)
   {
@@ -300,14 +301,14 @@ arma::mat LaplaceLikelihoodEstimator::constraint_rows_for(const std::string &spe
   const bool scaled = (spec.compare(0, 18, "scaled_components:") == 0);
   const std::string prefix = scaled ? "scaled_components:" : "components:";
   if (spec.compare(0, prefix.size(), prefix) != 0)
-    Rcpp::stop(who + ": unknown constraint " + spec + ".");
+    ilike::stop(who + ": unknown constraint " + spec + ".");
   const std::string edges_name = spec.substr(prefix.size());
   const arma::mat* found = (this->data != NULL) ? static_cast<const Data*>(this->data)->find_vector(edges_name) : NULL;
   if (found == NULL)
-    Rcpp::stop(who + ": besag(…, constraint = exact) needs its edges " + edges_name + " in the data.");
+    ilike::stop(who + ": besag(…, constraint = exact) needs its edges " + edges_name + " in the data.");
   const arma::mat &E = *found;
   if (E.n_cols != 2)
-    Rcpp::stop(who + ": the edges " + edges_name + " of besag are a matrix with two columns.");
+    ilike::stop(who + ": the edges " + edges_name + " of besag are a matrix with two columns.");
   // the connected parts (union-find over the edges, nodes 1-based)
   std::vector<arma::uword> parent(n);
   for (arma::uword i = 0; i < n; ++i)
@@ -324,7 +325,7 @@ arma::mat LaplaceLikelihoodEstimator::constraint_rows_for(const std::string &spe
   {
     const double a = E(r, 0), b = E(r, 1);
     if ((a < 1.0) || (b < 1.0) || (a > double(n)) || (b > double(n)))
-      Rcpp::stop(who + ": an edge of " + edges_name + " names a node outside 1.." + std::to_string(n) + ".");
+      ilike::stop(who + ": an edge of " + edges_name + " names a node outside 1.." + std::to_string(n) + ".");
     parent[root(arma::uword(a) - 1)] = root(arma::uword(b) - 1);
   }
   std::map<arma::uword, arma::uword> row_of;
@@ -493,12 +494,12 @@ double LaplaceLikelihoodEstimator::log_approximation(const Parameters &parameter
       // a draw of x from its distribution given theta, for its shape only:
       // the search starts at zeros
       if (this->simulate == NULL)
-        Rcpp::stop(who + ": the size of " + this->variable + " is not known.");
+        ilike::stop(who + ": the size of " + this->variable + " is not known.");
       RandomNumberGenerator generator(*this->rng);
       Parameters drawn = this->simulate(generator, parameters);
       const arma::mat* value = static_cast<const Parameters&>(drawn).find_vector(this->variable);
       if (value == NULL)
-        Rcpp::stop(who + ": a draw of " + this->variable + " from its distribution has no value.");
+        ilike::stop(who + ": a draw of " + this->variable + " from its distribution has no value.");
       start = arma::zeros(arma::size(*value));
     }
   }
@@ -558,7 +559,7 @@ double LaplaceLikelihoodEstimator::log_approximation(const Parameters &parameter
     {
       // (C557) no automatic differences: refused unless asked for
       if (this->hessian_kind != "differences")
-        Rcpp::stop(who + ": a term reading " + this->variable + " has no second derivatives (" + std::string(e.what()) +
+        ilike::stop(who + ": a term reading " + this->variable + " has no second derivatives (" + std::string(e.what()) +
                    "). Write them (density(…, second_gradient = …)), or ask for differences of the gradient with laplace(hessian = differences).");
       return false;
     }
@@ -610,7 +611,7 @@ double LaplaceLikelihoodEstimator::log_approximation(const Parameters &parameter
       Particle particle(point, factors, NULL, NULL);
       const VectorFactorVariables* outputs = dynamic_cast<const VectorFactorVariables*>(particle.factor_variables.get());
       if (outputs == NULL)
-        Rcpp::stop(who + ": the factors are not a vector of factors.");
+        ilike::stop(who + ": the factors are not a vector of factors.");
       Parameters with_direction = point;
       std::vector<arma::colvec> parts;
       for (size_t w = 0; w < names.size(); ++w)
@@ -660,7 +661,7 @@ double LaplaceLikelihoodEstimator::log_approximation(const Parameters &parameter
       Particle particle(point, factors, NULL, NULL);
       const VectorFactorVariables* outputs = dynamic_cast<const VectorFactorVariables*>(particle.factor_variables.get());
       if (outputs == NULL)
-        Rcpp::stop(who + ": the factors are not a vector of factors.");
+        ilike::stop(who + ": the factors are not a vector of factors.");
       Parameters with_direction = point;
       with_direction[direction_name] = arma::reshape(v, rows, columns);
       arma::colvec total = arma::zeros(x.n_elem);
@@ -744,7 +745,7 @@ double LaplaceLikelihoodEstimator::log_approximation(const Parameters &parameter
     if (std::string(e.what()).find("ilike_sparse_singular") == std::string::npos)
       throw;
     if ((this->sparse != "auto") || (start.n_elem > laplace.dense_limit))
-      Rcpp::stop(who + ": the sparse route cannot be used here: without the soft sum-to-zero terms and exact constraints the precision "
+      ilike::stop(who + ": the sparse route cannot be used here: without the soft sum-to-zero terms and exact constraints the precision "
                  "is singular (e.g. two intrinsic fields that the data see only through their sum). Use sparse = false (up to " +
                  std::to_string(laplace.dense_limit) + " elements), or make each field's level identified otherwise.");
     target.sparse_hessian = nullptr;
@@ -778,7 +779,7 @@ double LaplaceLikelihoodEstimator::draw_missing(RandomNumberGenerator &rng, Para
   std::unique_ptr<LikelihoodEstimatorOutput> output(this->initialise(parameters));
   LaplaceLikelihoodEstimatorOutput* laplace = dynamic_cast<LaplaceLikelihoodEstimatorOutput*>(output.get());
   if (laplace == NULL)
-    Rcpp::stop("a first value of " + this->variable + ": the Laplace approximation could not be made.");
+    ilike::stop("a first value of " + this->variable + ": the Laplace approximation could not be made.");
   laplace->current(parameters);
   this->write_latent(parameters, laplace->draw(rng));
   return 0.0;
@@ -847,10 +848,10 @@ arma::mat LaplaceLikelihoodEstimator::simplified_terms(const LaplaceApproximatio
   Particle particle(point, factors, NULL, NULL);
   const VectorFactorVariables* outputs = dynamic_cast<const VectorFactorVariables*>(particle.factor_variables.get());
   if (outputs == NULL)
-    Rcpp::stop(who + ": the factors are not a vector of factors.");
+    ilike::stop(who + ": the factors are not a vector of factors.");
   const Index* rest = (this->rank_one_factor >= 0) ? this->sparse_index.get() : this->inner_index.get();
   auto refuse = [&](const std::exception &e) {
-    Rcpp::stop(who + ": the simplified Laplace marginals need third derivatives of every term reading " + this->variable +
+    ilike::stop(who + ": the simplified Laplace marginals need third derivatives of every term reading " + this->variable +
                ", which ilike generates for model statements; a term has none (" + std::string(e.what()) + ").");
   };
   // T[., d1, d2] over the factors (the soft sum-to-zero factor adds nothing;
@@ -917,7 +918,7 @@ arma::mat LaplaceLikelihoodEstimator::simplified_terms(const LaplaceApproximatio
   {
     const arma::uword i = elements(e);
     if (i >= n)
-      Rcpp::stop(who + ": element " + std::to_string(i + 1) + " is outside " + this->variable + " (" + std::to_string(n) + " elements).");
+      ilike::stop(who + ": element " + std::to_string(i + 1) + " is outside " + this->variable + " (" + std::to_string(n) + " elements).");
     // (C585) Sigma's column: read from the dense covariance when there is one
     // (covariance_times multiplied by the whole matrix, O(n^2) per element),
     // else one solve with the sparse factor
@@ -1016,7 +1017,7 @@ void LaplaceLikelihoodEstimator::check_terms(const LaplaceApproximation &laplace
                                              LaplaceCheck &check) const
 {
   if (check.rng == NULL)
-    Rcpp::stop("integrate " + this->variable + " with laplace(…): the check has no random number generator.");
+    ilike::stop("integrate " + this->variable + " with laplace(…): the check has no random number generator.");
   if (check.annealed)
   {
     this->annealed_check_terms(laplace, at, check);
@@ -1062,7 +1063,7 @@ void LaplaceLikelihoodEstimator::annealed_check_terms(const LaplaceApproximation
   const arma::uword n = laplace.mode.n_elem;
   check.laplace = laplace.log_evidence;
   if (check.draws < 2)
-    Rcpp::stop("integrate " + this->variable + " with laplace(…): the annealed check needs at least 2 particles.");
+    ilike::stop("integrate " + this->variable + " with laplace(…): the annealed check needs at least 2 particles.");
   std::shared_ptr<const LaplaceApproximation> source = std::make_shared<LaplaceApproximation>(laplace);
   Parameters point = at(laplace.mode);
   const arma::mat shape = this->joint() ? arma::mat() : point[this->variable];
@@ -1085,7 +1086,7 @@ void LaplaceLikelihoodEstimator::annealed_check_terms(const LaplaceApproximation
   const std::string power = "ilike_check_power";
   const VectorFactors* inner = dynamic_cast<const VectorFactors*>(this->inner_factors.get());
   if (inner == NULL)
-    Rcpp::stop("integrate " + this->variable + " with laplace(…): the inner factors are not a vector of factors.");
+    ilike::stop("integrate " + this->variable + " with laplace(…): the inner factors are not a vector of factors.");
   // q of the path factor is borrowed by its estimator: kept here, past the SMC
   std::unique_ptr<LaplaceProposalKernel> path_q(gaussian_kernel());
   std::vector<LikelihoodEstimator*> estimators;
@@ -1163,13 +1164,13 @@ arma::mat LaplaceLikelihoodEstimator::gradient_through_mode(const LaplaceApproxi
   Particle particle(point, factors, NULL, NULL);
   const VectorFactorVariables* outputs = dynamic_cast<const VectorFactorVariables*>(particle.factor_variables.get());
   if (outputs == NULL)
-    Rcpp::stop(who + ": the factors are not a vector of factors.");
+    ilike::stop(who + ": the factors are not a vector of factors.");
   // df/dtheta at the mode, over every inner factor
   const std::vector<std::string> names(1, theta);
   arma::colvec result = arma::vectorise(particle.factor_variables->direct_get_gradients_of_log_at(this->inner_index.get(), names, point)[0]);
   // the mixed block b = d^2 f/dx dtheta (n x p), and u = Sigma b
   auto refuse = [&](const std::exception &e) {
-    Rcpp::stop(who + ": the gradient in " + theta + " through the inner mode needs second and third derivatives of every term reading " +
+    ilike::stop(who + ": the gradient in " + theta + " through the inner mode needs second and third derivatives of every term reading " +
                this->variable + ", which ilike generates for model statements; a term has none (" + std::string(e.what()) +
                "). Use moves that do not need gradients in " + theta + " (or, for INLA() and Laplace(), derivatives by differences).");
   };
@@ -1333,17 +1334,17 @@ void LaplaceLikelihoodEstimatorOutput::evaluate_smcadaptive_part_given_smcfixed(
 
 void LaplaceLikelihoodEstimatorOutput::subsample_simulate(const Parameters &parameters)
 {
-  Rcpp::stop("Subsampling is not available for integrate … with laplace(…).");
+  ilike::stop("Subsampling is not available for integrate … with laplace(…).");
 }
 
 void LaplaceLikelihoodEstimatorOutput::subsample_evaluate_smcfixed_part(const Parameters &parameters)
 {
-  Rcpp::stop("Subsampling is not available for integrate … with laplace(…).");
+  ilike::stop("Subsampling is not available for integrate … with laplace(…).");
 }
 
 void LaplaceLikelihoodEstimatorOutput::subsample_evaluate_smcadaptive_part_given_smcfixed(const Parameters &parameters)
 {
-  Rcpp::stop("Subsampling is not available for integrate … with laplace(…).");
+  ilike::stop("Subsampling is not available for integrate … with laplace(…).");
 }
 
 LikelihoodEstimator* LaplaceLikelihoodEstimatorOutput::get_likelihood_estimator() const
@@ -1355,11 +1356,11 @@ arma::mat LaplaceLikelihoodEstimatorOutput::draw(RandomNumberGenerator &rng) con
 {
   const std::string who = "integrate " + this->estimator->get_variable() + " with laplace(…)";
   if (this->mode.n_elem == 0)
-    Rcpp::stop(who + ": the Laplace approximation has not been made at the current point.");
+    ilike::stop(who + ": the Laplace approximation has not been made at the current point.");
   if (this->covariance.n_elem == 0)
   {
     if (this->large == NULL)
-      Rcpp::stop(who + ": no covariance or sparse factor was kept, so the field cannot be drawn.");
+      ilike::stop(who + ": no covariance or sparse factor was kept, so the field cannot be drawn.");
     return arma::reshape(this->large->draw(rng), this->mode.n_rows, this->mode.n_cols);
   }
   arma::colvec e(this->mode.n_elem);
@@ -1374,7 +1375,7 @@ arma::mat LaplaceLikelihoodEstimatorOutput::draw(RandomNumberGenerator &rng) con
     arma::mat vectors;
     const arma::mat &S = this->covariance;
     if (!arma::eig_sym(values, vectors, 0.5*(S + S.t())) || (values.min() < -1e-8*std::max(1.0, values.max())))
-      Rcpp::stop(who + ": the Laplace approximation's covariance is not positive semidefinite.");
+      ilike::stop(who + ": the Laplace approximation's covariance is not positive semidefinite.");
     values = arma::sqrt(arma::clamp(values, 0.0, arma::datum::inf));
     L = vectors*arma::diagmat(values);
   }

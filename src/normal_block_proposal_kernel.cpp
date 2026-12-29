@@ -1,4 +1,5 @@
 #include "coupled_draws.h"
+#include "hooks.h"
 #include "normal_block_proposal_kernel.h"
 
 namespace ilike
@@ -80,7 +81,7 @@ Parameters NormalBlockProposalKernel::trajectory(RandomNumberGenerator &rng,
   arma::colvec mean;
   arma::mat upper;
   if (!this->conditional(particle, current, mean, upper))
-    Rcpp::stop("gibbs(" + stacked_display_name(this->variable) + "): the log density of " + stacked_display_name(this->variable) +
+    ilike::stop("gibbs(" + stacked_display_name(this->variable) + "): the log density of " + stacked_display_name(this->variable) +
                " given the rest is not a concave quadratic at its current value, so its full conditional is not normal "
                "(is every factor reading it normal in it?).");
   // x* = mean + U^-1 z, so that x* ~ N(mean, Q^-1)

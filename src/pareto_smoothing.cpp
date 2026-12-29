@@ -1,4 +1,5 @@
 #include "pareto_smoothing.h"
+#include "hooks.h"
 #include <algorithm>
 #include <functional>
 #include <cmath>
@@ -176,7 +177,7 @@ double weighted_pareto_k_hat(const arma::colvec &log_values,
                              const arma::colvec &log_particle_weights)
 {
   if (log_values.n_elem != log_particle_weights.n_elem)
-    Rcpp::stop("weighted_pareto_k_hat: the values and the particle weights differ in length.");
+    ilike::stop("weighted_pareto_k_hat: the values and the particle weights differ in length.");
   // (value, log probability) of the particles that count
   std::vector<std::pair<double, double>> kept;
   kept.reserve(log_values.n_elem);

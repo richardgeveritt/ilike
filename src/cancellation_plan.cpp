@@ -1,4 +1,5 @@
 #include <Rcpp.h>
+#include "hooks.h"
 #include "cancellation_plan.h"
 
 namespace ilike
@@ -15,7 +16,7 @@ CancellationPlan plan_cancellations(const TargetSpecification &target,
 
   // (S2) data tempering acts alone, on likelihood factors
   if (target.data_tempering && (target.number_of_sequences > 1))
-    Rcpp::stop("smc_sequence: data tempering (data(...)) cannot be combined with another sequence yet.");
+    ilike::stop("smc_sequence: data tempering (data(...)) cannot be combined with another sequence yet.");
 
   // rule (ii): an importance proposal that is the prior simulates exactly
   // from the priors, so they cancel with it in the weights
@@ -38,10 +39,10 @@ CancellationPlan plan_cancellations(const TargetSpecification &target,
     // (kalman.md QM-7) a factor in from = [...] is raised to 1 - power
     const bool from = (i < target.from_listed.size()) && target.from_listed[i];
     if (from && listed)
-      Rcpp::stop("sequence = annealing(…, factors = [...], from = [...]): factor " + std::to_string(i + 1) +
+      ilike::stop("sequence = annealing(…, factors = [...], from = [...]): factor " + std::to_string(i + 1) +
                  " is in both lists; a factor is annealed in (factors) or out (from), not both.");
     if (from && (target.kinds[i] != FactorKind::likelihood))
-      Rcpp::stop("sequence = annealing(…, from = [...]): factor " + std::to_string(i + 1) +
+      ilike::stop("sequence = annealing(…, from = [...]): factor " + std::to_string(i + 1) +
                  " is not a likelihood factor; from lists the factors the path starts with and leaves (such as an enkf likelihood).");
     factor.annealed_down = from;
     const bool annealed_if_in_target = target.annealing && (from || !target.factors_listed || listed);
@@ -56,7 +57,7 @@ CancellationPlan plan_cancellations(const TargetSpecification &target,
     {
       case FactorKind::prior:
         if (target.data_tempering && target.factors_listed && listed)
-          Rcpp::stop("smc_sequence data tempering: factor " + std::to_string(i + 1) +
+          ilike::stop("smc_sequence data tempering: factor " + std::to_string(i + 1) +
                      " is a prior; data tempering applies to likelihood factors.");
       {
         // the prior as proposal draws from the priors with a simulator only:
@@ -65,7 +66,7 @@ CancellationPlan plan_cancellations(const TargetSpecification &target,
         // the sequence lists it)
         const bool cancels = priors_cancel && (target.drawn.empty() || target.drawn[i]);
         if (cancels && target.annealing && listed)
-          Rcpp::stop("smc_sequence annealing: factor " + std::to_string(i + 1) +
+          ilike::stop("smc_sequence annealing: factor " + std::to_string(i + 1) +
                      " is a prior that is also used as the importance proposal, so it "
                      "cancels and cannot be annealed. Remove it from the factors to "
                      "anneal, or give an is_proposal.");
@@ -89,7 +90,7 @@ CancellationPlan plan_cancellations(const TargetSpecification &target,
         break;
       case FactorKind::surrogate:
         if (target.factors_listed && listed)
-          Rcpp::stop("smc_sequence: factor " + std::to_string(i + 1) + " is a surrogate, which is not part of the target, "
+          ilike::stop("smc_sequence: factor " + std::to_string(i + 1) + " is a surrogate, which is not part of the target, "
                      "so a sequence cannot change it.");
         factor.fixed_in_smc = true;
         break;
@@ -105,7 +106,7 @@ CancellationPlan plan_cancellations(const TargetSpecification &target,
     if ((a < 0) || (target.kinds[i] != FactorKind::surrogate))
       continue;
     if ((size_t(a) >= plan.factors.size()) || (target.kinds[a] == FactorKind::surrogate))
-      Rcpp::stop("surrogate for factor " + std::to_string(a + 1) + ": not a factor of the target.");
+      ilike::stop("surrogate for factor " + std::to_string(a + 1) + ": not a factor of the target.");
     plan.factors[i].annealed = plan.factors[a].annealed;
   }
 
@@ -122,9 +123,9 @@ CancellationPlan plan_cancellations(const TargetSpecification &target,
   if (target.level_set)
   {
     if (target.number_of_sequences > 1)
-      Rcpp::stop("sequence = level_set(…) cannot be combined with another sequence.");
+      ilike::stop("sequence = level_set(…) cannot be combined with another sequence.");
     if (target.factors_listed)
-      Rcpp::stop("sequence = level_set(…): its objective is the likelihood's factors or the posterior's (objective = …), not a list.");
+      ilike::stop("sequence = level_set(…): its objective is the likelihood's factors or the posterior's (objective = …), not a list.");
   }
 
   // (G) annealing(…, objective = posterior | whole_posterior)
@@ -134,9 +135,9 @@ CancellationPlan plan_cancellations(const TargetSpecification &target,
   if (plan.annealing_objective != "likelihood")
   {
     if (!target.annealing)
-      Rcpp::stop("objective = " + target.annealing_objective + " is an option of sequence = annealing(…).");
+      ilike::stop("objective = " + target.annealing_objective + " is an option of sequence = annealing(…).");
     if (target.factors_listed)
-      Rcpp::stop("annealing(…, objective = " + target.annealing_objective + "): with factors = [...] the listed factors are raised "
+      ilike::stop("annealing(…, objective = " + target.annealing_objective + "): with factors = [...] the listed factors are raised "
                  "and the others stay at power 1; leave factors out to raise the priors too.");
     plan.clamp_proposal_path = true;
     plan.add_prior_excess_factors = priors_cancel;
@@ -145,7 +146,7 @@ CancellationPlan plan_cancellations(const TargetSpecification &target,
   // (kalman.md QM-7) from = [...] goes with an annealing that lists its factors
   for (size_t i = 0; i < target.from_listed.size(); ++i)
     if (target.from_listed[i] && (!target.annealing || !target.factors_listed))
-      Rcpp::stop("sequence = annealing(power, schedule, factors = [...], from = [...]): from needs the factors annealed in, "
+      ilike::stop("sequence = annealing(power, schedule, factors = [...], from = [...]): from needs the factors annealed in, "
                  "listed with factors = [...] (the path goes from the from factors to the listed ones).");
 
   // rule (ii) again: the prior as proposal is not evaluated in the first weights

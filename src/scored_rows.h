@@ -2,6 +2,7 @@
 #define SCOREDROWS_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 #include <string>
 #include <vector>
 #include <cmath>
@@ -25,7 +26,7 @@ inline std::vector<arma::uword> scored_rows(const Parameters &data, const std::s
   if (rows_variable.empty())
   {
     if ((from < 1) || (from > n))
-      Rcpp::stop("a prequential scoring rule: from = " + std::to_string(from) + " is not a row of " + variable + " (rows 1 to " +
+      ilike::stop("a prequential scoring rule: from = " + std::to_string(from) + " is not a row of " + variable + " (rows 1 to " +
                  std::to_string(n) + ").");
     rows.reserve(n - from + 1);
     for (arma::uword t = from; t <= n; ++t)
@@ -34,16 +35,16 @@ inline std::vector<arma::uword> scored_rows(const Parameters &data, const std::s
   }
   const arma::mat &listed = data[rows_variable];
   if (listed.n_elem == 0)
-    Rcpp::stop("a prequential scoring rule: rows = " + rows_variable + " lists no rows to score.");
+    ilike::stop("a prequential scoring rule: rows = " + rows_variable + " lists no rows to score.");
   rows.reserve(listed.n_elem);
   for (arma::uword j = 0; j < listed.n_elem; ++j)
   {
     const double value = listed(j);
     if (!(value >= 1.0) || !(value <= double(n)) || (value != std::floor(value)))
-      Rcpp::stop("a prequential scoring rule: rows = " + rows_variable + " lists rows of " + variable + ", whole numbers from 1 to " +
+      ilike::stop("a prequential scoring rule: rows = " + rows_variable + " lists rows of " + variable + ", whole numbers from 1 to " +
                  std::to_string(n) + ", but element " + std::to_string(j + 1) + " is " + std::to_string(value) + ".");
     if ((j > 0) && !(value > double(rows.back())))
-      Rcpp::stop("a prequential scoring rule: rows = " + rows_variable + " lists the rows scored in increasing order, each once, but "
+      ilike::stop("a prequential scoring rule: rows = " + rows_variable + " lists the rows scored in increasing order, each once, but "
                  "element " + std::to_string(j + 1) + " (" + std::to_string(value) + ") does not follow " +
                  std::to_string(rows.back()) + ".");
     rows.push_back(arma::uword(value));

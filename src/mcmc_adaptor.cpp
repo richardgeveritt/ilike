@@ -1,4 +1,5 @@
 #include "mcmc_adaptor.h"
+#include "hooks.h"
 #include "proposal_kernel.h"
 
 namespace ilike
@@ -101,7 +102,7 @@ std::string MCMCAdaptor::state_label() const
 void MCMCAdaptor::mcmc_adapt(const Particle &latest_particle,
                              size_t iteration_counter)
 {
-  Rcpp::stop("MCMC adaptation is available for Metropolis (m_proposal) and Metropolis-Hastings (mh_proposal) moves only.");
+  ilike::stop("MCMC adaptation is available for Metropolis (m_proposal) and Metropolis-Hastings (mh_proposal) moves only.");
 }
 
 }

@@ -1,4 +1,5 @@
 #include "ilike_header.h"
+#include "hooks.h"
 #include "exact_likelihood_estimator.h"
 #include "abc_likelihood_estimator.h"
 #include "lp_uniform_abc_kernel_factor.h"
@@ -334,7 +335,7 @@ namespace ilike
 
     if (min_epsilon <= 0.0)
     {
-      stop("make_fixed_epsilon_enki_abc_likelihood - tolerance must be positive.");
+      ilike::stop("make_fixed_epsilon_enki_abc_likelihood - tolerance must be positive.");
     }
 
     return new EnsembleKalmanInversion(rng_in,
@@ -490,7 +491,7 @@ namespace ilike
 
     if (min_epsilon <= 0.0)
     {
-      stop("make_fixed_epsilon_enki_abc_likelihood - tolerance must be positive.");
+      ilike::stop("make_fixed_epsilon_enki_abc_likelihood - tolerance must be positive.");
     }
 
     if (enki_on_summary)

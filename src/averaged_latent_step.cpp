@@ -1,4 +1,5 @@
 #include <cmath>
+#include "hooks.h"
 #include "zero_target.h"
 #include "averaged_latent_step.h"
 #include "particle.h"
@@ -21,7 +22,7 @@ AveragedLatentStep::AveragedLatentStep(const std::string &variable_in, size_t po
   this->refresh = refresh_in;
   this->midpoint = midpoint_in;
   if (this->midpoint && this->refresh)
-    Rcpp::stop("averaged(…, latent = " + variable_in + ", at = midpoint): refresh needs the intermediate at the current "
+    ilike::stop("averaged(…, latent = " + variable_in + ", at = midpoint): refresh needs the intermediate at the current "
                "parameters (at = current); give refresh = false.");
 }
 
@@ -43,7 +44,7 @@ RatioStep* AveragedLatentStep::duplicate() const
 
 double AveragedLatentStep::draw(RandomNumberGenerator &rng, const Parameters &from, const Parameters &to) const
 {
-  Rcpp::stop("AveragedLatentStep::draw: an averaged move's step changes the state (draw_state).");
+  ilike::stop("AveragedLatentStep::draw: an averaged move's step changes the state (draw_state).");
 }
 
 double AveragedLatentStep::draw_state(RandomNumberGenerator &rng, const Index* index, const Particle &current, Particle &proposed) const
@@ -70,7 +71,7 @@ double AveragedLatentStep::draw_state(RandomNumberGenerator &rng, const Index* i
       if ((b == a->second.first.get()) || arma::approx_equal(*b, *a->second.first, "absdiff", 0.0))
         continue;
       if (a->first == this->latent.get_variable())
-        Rcpp::stop("averaged(…, latent = " + this->latent.get_variable() + "): the proposal changes " + this->latent.get_variable() + ", which the move takes along itself; propose the other parameters.");
+        ilike::stop("averaged(…, latent = " + this->latent.get_variable() + "): the proposal changes " + this->latent.get_variable() + ", which the move takes along itself; propose the other parameters.");
       names.push_back(a->first);
       end.push_back(*a->second.first);
     }

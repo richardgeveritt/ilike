@@ -1,4 +1,5 @@
 #include "pcn_proposal_kernel.h"
+#include "hooks.h"
 
 namespace ilike
 {
@@ -17,16 +18,16 @@ PCNProposalKernel::PCNProposalKernel(const std::string &variable_in, const arma:
 :ProposalKernel(), variable(variable_in), mean(mean_in), rho(rho_in)
 {
   if (!(rho_in >= 0.0) || !(rho_in < 1.0))
-    Rcpp::stop("ilike::pcn: rho must be in [0, 1).");
+    ilike::stop("ilike::pcn: rho must be in [0, 1).");
   this->set_gaussian(mean_in, covariance_in);
 }
 
 void PCNProposalKernel::set_gaussian(const arma::colvec &mean_in, const arma::mat &covariance_in)
 {
   if ((covariance_in.n_rows != mean_in.n_elem) || (covariance_in.n_cols != mean_in.n_elem))
-    Rcpp::stop("ilike::pcn: the covariance must be a square matrix with as many rows as the mean has elements.");
+    ilike::stop("ilike::pcn: the covariance must be a square matrix with as many rows as the mean has elements.");
   if (!arma::chol(this->lower_chol, covariance_in, "lower"))
-    Rcpp::stop("ilike::pcn: the covariance is not positive definite.");
+    ilike::stop("ilike::pcn: the covariance is not positive definite.");
   this->mean = mean_in;
   arma::mat step_cov = (1.0 - this->rho*this->rho)*covariance_in;
   this->inverse_step_cov = arma::inv_sympd(step_cov);
@@ -46,13 +47,13 @@ double PCNProposalKernel::rho_at(const Particle &particle) const
 void PCNProposalKernel::set_subspace(std::shared_ptr<SubspaceBasis> basis_in, const std::string &block)
 {
   if (!basis_in->has_gaussian_prior())
-    Rcpp::stop("subspace " + basis_in->get_name() + ": pcn and prior on a block need " + basis_in->get_variable() +
+    ilike::stop("subspace " + basis_in->get_name() + ": pcn and prior on a block need " + basis_in->get_variable() +
                "'s prior to be a Gaussian known when compiling.");
   this->on_active_block = (block == "active");
   if (this->on_active_block)
   {
     if (basis_in->points() > 0)
-      Rcpp::stop("subspace " + basis_in->get_name() + ": pcn and prior on the active block of a points variable are not available "
+      ilike::stop("subspace " + basis_in->get_name() + ": pcn and prior on the active block of a points variable are not available "
                  "(a given every point is not one row's conditional); move a with another proposal.");
     basis_in->need_active_conditional();
   }
@@ -64,7 +65,7 @@ void PCNProposalKernel::set_laplace(std::shared_ptr<const LaplaceApproximation> 
                                     arma::uword rows_in, arma::uword cols_in, double rho_in)
 {
   if (!(rho_in >= 0.0) || !(rho_in < 1.0))
-    Rcpp::stop("pcn about a Laplace approximation: rho must be in [0, 1).");
+    ilike::stop("pcn about a Laplace approximation: rho must be in [0, 1).");
   this->laplace = laplace_in;
   this->variable = variable_in;
   this->laplace_rows = rows_in;
@@ -85,7 +86,7 @@ static arma::colvec laplace_step(RandomNumberGenerator &rng, const LaplaceApprox
 static arma::mat subspace_step(RandomNumberGenerator &rng, const SubspaceBasis &basis, bool active, const arma::mat &current, double rho)
 {
   if (!basis.is_estimated())
-    Rcpp::stop("subspace " + basis.get_name() + ": a move on the subspace ran before the subspace was estimated "
+    ilike::stop("subspace " + basis.get_name() + ": a move on the subspace ran before the subspace was estimated "
                "(moves on a subspace are for the moves of an SMC algorithm, or of MCMC with estimate = prior).");
   if (active)
     return arma::reshape(arma::mat(basis.active_conditional_draw(rng, arma::vectorise(current), rho)), current.n_rows, current.n_cols);
@@ -183,7 +184,7 @@ double PCNProposalKernel::specific_evaluate_kernel(const Particle &proposed_part
   arma::colvec u = old_transformed.get_colvec(this->variable);
   const arma::colvec &m = this->mean;
   if ((x.n_elem != m.n_elem) || (u.n_elem != m.n_elem))
-    Rcpp::stop("ilike::pcn: the variable has " + std::to_string(x.n_elem) + " element(s), the mean " +
+    ilike::stop("ilike::pcn: the variable has " + std::to_string(x.n_elem) + " element(s), the mean " +
                std::to_string(m.n_elem) + ".");
   // (C460) a particle's own rho: the step covariance (1 - rho^2) cov scaled
   // from the kernel's own (old_particle and proposed_particle share the
@@ -212,7 +213,7 @@ static arma::colvec pcn_step(RandomNumberGenerator &rng, const Parameters &curre
 {
   arma::colvec u = current.get_colvec(variable);
   if (u.n_elem != mean.n_elem)
-    Rcpp::stop("ilike::pcn: the variable has " + std::to_string(u.n_elem) + " element(s), the mean " +
+    ilike::stop("ilike::pcn: the variable has " + std::to_string(u.n_elem) + " element(s), the mean " +
                std::to_string(mean.n_elem) + ".");
   return rmvnorm_using_lower_chol(rng, mean + rho*(u - mean), lower_chol, std::sqrt(1.0 - rho*rho));
 }
@@ -286,14 +287,14 @@ arma::mat PCNProposalKernel::specific_gradient_of_log(const std::string &variabl
                                                                             const Particle &proposed_particle,
                                                                             const Particle &old_particle)
 {
-  Rcpp::stop("ilike::pcn: the gradient of the proposal's log density is not available.");
+  ilike::stop("ilike::pcn: the gradient of the proposal's log density is not available.");
 }
 
 arma::mat PCNProposalKernel::specific_subsample_gradient_of_log(const std::string &variable_in,
                                                                                       const Particle &proposed_particle,
                                                                                       const Particle &old_particle)
 {
-  Rcpp::stop("ilike::pcn: the gradient of the proposal's log density is not available.");
+  ilike::stop("ilike::pcn: the gradient of the proposal's log density is not available.");
 }
 
 void PCNProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

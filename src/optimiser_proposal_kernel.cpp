@@ -1,4 +1,5 @@
 #include <cmath>
+#include "hooks.h"
 #include "optimiser_proposal_kernel.h"
 #include "gradient_estimator.h"
 #include "gradient_estimator_output.h"
@@ -100,7 +101,7 @@ arma::colvec OptimiserProposalKernel::objective_gradient(RandomNumberGenerator &
     const Parameters out = this->direction_function(rng, particle.parameters);
     const arma::mat* found = out.find_vector(this->variable);
     if ((found == NULL) && !is_stacked_name(this->variable))
-      Rcpp::stop("ilike::robbins_monro: h must return its value under the variable's name, " + this->variable + ".");
+      ilike::stop("ilike::robbins_monro: h must return its value under the variable's name, " + this->variable + ".");
     return (found != NULL) ? arma::colvec(arma::vectorise(*found)) : out.get_colvec(this->variable);
   }
   // (O2) spsa: f(x(z)) itself is perturbed, so there is no Jacobian's term
@@ -126,7 +127,7 @@ arma::colvec OptimiserProposalKernel::objective_gradient(RandomNumberGenerator &
     if (transform->gradient_to_transformed(this->variable, current, zero))
     {
       if (zero.n_elem != g.n_elem)
-        Rcpp::stop(std::string(this->name()) + ": the transform's gradient does not match " + this->variable + ".");
+        ilike::stop(std::string(this->name()) + ": the transform's gradient does not match " + this->variable + ".");
       g = g - arma::vectorise(zero);
     }
   }
@@ -181,7 +182,7 @@ arma::mat OptimiserProposalKernel::exact_curvature(const Particle &particle, con
   // z's scale by the chain rule; without log|dx/dz|'s part, which
   // hessian_to_transformed adds as the image of a zero Hessian and gradient
   if (particle.factor_variables == NULL)
-    Rcpp::stop("ilike::newton with hessian = model: the move's factors are not known.");
+    ilike::stop("ilike::newton with hessian = model: the move's factors are not known.");
   const Transform* transform = this->get_transform();
   const Parameters &at = particle.parameters;
   std::vector<std::string> names = split_stacked_name(this->variable);
@@ -195,12 +196,12 @@ arma::mat OptimiserProposalKernel::exact_curvature(const Particle &particle, con
     arma::mat jacobian_part = arma::zeros(hessian.n_rows, hessian.n_cols);
     if (!transform->hessian_to_transformed(this->variable, current, stacked, hessian) ||
         !transform->hessian_to_transformed(this->variable, current, arma::zeros(stacked.n_elem), jacobian_part))
-      Rcpp::stop("ilike::newton: hessian = model on a transformed scale is available for the transforms log, logit, lower and upper "
+      ilike::stop("ilike::newton: hessian = model on a transformed scale is available for the transforms log, logit, lower and upper "
                  "(not simplex, cov, corr, a subspace's or one written by the user).");
     hessian = hessian - jacobian_part;
   }
   if (!hessian.is_finite())
-    Rcpp::stop("ilike::newton: the Hessian of the objective is not finite.");
+    ilike::stop("ilike::newton: the Hessian of the objective is not finite.");
   return -0.5*(hessian + hessian.t());
 }
 
@@ -274,7 +275,7 @@ Particle OptimiserProposalKernel::move(RandomNumberGenerator &rng,
       std::unique_ptr<Index> estimated, exact;
       this->split_zeroth_order_factors(particle, this->variable, estimated, exact);
       if (exact != NULL)
-        Rcpp::stop("ilike::newton: 2SPSA (hessian = spsa(...) with a perturbed gradient) estimates the whole objective's Hessian, but some of "
+        ilike::stop("ilike::newton: 2SPSA (hessian = spsa(...) with a perturbed gradient) estimates the whole objective's Hessian, but some of "
                    "the move's factors have an exact gradient: give the gradient factors = all, or use hessian = stein(mu = ...).");
     }
     // 2SPSA (Spall 2000, (2.2), (2.3)): the gradient from f(z +- c Delta),
@@ -334,9 +335,9 @@ Particle OptimiserProposalKernel::move(RandomNumberGenerator &rng,
     }
   }
   if (g.n_elem != n)
-    Rcpp::stop(std::string(this->name()) + ": the gradient does not match the size of " + this->variable + ".");
+    ilike::stop(std::string(this->name()) + ": the gradient does not match the size of " + this->variable + ".");
   if (!g.is_finite())
-    Rcpp::stop(std::string(this->name()) + ": the gradient of the objective is not finite" +
+    ilike::stop(std::string(this->name()) + ": the gradient of the objective is not finite" +
                (searching ? std::string(".") : std::string(" (try a smaller rate).")));
   // (C1768) the entries beyond a model indicator
   const arma::uvec inactive = this->inactive_entries(particle, this->variable, n);
@@ -368,7 +369,7 @@ Particle OptimiserProposalKernel::move(RandomNumberGenerator &rng,
         state(5) = eigenvalues.max();
       }
       if (!curvature_step(curvature, g, this->hessian_map, this->regularise, p))
-        Rcpp::stop("ilike::newton: the Hessian of the objective is not finite, or (hessian_map = shift) not definite enough.");
+        ilike::stop("ilike::newton: the Hessian of the objective is not finite, or (hessian_map = shift) not definite enough.");
     }
     else
     {
@@ -415,7 +416,7 @@ Particle OptimiserProposalKernel::move(RandomNumberGenerator &rng,
     }
     const double f0 = this->objective_at(particle, current, z);
     if (!std::isfinite(f0))
-      Rcpp::stop(std::string(this->name()) + ": the objective is not finite at the current point.");
+      ilike::stop(std::string(this->name()) + ": the objective is not finite at the current point.");
     double t = 1.0, value = -arma::datum::inf;
     int halvings = 0;
     auto trial = [&](double s) { return this->objective_at(particle, current, z + s*p); };
@@ -514,7 +515,7 @@ Particle OptimiserProposalKernel::move(RandomNumberGenerator &rng,
         next_z = z;
       }
       else
-        Rcpp::stop("ilike::newton: the Hessian estimate is not finite.");
+        ilike::stop("ilike::newton: the Hessian estimate is not finite.");
     }
   }
   else
@@ -531,7 +532,7 @@ Particle OptimiserProposalKernel::move(RandomNumberGenerator &rng,
     }
   }
   if (!next_z.is_finite())
-    Rcpp::stop(std::string(this->name()) + ": the path left the finite numbers (try a smaller rate).");
+    ilike::stop(std::string(this->name()) + ": the path left the finite numbers (try a smaller rate).");
 
   // guideline 5: 5a, a step too long; 5b, a step that lowers l by more
   // than block_objective (block_repeats pairs at common random numbers)

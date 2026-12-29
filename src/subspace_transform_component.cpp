@@ -1,4 +1,5 @@
 #include "subspace_transform_component.h"
+#include "hooks.h"
 
 namespace ilike
 {
@@ -26,7 +27,7 @@ TransformComponent* SubspaceTransformComponent::duplicate() const
 static void check_estimated(const SubspaceBasis &basis)
 {
   if (!basis.is_estimated())
-    Rcpp::stop("subspace " + basis.get_name() + ": a move on the subspace ran before the subspace was estimated "
+    ilike::stop("subspace " + basis.get_name() + ": a move on the subspace ran before the subspace was estimated "
                "(moves on a subspace are for the moves of an SMC algorithm, or of MCMC with estimate = prior).");
 }
 
@@ -36,7 +37,7 @@ Parameters SubspaceTransformComponent::transform(const Parameters &input) const
   const std::string &theta = this->basis->get_variable();
   const arma::mat* value = input.find_vector(theta);
   if (value == NULL)
-    Rcpp::stop("subspace " + this->basis->get_name() + ": no " + theta + " in the parameters.");
+    ilike::stop("subspace " + this->basis->get_name() + ": no " + theta + " in the parameters.");
   Parameters output = input;
   // (AS8) the active block alone: theta stays, beside a = A'(theta - c)
   // (for a points variable, of the first row: the rows share it)

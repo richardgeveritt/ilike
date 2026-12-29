@@ -2,6 +2,7 @@
 #define NORMALSOURCE_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 using namespace Rcpp;
 
 #include <atomic>
@@ -48,7 +49,7 @@ public:
       if (this->rqmc != NULL)
       {
         if (this->store->n_rows + this->rqmc_offset > RQMCPoints::maximum_coordinates())
-          Rcpp::stop("random_numbers = rqmc: a member or particle draws more than " + std::to_string(RQMCPoints::maximum_coordinates() - this->rqmc_offset) +
+          ilike::stop("random_numbers = rqmc: a member or particle draws more than " + std::to_string(RQMCPoints::maximum_coordinates() - this->rqmc_offset) +
                      " standard normals at one step, more than the quasi-random points have coordinates.");
         for (arma::uword j = 0; j < this->store->n_cols; ++j)
           for (arma::uword r = old_rows; r < this->store->n_rows; ++r)

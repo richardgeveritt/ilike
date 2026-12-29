@@ -2,6 +2,7 @@
 #define ABCKERNELFACTOR_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 using namespace Rcpp;
 
 #include <vector>
@@ -43,7 +44,7 @@ namespace ilike
     // kernel has none
     virtual arma::rowvec log_kernel_gradient(const Parameters &simulation) const
     {
-      Rcpp::stop("the gradient of an ABC likelihood needs a Gaussian kernel (gaussian_abc, or wasserstein_abc / mmd_abc with "
+      ilike::stop("the gradient of an ABC likelihood needs a Gaussian kernel (gaussian_abc, or wasserstein_abc / mmd_abc with "
                  "kernel = gaussian): a uniform kernel is a step, with no gradient.");
     }
     virtual double evaluate_kernel_given_distance(const Parameters &input,

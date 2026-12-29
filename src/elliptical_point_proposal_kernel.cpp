@@ -1,4 +1,5 @@
 #include "elliptical_point_proposal_kernel.h"
+#include "hooks.h"
 #include "distributions.h"
 
 namespace ilike
@@ -29,11 +30,11 @@ EllipticalPointProposalKernel::EllipticalPointProposalKernel(const std::string &
 :SlicePointProposalKernel(variable_in, 1.0, -arma::datum::inf, arma::datum::inf, 1)
 {
   if ((covariance_in.n_rows != covariance_in.n_cols) || (covariance_in.n_rows != mean_in.n_elem))
-    Rcpp::stop("ilike::elliptical: the mean has " + std::to_string(mean_in.n_elem) + " element(s) and the covariance is " +
+    ilike::stop("ilike::elliptical: the mean has " + std::to_string(mean_in.n_elem) + " element(s) and the covariance is " +
                std::to_string(covariance_in.n_rows) + " x " + std::to_string(covariance_in.n_cols) + "; they must conform.");
   this->mean = mean_in;
   if (!arma::chol(this->chol_lower, arma::symmatu(covariance_in), "lower"))
-    Rcpp::stop("ilike::elliptical: the covariance is not positive definite.");
+    ilike::stop("ilike::elliptical: the covariance is not positive definite.");
 }
 
 EllipticalPointProposalKernel::EllipticalPointProposalKernel(const EllipticalPointProposalKernel &another)
@@ -69,7 +70,7 @@ void EllipticalPointProposalKernel::make_copy(const EllipticalPointProposalKerne
 void EllipticalPointProposalKernel::draw_ellipse(RandomNumberGenerator &rng, const arma::colvec &f) const
 {
   if (f.n_elem != this->mean.n_elem)
-    Rcpp::stop("ilike::elliptical: " + this->variable + " has " + std::to_string(f.n_elem) + " element(s), the mean " +
+    ilike::stop("ilike::elliptical: " + this->variable + " has " + std::to_string(f.n_elem) + " element(s), the mean " +
                std::to_string(this->mean.n_elem) + ".");
   the_ellipse.f0 = f;
   arma::colvec z(f.n_elem);

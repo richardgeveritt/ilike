@@ -2,6 +2,7 @@
 #define SMCWORKER_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 using namespace Rcpp;
 
 #include "particles.h"
@@ -45,7 +46,7 @@ public:
   // dev/plan.md 2.6a). Default: not supported.
   virtual void set_unnormalised_log_incremental_weights(const arma::colvec &weights)
   {
-    Rcpp::stop("SMCWorker::set_unnormalised_log_incremental_weights: not available for this worker.");
+    ilike::stop("SMCWorker::set_unnormalised_log_incremental_weights: not available for this worker.");
   }
   
   void simulate(Particles* next_particles);

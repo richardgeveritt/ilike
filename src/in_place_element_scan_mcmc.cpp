@@ -1,4 +1,5 @@
 #include <cmath>
+#include "hooks.h"
 #include "in_place_element_scan_mcmc.h"
 #include "coupled_draws.h"
 #include <boost/math/distributions/gamma.hpp>
@@ -264,7 +265,7 @@ void InPlaceElementScanMCMC::move_in_place(RandomNumberGenerator &rng,
   if (!this->scan_in_place(rng, particle))
   {
     if (this->is_gibbs())
-      Rcpp::stop("gibbs moves need the model's factors held as a list of outputs (not available here).");
+      ilike::stop("gibbs moves need the model's factors held as a list of outputs (not available here).");
     this->scan_moves(rng, particle, NULL, false, false);
   }
 }
@@ -276,7 +277,7 @@ void InPlaceElementScanMCMC::move_in_place(RandomNumberGenerator &rng,
   if (!this->scan_in_place(rng, particle))
   {
     if (this->is_gibbs())
-      Rcpp::stop("gibbs moves need the model's factors held as a list of outputs (not available here).");
+      ilike::stop("gibbs moves need the model's factors held as a list of outputs (not available here).");
     this->scan_moves(rng, particle, &scratch, false, false);
   }
 }
@@ -331,7 +332,7 @@ static double family_draw(RandomNumberGenerator &rng, CoupledElementDraws::Famil
       return g1/(g1 + g2);
     }
     default:
-      Rcpp::stop("unbiased MCMC: an element's law cannot be drawn from.");
+      ilike::stop("unbiased MCMC: an element's law cannot be drawn from.");
   }
 }
 
@@ -361,7 +362,7 @@ static double follow_or_record(RandomNumberGenerator &rng, CoupledElementDraws::
     if (std::log(runif(rng)) + family_log_density(family, first, second, w) > family_log_density(family, record.first, record.second, w))
       return w;
     if ((attempts % 100000) == 0)
-      Rcpp::checkUserInterrupt();
+      ilike::check_user_interrupt();
   }
 }
 
@@ -518,7 +519,7 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
     {
       const double v = x(k);
       if ((v < 1.0) || (v > double(L)) || (v != std::floor(v)))
-        Rcpp::stop("gibbs(" + this->variable + "[…]): " + this->variable + " holds " + std::to_string(v) + ", which is not one of the labels 1, …, " +
+        ilike::stop("gibbs(" + this->variable + "[…]): " + this->variable + " holds " + std::to_string(v) + ", which is not one of the labels 1, …, " +
                    std::to_string(L) + ".");
       ++label_counts[size_t(v)];
     }
@@ -554,7 +555,7 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
         row = this->rows[e];
         column = this->columns[e];
         if ((row >= x.n_rows) || (column >= x.n_cols))
-          Rcpp::stop("locally_balanced(" + this->variable + "): " + this->variable + " has no element (" + std::to_string(row + 1) + ", " +
+          ilike::stop("locally_balanced(" + this->variable + "): " + this->variable + " has no element (" + std::to_string(row + 1) + ", " +
                      std::to_string(column + 1) + ").");
         const double held = x(row, column);
         for (double s : this->states)
@@ -632,7 +633,7 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
     if (!this->active(e, particle.parameters))
       continue;
     if ((row >= x.n_rows) || (column >= x.n_cols))
-      Rcpp::stop("The move on " + this->variable + "[" + std::to_string(row + 1) +
+      ilike::stop("The move on " + this->variable + "[" + std::to_string(row + 1) +
                  (x.n_cols > 1 || column > 0 ? ", " + std::to_string(column + 1) : std::string("")) +
                  "] is outside the variable, which has " + std::to_string(x.n_rows) + " row(s) and " +
                  std::to_string(x.n_cols) + " column(s).");
@@ -851,7 +852,7 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
       double A = 0.0, slope = 0.0;
       int fitted = fit_normal_conditional(target_at, old_value, denominator, A, slope);
       if (fitted == 2)
-        Rcpp::stop("gibbs(" + this->variable + "[…]): the log density of " + this->variable + "[" +
+        ilike::stop("gibbs(" + this->variable + "[…]): the log density of " + this->variable + "[" +
                    std::to_string(row + 1) + (x.n_cols > 1 ? ", " + std::to_string(column + 1) : std::string("")) +
                    "] given the rest is not a concave quadratic at its current value, so its full conditional is not normal "
                    "(is every factor reading it normal in it?).");
@@ -945,7 +946,7 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
         second = -b;      // rate
       }
       if (!(first > 0.0) || !(second > 0.0) || !std::isfinite(first) || !std::isfinite(second))
-        Rcpp::stop("gibbs(" + this->variable + "[…]): the log density of " + this->variable + "[" +
+        ilike::stop("gibbs(" + this->variable + "[…]): the log density of " + this->variable + "[" +
                    std::to_string(row + 1) + (x.n_cols > 1 ? ", " + std::to_string(column + 1) : std::string("")) +
                    "] given the rest is not that of a " + family + " distribution (fitted parameters " +
                    std::to_string(first) + ", " + std::to_string(second) + ").");
@@ -1098,7 +1099,7 @@ void InPlaceElementScanMCMC::move_in_place_reversed(RandomNumberGenerator &rng, 
   if (!done)
   {
     if (this->is_gibbs())
-      Rcpp::stop("gibbs moves need the model's factors held as a list of outputs (not available here).");
+      ilike::stop("gibbs moves need the model's factors held as a list of outputs (not available here).");
     this->scan_moves(rng, particle, NULL, false, true);
   }
 }
@@ -1208,13 +1209,13 @@ void InPlaceElementScanMCMC::coupled_move_in_place(RandomNumberGenerator &rng,
   {
     draws.following = true;
     if (!this->scan_in_place(rng, y, false, &draws))
-      Rcpp::stop("unbiased MCMC: the moves on elements ran in place for one chain of a pair but not the other.");
+      ilike::stop("unbiased MCMC: the moves on elements ran in place for one chain of a pair but not the other.");
     return;
   }
   // the in-place path does not apply: a random-walk scan's element moves,
   // each coupled (no gibbs scan has them)
   if (this->is_gibbs())
-    Rcpp::stop("unbiased MCMC: gibbs moves on elements need factors that can be changed in place.");
+    ilike::stop("unbiased MCMC: gibbs moves on elements need factors that can be changed in place.");
   DeterministicScanMCMC::coupled_move_in_place(rng, x, y, scratch_x, scratch_y);
 }
 

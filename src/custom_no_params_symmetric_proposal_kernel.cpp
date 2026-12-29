@@ -1,4 +1,5 @@
 #include "custom_no_params_symmetric_proposal_kernel.h"
+#include "hooks.h"
 #include "likelihood_estimator_output.h"
 #include "likelihood_estimator.h"
 
@@ -90,21 +91,21 @@ Parameters CustomNoParamsSymmetricProposalKernel::subsample_simulate(RandomNumbe
                                                                      const Particle &particle) const
 {
   // no difference since size of data set does not impact on proposal
-  Rcpp::stop("CustomNoParamsSymmetricProposalKernel::subsample_simulate - not implemented.");
+  ilike::stop("CustomNoParamsSymmetricProposalKernel::subsample_simulate - not implemented.");
 }
 
 arma::mat CustomNoParamsSymmetricProposalKernel::specific_gradient_of_log(const std::string &variable,
                                                                           const Particle &proposed_particle,
                                                                           const Particle &old_particle)
 {
-  Rcpp::stop("CustomNoParamsSymmetricProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("CustomNoParamsSymmetricProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 arma::mat CustomNoParamsSymmetricProposalKernel::specific_subsample_gradient_of_log(const std::string &variable,
                                                                                     const Particle &proposed_particle,
                                                                                     const Particle &old_particle)
 {
-  Rcpp::stop("CustomNoParamsSymmetricProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("CustomNoParamsSymmetricProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 void CustomNoParamsSymmetricProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

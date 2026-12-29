@@ -1,4 +1,5 @@
 #include "truncated_normal_distribution_factor.h"
+#include "hooks.h"
 
 namespace ilike
 {
@@ -13,7 +14,7 @@ TruncatedNormalDistributionFactor::TruncatedNormalDistributionFactor(const std::
 :DistributionFactor(), variable(variable_in), mean(mean_in), sd(sd_in), lower(lower_in), upper(upper_in)
 {
   if (!(sd_in > 0.0) || !(lower_in < upper_in))
-    Rcpp::stop("ilike::tnorm: the standard deviation must be positive and lower < upper.");
+    ilike::stop("ilike::tnorm: the standard deviation must be positive and lower < upper.");
 }
 
 TruncatedNormalDistributionFactor::~TruncatedNormalDistributionFactor()

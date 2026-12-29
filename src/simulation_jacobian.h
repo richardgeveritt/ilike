@@ -2,6 +2,7 @@
 #define SIMULATIONJACOBIAN_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 #include <string>
 #include "parameters.h"
 #include "ilike_header.h"
@@ -87,7 +88,7 @@ inline arma::mat forecast_simulation_jacobian(const SimulationGivenData &given, 
                                                     (*given.data)[given.forecast_variable].n_rows, given.forecast_variable);
   const arma::uword terms = rows.size();
   if (u.n_elem % terms != 0)
-    Rcpp::stop("a prequential forecast's Jacobian: the noise has " + std::to_string(u.n_elem) + " numbers, not the same number for each of the " +
+    ilike::stop("a prequential forecast's Jacobian: the noise has " + std::to_string(u.n_elem) + " numbers, not the same number for each of the " +
                std::to_string(terms) + " rows forecast.");
   const arma::uword q = u.n_elem/terms;
   arma::mat output;
@@ -104,7 +105,7 @@ inline arma::mat forecast_simulation_jacobian(const SimulationGivenData &given, 
     if (output.n_elem == 0)
       output.zeros(terms*row.n_rows, row.n_cols);
     if ((row.n_rows*terms != output.n_rows) || (row.n_cols != output.n_cols))
-      Rcpp::stop("a prequential forecast's Jacobian: row " + std::to_string(t) + "'s is " + std::to_string(row.n_rows) + " x " +
+      ilike::stop("a prequential forecast's Jacobian: row " + std::to_string(t) + "'s is " + std::to_string(row.n_rows) + " x " +
                  std::to_string(row.n_cols) + ", others " + std::to_string(output.n_rows/terms) + " x " + std::to_string(output.n_cols) + ".");
     for (arma::uword c = 0; c < row.n_rows; ++c)
       output.row(k + c*terms) = row.row(c);
@@ -123,14 +124,14 @@ inline arma::mat simulation_jacobian(GeneratorJacobianPtr generator_jacobian, Su
   if (summary_jacobian == NULL)
     return jacobian;
   if (generator_simulate == NULL)
-    Rcpp::stop("the gradient through summaries needs the generator's simulator.");
+    ilike::stop("the gradient through summaries needs the generator's simulator.");
   Parameters given = parameters.deep_copy();
   given["ilike_given_noise"] = arma::mat(u);
   RandomNumberGenerator rng; // (not drawn from: the noise is given)
   Data simulation = generator_simulate(rng, given);
   arma::mat summaries = summary_jacobian(simulation);
   if (summaries.n_cols != jacobian.n_rows)
-    Rcpp::stop("the summaries' Jacobian has " + std::to_string(summaries.n_cols) + " columns, and the simulation has " +
+    ilike::stop("the summaries' Jacobian has " + std::to_string(summaries.n_cols) + " columns, and the simulation has " +
                std::to_string(jacobian.n_rows) + " elements (one column each, the data variables in order).");
   return summaries*jacobian;
 }
@@ -147,12 +148,12 @@ inline arma::mat simulation_jacobian_given_data(const SimulationGivenData &given
   if ((given.forecast_jacobian != NULL) && (given.data != NULL))
     return forecast_simulation_jacobian(given, variable, parameters, u); // (GB4-G: a prequential rule takes no summaries)
   if ((given.jacobian == NULL) || (given.data == NULL))
-    Rcpp::stop("the gradient of a simulation-based likelihood with covariates needs the generator's Jacobian given the data.");
+    ilike::stop("the gradient of a simulation-based likelihood with covariates needs the generator's Jacobian given the data.");
   arma::mat jacobian = given.jacobian(variable, parameters, u, *given.data);
   if (summary_jacobian == NULL)
     return jacobian;
   if (given.simulate == NULL)
-    Rcpp::stop("the gradient through summaries needs the generator's simulator.");
+    ilike::stop("the gradient through summaries needs the generator's simulator.");
   Parameters replay = parameters.deep_copy();
   replay["ilike_given_noise"] = arma::mat(u);
   RandomNumberGenerator rng; // (not drawn from: the noise is given)
@@ -161,7 +162,7 @@ inline arma::mat simulation_jacobian_given_data(const SimulationGivenData &given
     simulation[covariate] = (*given.data)[covariate];
   arma::mat summaries = summary_jacobian(simulation);
   if (summaries.n_cols != jacobian.n_rows)
-    Rcpp::stop("the summaries' Jacobian has " + std::to_string(summaries.n_cols) + " columns, and the simulation has " +
+    ilike::stop("the summaries' Jacobian has " + std::to_string(summaries.n_cols) + " columns, and the simulation has " +
                std::to_string(jacobian.n_rows) + " elements (one column each, the data variables in order, not the covariates).");
   return summaries*jacobian;
 }
@@ -170,7 +171,7 @@ inline arma::mat simulation_jacobian_given_data(const SimulationGivenData &given
 inline Data replayed_simulation(SimulateModelPtr generator_simulate, const Parameters &parameters, const arma::colvec &u)
 {
   if (generator_simulate == NULL)
-    Rcpp::stop("the gradient through summaries needs the generator's simulator.");
+    ilike::stop("the gradient through summaries needs the generator's simulator.");
   Parameters given = parameters.deep_copy();
   given["ilike_given_noise"] = arma::mat(u);
   RandomNumberGenerator rng; // (not drawn from: the noise is given)
@@ -180,7 +181,7 @@ inline Data replayed_simulation(SimulateModelPtr generator_simulate, const Param
 inline Data replayed_simulation_given_data(const SimulationGivenData &given, const Parameters &parameters, const arma::colvec &u)
 {
   if (given.simulate == NULL)
-    Rcpp::stop("the gradient through summaries needs the generator's simulator.");
+    ilike::stop("the gradient through summaries needs the generator's simulator.");
   Parameters replay = parameters.deep_copy();
   replay["ilike_given_noise"] = arma::mat(u);
   RandomNumberGenerator rng; // (not drawn from: the noise is given)
@@ -205,7 +206,7 @@ inline arma::rowvec simulation_vjp(GeneratorJacobianPtr generator_jacobian, Gene
   {
     const arma::mat summaries = summary_jacobian(replayed_simulation(generator_simulate, parameters, u));
     if (summaries.n_rows != w.n_elem)
-      Rcpp::stop("the summaries' Jacobian has " + std::to_string(summaries.n_rows) + " rows, and the estimator reads " +
+      ilike::stop("the summaries' Jacobian has " + std::to_string(summaries.n_rows) + " rows, and the estimator reads " +
                  std::to_string(w.n_elem) + " summaries.");
     adjoint = w*summaries;
   }
@@ -221,7 +222,7 @@ inline arma::rowvec forecast_simulation_vjp(const SimulationGivenData &given, co
                                                     (*given.data)[given.forecast_variable].n_rows, given.forecast_variable);
   const arma::uword terms = rows.size();
   if ((u.n_elem % terms != 0) || (w.n_elem % terms != 0))
-    Rcpp::stop("a prequential forecast's gradient: the noise or the simulation is not the same size for each row forecast.");
+    ilike::stop("a prequential forecast's gradient: the noise or the simulation is not the same size for each row forecast.");
   const arma::uword q = u.n_elem/terms, d = w.n_elem/terms;
   arma::rowvec total(parameters[variable].n_elem, arma::fill::zeros);
   for (arma::uword k = 0; k < terms; ++k)
@@ -252,7 +253,7 @@ inline arma::rowvec simulation_vjp_given_data(const SimulationGivenData &given, 
   {
     const arma::mat summaries = summary_jacobian(replayed_simulation_given_data(given, parameters, u));
     if (summaries.n_rows != w.n_elem)
-      Rcpp::stop("the summaries' Jacobian has " + std::to_string(summaries.n_rows) + " rows, and the estimator reads " +
+      ilike::stop("the summaries' Jacobian has " + std::to_string(summaries.n_rows) + " rows, and the estimator reads " +
                  std::to_string(w.n_elem) + " summaries.");
     adjoint = w*summaries;
   }

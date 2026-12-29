@@ -1,4 +1,5 @@
 #include "enk_gaussian_measurement_covariance_estimator.h"
+#include "hooks.h"
 #include "enk_gaussian_measurement_covariance_estimator_output.h"
 #include "parameters.h"
 
@@ -104,7 +105,7 @@ arma::mat EnKGaussianMeasurementCovarianceEstimator::get_sqrt_adjustment(const a
                                                                          const arma::mat &Cyy,
                                                                          double inverse_incremental_temperature) const
 {
-  Rcpp::stop("EnKGaussianMeasurementCovarianceEstimator::get_sqrt_adjustment - not yet implemented.");
+  ilike::stop("EnKGaussianMeasurementCovarianceEstimator::get_sqrt_adjustment - not yet implemented.");
   
 }
 }

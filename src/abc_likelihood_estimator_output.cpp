@@ -1,4 +1,5 @@
 #include "abc_likelihood_estimator_output.h"
+#include "hooks.h"
 #include "abc_likelihood_estimator.h"
 #include "filesystem.h"
 #include "ilike_hdf5_utils.h"
@@ -120,13 +121,13 @@ LikelihoodEstimator* ABCLikelihoodEstimatorOutput::get_likelihood_estimator() co
 arma::mat ABCLikelihoodEstimatorOutput::get_gradient_of_log(const std::string &variable,
                                                             const Parameters &x)
 {
-  Rcpp::stop("ABCLikelihoodEstimatorOutput::get_gradient_of_log - not written yet.");
+  ilike::stop("ABCLikelihoodEstimatorOutput::get_gradient_of_log - not written yet.");
 }
 
 arma::mat ABCLikelihoodEstimatorOutput::subsample_get_gradient_of_log(const std::string &variable,
                                                                       const Parameters &x)
 {
-  Rcpp::stop("ABCLikelihoodEstimatorOutput::get_gradient_of_log - not written yet.");
+  ilike::stop("ABCLikelihoodEstimatorOutput::get_gradient_of_log - not written yet.");
 }
 
 void ABCLikelihoodEstimatorOutput::print(std::ostream &os) const

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include "model_jump_transformation.h"
 #include "involution_step.h"
 #include "jump_factors.h"
@@ -80,7 +81,7 @@ Parameters ModelJumpTransformation::mapped(const Parameters &state, const Parame
   {
     const arma::mat* value = static_cast<const Parameters&>(image).find_vector(v);
     if (value == NULL)
-      Rcpp::stop("sequence = models(…): the transform does not return " + v + ".");
+      ilike::stop("sequence = models(…): the transform does not return " + v + ".");
     jumped.overwrite_variable(v, *value);
   }
   jumped.overwrite_variable(this->indicator, arma::mat(1, 1, arma::fill::value(k_new)));
@@ -112,14 +113,14 @@ Parameters ModelJumpTransformation::mapped(const Parameters &state, const Parame
       const size_t active = std::min(size_t(std::lround(k)), size_t(before.n_elem));
       if ((again == NULL) || (again->n_elem < active) ||
           (largest_difference(arma::mat(arma::vectorise(*again)).head_rows(active), arma::mat(arma::vectorise(before)).head_rows(active)) > 1e-8))
-        Rcpp::stop(wrong + v + ".");
+        ilike::stop(wrong + v + ".");
     }
     for (const std::string &name : auxiliary_names)
     {
       const arma::mat* again = static_cast<const Parameters&>(back).find_vector(name);
       const arma::mat &drawn = static_cast<const Parameters&>(xi)[name];
       if ((again == NULL) || (arma::size(*again) != arma::size(drawn)) || (largest_difference(*again, drawn) > 1e-8))
-        Rcpp::stop(wrong + "the auxiliary variable " + name + ".");
+        ilike::stop(wrong + "the auxiliary variable " + name + ".");
     }
   }
   for (const std::string &name : reverse_names)
@@ -168,7 +169,7 @@ void ModelJumpTransformation::remake(Particles &generation, size_t p, const Para
     VectorFactorVariables* to = dynamic_cast<VectorFactorVariables*>(remade.factor_variables.get());
     const VectorFactorVariables* from = dynamic_cast<const VectorFactorVariables*>(particle.factor_variables.get());
     if ((to == NULL) || (from == NULL))
-      Rcpp::stop("sequence = models(…): the model's factors are needed as a list of outputs.");
+      ilike::stop("sequence = models(…): the model's factors are needed as a list of outputs.");
     for (size_t f : this->estimated)
     {
       const bool jump = (std::find(this->jump_estimated.begin(), this->jump_estimated.end(), f) != this->jump_estimated.end());
@@ -178,7 +179,7 @@ void ModelJumpTransformation::remake(Particles &generation, size_t p, const Para
       {
         const arma::mat* record = (records != NULL) ? records->find_vector(tsmc_seed_name(f)) : NULL;
         if (record == NULL)
-          Rcpp::stop("sequence = models(…): factor " + std::to_string(f + 1) + "'s record of random numbers is missing at the end of the transition.");
+          ilike::stop("sequence = models(…): factor " + std::to_string(f + 1) + "'s record of random numbers is missing at the end of the transition.");
         redraw_factor_from_record(remade, arma::vectorise(*record), f, "sequence = models(…)");
       }
       // (fresh_jump: the new model's estimate as drawn by the constructor)
@@ -236,7 +237,7 @@ void ModelJumpTransformation::transform_at(SMCOutput* current_state, double s)
   const size_t i = size_t(point);
   Particles &generation = current_state->back();
   if (generation.is_flat())
-    Rcpp::stop("sequence = models(…): the particles are not kept whole (an SMC with transformations keeps rich generations).");
+    ilike::stop("sequence = models(…): the particles are not kept whole (an SMC with transformations keeps rich generations).");
   // (stage 2) the estimate at model m_i, recorded once (as the particles jump)
   if (this->log_evidences.size() < i)
     this->log_evidences.resize(i, arma::datum::nan);
@@ -255,7 +256,7 @@ void ModelJumpTransformation::transform_at(SMCOutput* current_state, double s)
       continue; // (jumped already)
     const arma::mat* k = particle.parameters.find_vector(this->indicator);
     if ((k == NULL) || ((*k)(0) != k_old))
-      Rcpp::stop("sequence = models(" + this->indicator + ", …): a particle is not at model " + std::to_string(int(k_old)) +
+      ilike::stop("sequence = models(" + this->indicator + ", …): a particle is not at model " + std::to_string(int(k_old)) +
                  " where the transform to the next model starts.");
     // the state, without the previous transition's names, the model's names
     // (to tell u from them), and xi = (x, k', u), u ~ q(. | x, k')
@@ -268,7 +269,7 @@ void ModelJumpTransformation::transform_at(SMCOutput* current_state, double s)
     for (const std::string &name : auxiliary_names)
     {
       if (std::find(existing.begin(), existing.end(), name) != existing.end())
-        Rcpp::stop("sequence = models(…): the transform's auxiliary variable " + name + " has the name of a variable of the model.");
+        ilike::stop("sequence = models(…): the transform's auxiliary variable " + name + " has the name of a variable of the model.");
       xi[name] = static_cast<const Parameters&>(u)[name];
     }
     Parameters jumped;
@@ -315,7 +316,7 @@ void ModelJumpTransformation::transform_at(SMCOutput* current_state, double s)
         {
           const LikelihoodEstimatorOutput* own = estimate_of(outputs->get_output(f));
           if (own == NULL)
-            Rcpp::stop("sequence = models(…): factor " + std::to_string(f + 1) + " has no estimate to hold through the transition.");
+            ilike::stop("sequence = models(…): factor " + std::to_string(f + 1) + " has no estimate to hold through the transition.");
           record = seed_record(*own, "sequence = models(…)", f);
           // (as C373 checks its templates) the bridges' own copy of the
           // estimator, drawn from the record at the particle's point, must
@@ -331,7 +332,7 @@ void ModelJumpTransformation::transform_at(SMCOutput* current_state, double s)
                                                                                 record, "sequence = models(…)", f));
             const double a = again->log_likelihood, b = own->log_likelihood;
             if (!((a == b) || (std::abs(a - b) <= 1e-10*std::max(1.0, std::abs(b)))))
-              Rcpp::stop("sequence = models(…): factor " + std::to_string(f + 1) + "'s estimate, drawn again from its record of random numbers, "
+              ilike::stop("sequence = models(…): factor " + std::to_string(f + 1) + "'s estimate, drawn again from its record of random numbers, "
                          "is not the same (" + std::to_string(a) + " against " + std::to_string(b) + ").");
           }
         }
@@ -380,7 +381,7 @@ void ModelJumpTransformation::transform_after_weighting(SMCOutput* current_state
     {
       const MappedBackFactor* start = find_mapped_back_factor(this->factors);
       if (start == NULL)
-        Rcpp::stop("sequence = models(…, routes = marginal): the bridges' factors are missing.");
+        ilike::stop("sequence = models(…, routes = marginal): the bridges' factors are missing.");
       const arma::colvec values = start->route_log_values(particle.parameters);
       arma::colvec probabilities = arma::exp(values - values.max());
       probabilities /= arma::accu(probabilities);
@@ -422,7 +423,7 @@ void ModelJumpTransformation::transform_after_weighting(SMCOutput* current_state
       {
         const LikelihoodEstimatorOutput* own = estimate_of(outputs->get_output(f));
         if (own == NULL)
-          Rcpp::stop("sequence = models(…): factor " + std::to_string(f + 1) + " has no estimate to hold through the transition.");
+          ilike::stop("sequence = models(…): factor " + std::to_string(f + 1) + " has no estimate to hold through the transition.");
         jumped.overwrite_variable(tsmc_seed_name(f), arma::mat(seed_record(*own, "sequence = models(…)", f)));
       }
     }

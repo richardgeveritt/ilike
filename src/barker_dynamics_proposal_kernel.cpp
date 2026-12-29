@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include <math.h>
 #include <iterator>
 #include "barker_dynamics_proposal_kernel.h"
@@ -247,7 +248,7 @@ namespace ilike
       return kept.gradient;
     }
     if (!this->spsa.adjusted || !has_zeroth_order_directions(this, variable))
-      Rcpp::stop("ilike::barker: the density of a proposal with a zeroth-order gradient needs the directions its move drew "
+      ilike::stop("ilike::barker: the density of a proposal with a zeroth-order gradient needs the directions its move drew "
                  "(it is available in metropolis_hastings moves only).");
     const ZerothOrderDirections &kept = zeroth_order_directions(this, variable);
     if ((kept.point.n_elem == z.n_elem) && arma::all(kept.point == z))
@@ -267,7 +268,7 @@ namespace ilike
       Particle at = this->proposed_from(particle, moved, NULL);
       const double value = at.evaluate_likelihoods(factors);
       if (!std::isfinite(value))
-        Rcpp::stop("ilike::barker: zeroth_order: the objective is not finite at a perturbed point (a smaller mu keeps the points in the support).");
+        ilike::stop("ilike::barker: zeroth_order: the objective is not finite at a perturbed point (a smaller mu keeps the points in the support).");
       return value; };
     // (TE) on the transform's scale: the factors' exact gradient there (no
     // log|dx/dz|), and the gradient of log|dx/dz| added once, exactly
@@ -333,28 +334,28 @@ namespace ilike
   Parameters BarkerDynamicsProposalKernel::subsample_simulate(RandomNumberGenerator &rng,
                                                               const Particle &particle) const
   {
-    Rcpp::stop("BarkerDynamicsProposalKernel::subsample_simulate - not written yet.");
+    ilike::stop("BarkerDynamicsProposalKernel::subsample_simulate - not written yet.");
   }
 
   Parameters BarkerDynamicsProposalKernel::subsample_simulate(RandomNumberGenerator &rng,
                                                               const std::string &variable,
                                                               const Particle &proposed_particle) const
   {
-    Rcpp::stop("BarkerDynamicsProposalKernel::subsample_simulate - not written yet.");
+    ilike::stop("BarkerDynamicsProposalKernel::subsample_simulate - not written yet.");
   }
 
   arma::mat BarkerDynamicsProposalKernel::specific_gradient_of_log(const std::string &variable,
                                                                    const Particle &proposed_particle,
                                                                    const Particle &old_particle)
   {
-    Rcpp::stop("BarkerDynamicsProposalKernel::specific_gradient_of_log - not written yet.");
+    ilike::stop("BarkerDynamicsProposalKernel::specific_gradient_of_log - not written yet.");
   }
 
   arma::mat BarkerDynamicsProposalKernel::specific_subsample_gradient_of_log(const std::string &variable,
                                                                              const Particle &proposed_particle,
                                                                              const Particle &old_particle)
   {
-    Rcpp::stop("BarkerDynamicsProposalKernel::specific_subsample_gradient_of_log - not written yet.");
+    ilike::stop("BarkerDynamicsProposalKernel::specific_subsample_gradient_of_log - not written yet.");
   }
 
   void BarkerDynamicsProposalKernel::set_proposal_parameters(Parameters *proposal_parameters_in)

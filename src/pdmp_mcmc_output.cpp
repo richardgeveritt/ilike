@@ -1,4 +1,5 @@
 #include "pdmp_mcmc_output.h"
+#include "hooks.h"
 
 namespace ilike
 {
@@ -51,7 +52,7 @@ Particle PDMPMCMCOutput::back() const
 
 std::vector<Parameters> PDMPMCMCOutput::get_vector_of_parameters() const
 {
-  Rcpp::stop("PDMPMCMCOutput::get_vector_of_parameters() - not written yet.");
+  ilike::stop("PDMPMCMCOutput::get_vector_of_parameters() - not written yet.");
 }
 
 void PDMPMCMCOutput::write_vector_points(const std::vector<std::string> &variables,
@@ -87,7 +88,7 @@ void PDMPMCMCOutput::write_ensemble_factors(const std::string &directory_name,
 
 size_t PDMPMCMCOutput::length() const
 {
-  Rcpp::stop("PDMPMCMCOutput::length - not written yet.");
+  ilike::stop("PDMPMCMCOutput::length - not written yet.");
 }
 
 void PDMPMCMCOutput::close_ofstreams()

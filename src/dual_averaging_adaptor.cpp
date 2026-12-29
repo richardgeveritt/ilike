@@ -1,4 +1,5 @@
 #include <functional>
+#include "hooks.h"
 #include "dual_averaging_adaptor.h"
 #include "hmc_proposal_kernel.h"
 
@@ -65,13 +66,13 @@ HMCProposalKernel* DualAveragingAdaptor::kernel() const
 {
   HMCProposalKernel* kernel = dynamic_cast<HMCProposalKernel*>(this->proposal);
   if (kernel == NULL)
-    Rcpp::stop("dual_averaging adapts the step of ilike::hmc and ilike::nuts.");
+    ilike::stop("dual_averaging adapts the step of ilike::hmc and ilike::nuts.");
   if (kernel->decides_acceptance())
-    Rcpp::stop("dual_averaging: hmc(…, chances = c) and hmc(…, sampling = multinomial) decide acceptance themselves, so their step "
+    ilike::stop("dual_averaging: hmc(…, chances = c) and hmc(…, sampling = multinomial) decide acceptance themselves, so their step "
                "is not adapted (give chances = 0 and sampling = end to adapt, then use the step found).");
   // (C504) the mass windows set a global covariance, which a local metric has not
   if ((this->mass != "none") && kernel->uses_local_metric())
-    Rcpp::stop("dual_averaging: with a local metric (metric = hessian or hierarchical) there is no mass matrix to estimate: use mass = none.");
+    ilike::stop("dual_averaging: with a local metric (metric = hessian or hierarchical) there is no mass matrix to estimate: use mass = none.");
   return kernel;
 }
 
@@ -226,7 +227,7 @@ void DualAveragingAdaptor::adapt(const AdaptationStep &step)
     {
       size_t W = this->warm_up_length();
       if (W == 0)
-        Rcpp::stop("dual_averaging(mass = " + this->mass + "): the warm-up's length must be known: until = iterations(n).");
+        ilike::stop("dual_averaging(mass = " + this->mass + "): the warm-up's length must be known: until = iterations(n).");
       this->plan_windows(W);
     }
     this->restart(step.rng, step.previous);

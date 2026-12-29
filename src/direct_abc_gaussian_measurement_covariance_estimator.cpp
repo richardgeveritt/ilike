@@ -1,4 +1,5 @@
 #include "direct_abc_gaussian_measurement_covariance_estimator.h"
+#include "hooks.h"
 #include "direct_gaussian_measurement_covariance_estimator_output.h"
 #include "transform.h"
 
@@ -27,7 +28,7 @@ DirectABCGaussianMeasurementCovarianceEstimator::DirectABCGaussianMeasurementCov
 {
   if (min_epsilon_in<=0.0)
   {
-    Rcpp::stop("DirectABCGaussianMeasurementCovarianceEstimator - min_epsilon must be positive.");
+    ilike::stop("DirectABCGaussianMeasurementCovarianceEstimator - min_epsilon must be positive.");
   }
   
   this->set_using_parameters = true;
@@ -73,7 +74,7 @@ void DirectABCGaussianMeasurementCovarianceEstimator::make_copy(const DirectABCG
 void DirectABCGaussianMeasurementCovarianceEstimator::setup_measurement_variables()
 {
   
-  Rcpp::stop("DirectABCGaussianMeasurementCovarianceEstimator::setup_measurement_variables() - not yet written");
+  ilike::stop("DirectABCGaussianMeasurementCovarianceEstimator::setup_measurement_variables() - not yet written");
 }
 
 void DirectABCGaussianMeasurementCovarianceEstimator::setup_measurement_variables(const Parameters &conditioned_on_parameters)

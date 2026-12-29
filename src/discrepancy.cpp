@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include <cmath>
 #include <limits>
 #include "discrepancy.h"
@@ -13,7 +14,7 @@ arma::mat embed_rows(const arma::mat &rows, const DiscrepancySpec &spec)
     return rows;
   const unsigned largest = *std::max_element(spec.lags.begin(), spec.lags.end());
   if (rows.n_rows <= largest)
-    Rcpp::stop("a delay embedding with lag " + std::to_string(largest) + " needs more than " + std::to_string(largest) + " rows.");
+    ilike::stop("a delay embedding with lag " + std::to_string(largest) + " needs more than " + std::to_string(largest) + " rows.");
   const arma::uword n = rows.n_rows - largest, d = rows.n_cols;
   arma::mat out(n, d*spec.lags.size());
   for (size_t k = 0; k < spec.lags.size(); ++k)
@@ -144,7 +145,7 @@ static std::vector<arma::uword> wasserstein_assignment(const arma::mat &x, const
   if (spec.method == "sort")
   {
     if ((x.n_cols != 1) || (spec.curve >= 0.0))
-      Rcpp::stop("wasserstein(method = sort) is for one-dimensional rows without curve matching (method = hilbert, swapping or exact otherwise).");
+      ilike::stop("wasserstein(method = sort) is for one-dimensional rows without curve matching (method = hilbert, swapping or exact otherwise).");
     arma::uvec ox = arma::sort_index(x.col(0)), oy = arma::sort_index(y.col(0));
     for (arma::uword k = 0; k < n; ++k)
       assignment[ox(k)] = oy(k);
@@ -186,19 +187,19 @@ static std::vector<arma::uword> wasserstein_assignment(const arma::mat &x, const
     assignment = hungarian(cost);
   }
   else
-    Rcpp::stop("wasserstein(method = …): sort, hilbert, swapping or exact.");
+    ilike::stop("wasserstein(method = …): sort, hilbert, swapping or exact.");
   return assignment;
 }
 
 double discrepancy(const arma::mat &x, const arma::mat &y, const DiscrepancySpec &spec)
 {
   if (x.n_cols != y.n_cols)
-    Rcpp::stop("a discrepancy between data sets: the simulated rows have " + std::to_string(x.n_cols) + " elements, the observed " +
+    ilike::stop("a discrepancy between data sets: the simulated rows have " + std::to_string(x.n_cols) + " elements, the observed " +
                std::to_string(y.n_cols) + ".");
   if (spec.kind == "mmd")
   {
     if (!(spec.bandwidth > 0.0))
-      Rcpp::stop("mmd: the bandwidth is not set.");
+      ilike::stop("mmd: the bandwidth is not set.");
     const double h2 = spec.bandwidth*spec.bandwidth;
     auto mean_kernel = [&](const arma::mat &a, const arma::mat &b) {
       double total = 0.0;
@@ -210,10 +211,10 @@ double discrepancy(const arma::mat &x, const arma::mat &y, const DiscrepancySpec
     return std::sqrt(std::max(0.0, mean_kernel(x, x) + mean_kernel(y, y) - 2.0*mean_kernel(x, y)));
   }
   if (spec.kind != "wasserstein")
-    Rcpp::stop("unknown discrepancy " + spec.kind + ".");
+    ilike::stop("unknown discrepancy " + spec.kind + ".");
   const arma::uword n = x.n_rows;
   if (y.n_rows != n)
-    Rcpp::stop("a Wasserstein distance between data sets: the simulated data have " + std::to_string(n) + " rows (after any "
+    ilike::stop("a Wasserstein distance between data sets: the simulated data have " + std::to_string(n) + " rows (after any "
                "embedding), the observed " + std::to_string(y.n_rows) + "; the simulator gives a data set of the observed size.");
   if (n == 0)
     return 0.0;

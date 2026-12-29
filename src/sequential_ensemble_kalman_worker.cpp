@@ -1,4 +1,5 @@
 #include "sequential_ensemble_kalman_worker.h"
+#include "hooks.h"
 #include "particle_simulator.h"
 #include "smc.h"
 #include "likelihood_estimator_output.h"
@@ -336,7 +337,7 @@ void SequentialEnsembleKalmanWorker::subsample_weight(Ensemble* ensemble,
                                                       double inverse_incremental_temperature)
 {
   if (ensemble->compact)
-    Rcpp::stop("SequentialEnsembleKalmanWorker: weights are not available for a compact ensemble yet.");
+    ilike::stop("SequentialEnsembleKalmanWorker: weights are not available for a compact ensemble yet.");
   ensemble->precompute_gaussian_covariance(inverse_incremental_temperature);
   for (size_t i = 0; i < ensemble->size(); ++i)
   {
@@ -425,11 +426,11 @@ struct MemberNormals
   {
     installed_normal_source = NULL;
     if ((this->source.rqmc != NULL) && (this->unused() != this->unused_copy()))
-      Rcpp::stop("The ensemble Kalman filter with random_numbers = rqmc needs every draw of the inner model to be a built-in Gaussian (a "
+      ilike::stop("The ensemble Kalman filter with random_numbers = rqmc needs every draw of the inner model to be a built-in Gaussian (a "
                  "norm or mvnorm prior on the state, linear_gaussian or nonlinear_gaussian transitions, Gaussian measurements): this "
                  "model draws random numbers otherwise.");
     if (this->unused() != this->unused_copy())
-      Rcpp::stop("enkf(..., correlated = crank_nicolson(...)) needs every draw of the inner model to be a built-in Gaussian (a norm or mvnorm "
+      ilike::stop("enkf(..., correlated = crank_nicolson(...)) needs every draw of the inner model to be a built-in Gaussian (a norm or mvnorm "
                  "prior on the state, linear_gaussian or nonlinear_gaussian transitions, Gaussian measurements): this model draws random "
                  "numbers otherwise. Use correlated = true (each member's random numbers from its own seed) instead.");
   }
@@ -693,7 +694,7 @@ void SequentialEnsembleKalmanWorker::subsample_specific_move(Ensemble* next_part
                                                              Ensemble* current_particles)
 {
   if (current_particles->compact)
-    Rcpp::stop("SequentialEnsembleKalmanWorker::subsample_specific_move - not available for a compact ensemble.");
+    ilike::stop("SequentialEnsembleKalmanWorker::subsample_specific_move - not available for a compact ensemble.");
   RandomNumberGenerator local_rng(*this->get_rng());
   local_rng.seed(member_stream_seed(this->get_seed()));
   

@@ -6,12 +6,12 @@
 namespace ilike
 {
 
-// Progress bars (dev/plan.md 3.11), through cli's C API. One reporter for
-// the whole package (the run that asked for one owns it; inner algorithms
-// never start one). Updates go to cli only on R's main thread, outside
-// parallel regions, and only when cli's timer says an update is due, so a
-// call costs a branch when nothing is shown. All cli calls are in
-// progress_reporter.cpp (cli's timer flag is per compilation unit).
+// Progress of a run, shown by the front end (the progress functions of
+// hooks.h; in R a cli bar, r_hooks.cpp). One reporter for the whole package (the
+// run that asked for one owns it; inner algorithms never start one). The front
+// end is called only on the main thread, outside parallel regions, and decides
+// itself whether an update is due, so a call costs a branch when nothing is
+// shown.
 class ProgressReporter
 {
 public:
@@ -23,7 +23,6 @@ public:
   bool is_active() const { return this->active; }
 private:
   bool active = false;
-  void* bar = nullptr; // the cli bar (an R object, preserved while active)
 };
 
 // Ends the bar when it goes out of scope (also on an error or interrupt).

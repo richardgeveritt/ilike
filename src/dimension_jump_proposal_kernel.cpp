@@ -1,4 +1,5 @@
 #include "dimension_jump_proposal_kernel.h"
+#include "hooks.h"
 
 namespace ilike
 {
@@ -16,7 +17,7 @@ DimensionJumpProposalKernel::DimensionJumpProposalKernel(const std::string &vari
 :ProposalKernel(), variable(variable_in), minimum(minimum_in), maximum(maximum_in)
 {
   if (!(minimum_in < maximum_in))
-    Rcpp::stop("dimension_jump: " + variable_in + " needs at least two values (minimum < maximum).");
+    ilike::stop("dimension_jump: " + variable_in + " needs at least two values (minimum < maximum).");
 }
 
 DimensionJumpProposalKernel::DimensionJumpProposalKernel(const DimensionJumpProposalKernel &another)
@@ -115,14 +116,14 @@ arma::mat DimensionJumpProposalKernel::specific_gradient_of_log(const std::strin
                                                                 const Particle &proposed_particle,
                                                                 const Particle &old_particle)
 {
-  Rcpp::stop("dimension_jump: the proposal is discrete; it has no gradient.");
+  ilike::stop("dimension_jump: the proposal is discrete; it has no gradient.");
 }
 
 arma::mat DimensionJumpProposalKernel::specific_subsample_gradient_of_log(const std::string &variable_in,
                                                                           const Particle &proposed_particle,
                                                                           const Particle &old_particle)
 {
-  Rcpp::stop("dimension_jump: the proposal is discrete; it has no gradient.");
+  ilike::stop("dimension_jump: the proposal is discrete; it has no gradient.");
 }
 
 void DimensionJumpProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

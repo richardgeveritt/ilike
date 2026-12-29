@@ -1,4 +1,5 @@
 #include "particle.h"
+#include "hooks.h"
 #include "parameters.h"
 #include "likelihood_estimator_output.h"
 #include "transform.h"
@@ -1190,7 +1191,7 @@ double Particle::evaluate_all_likelihoods(const Index* index)
   {
     this->ensemble_target_evaluated = this->ensemble_target_evaluated + this->ensemble_factor_variables->evaluate_likelihoods(index);
     
-    Rcpp::stop("Particle::evaluate_all_likelihoods - need temperature to calculate ensemble llhds.");
+    ilike::stop("Particle::evaluate_all_likelihoods - need temperature to calculate ensemble llhds.");
   }
   return this->target_evaluated + this->ensemble_target_evaluated;
 }
@@ -1206,7 +1207,7 @@ double Particle::subsample_evaluate_all_likelihoods(const Index* index)
   if (this->ensemble_factor_variables!=NULL)
   {
     this->ensemble_target_evaluated = this->ensemble_target_evaluated + this->ensemble_factor_variables->subsample_evaluate_likelihoods(index);
-    Rcpp::stop("Particle::subsample_evaluate_all_likelihoods - need temperature to calculate ensemble llhds.");
+    ilike::stop("Particle::subsample_evaluate_all_likelihoods - need temperature to calculate ensemble llhds.");
   }
   return this->target_evaluated + this->ensemble_target_evaluated;
 }
@@ -1346,7 +1347,7 @@ GradientEstimatorOutput* Particle::get_gradient_estimator_output(const ProposalK
   }
   else
   {
-    Rcpp::stop("Particle::get_gradient_estimator_output - gradient information not found for proposal.");
+    ilike::stop("Particle::get_gradient_estimator_output - gradient information not found for proposal.");
   }
 }
 

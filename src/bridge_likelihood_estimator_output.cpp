@@ -1,4 +1,5 @@
 #include "bridge_likelihood_estimator_output.h"
+#include "hooks.h"
 #include "bridge_likelihood_estimator.h"
 
 namespace ilike
@@ -87,17 +88,17 @@ void BridgeLikelihoodEstimatorOutput::evaluate_smcadaptive_part_given_smcfixed(c
 
 void BridgeLikelihoodEstimatorOutput::subsample_simulate(const Parameters &parameters)
 {
-  Rcpp::stop("annealed(…, bridge = geometric): subsampling is not available on the bridge.");
+  ilike::stop("annealed(…, bridge = geometric): subsampling is not available on the bridge.");
 }
 
 void BridgeLikelihoodEstimatorOutput::subsample_evaluate_smcfixed_part(const Parameters &parameters)
 {
-  Rcpp::stop("annealed(…, bridge = geometric): subsampling is not available on the bridge.");
+  ilike::stop("annealed(…, bridge = geometric): subsampling is not available on the bridge.");
 }
 
 void BridgeLikelihoodEstimatorOutput::subsample_evaluate_smcadaptive_part_given_smcfixed(const Parameters &parameters)
 {
-  Rcpp::stop("annealed(…, bridge = geometric): subsampling is not available on the bridge.");
+  ilike::stop("annealed(…, bridge = geometric): subsampling is not available on the bridge.");
 }
 
 LikelihoodEstimator* BridgeLikelihoodEstimatorOutput::get_likelihood_estimator() const

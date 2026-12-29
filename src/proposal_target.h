@@ -2,6 +2,7 @@
 #define PROPOSALTARGET_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 #include <cstdint>
 #include "parameters.h"
 
@@ -60,7 +61,7 @@ public:
         if (j->first == name)
         {
           if (b->second.second == true)
-            Rcpp::stop("Parameters::deep_overwrite_with_variables_in_argument - parameter is fixed and cannot be changed.");
+            ilike::stop("Parameters::deep_overwrite_with_variables_in_argument - parameter is fixed and cannot be changed.");
           if (j->second.first.use_count() != 1)
             j->second.first = std::make_shared<arma::mat>();
           j->second.second = false;

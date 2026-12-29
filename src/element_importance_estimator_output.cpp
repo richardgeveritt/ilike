@@ -1,4 +1,5 @@
 #include "element_importance_estimator_output.h"
+#include "hooks.h"
 #include "element_importance_estimator.h"
 #include "distributions.h"
 
@@ -51,7 +52,7 @@ void ElementImportanceEstimatorOutput::make_copy(const ElementImportanceEstimato
 
 void ElementImportanceEstimatorOutput::simulate()
 {
-  Rcpp::stop("integrate … with is(…, by = element): the estimate needs the parameters.");
+  ilike::stop("integrate … with is(…, by = element): the estimate needs the parameters.");
 }
 
 // fresh random numbers (made at the first evaluation)
@@ -126,17 +127,17 @@ void ElementImportanceEstimatorOutput::evaluate_smcadaptive_part_given_smcfixed(
 
 void ElementImportanceEstimatorOutput::subsample_simulate(const Parameters &parameters)
 {
-  Rcpp::stop("Subsampling is not available for integrate … with is(…, by = element).");
+  ilike::stop("Subsampling is not available for integrate … with is(…, by = element).");
 }
 
 void ElementImportanceEstimatorOutput::subsample_evaluate_smcfixed_part(const Parameters &parameters)
 {
-  Rcpp::stop("Subsampling is not available for integrate … with is(…, by = element).");
+  ilike::stop("Subsampling is not available for integrate … with is(…, by = element).");
 }
 
 void ElementImportanceEstimatorOutput::subsample_evaluate_smcadaptive_part_given_smcfixed(const Parameters &parameters)
 {
-  Rcpp::stop("Subsampling is not available for integrate … with is(…, by = element).");
+  ilike::stop("Subsampling is not available for integrate … with is(…, by = element).");
 }
 
 LikelihoodEstimator* ElementImportanceEstimatorOutput::get_likelihood_estimator() const
@@ -146,7 +147,7 @@ LikelihoodEstimator* ElementImportanceEstimatorOutput::get_likelihood_estimator(
 
 arma::mat ElementImportanceEstimatorOutput::get_gradient_of_log(const std::string &variable, const Parameters &x)
 {
-  Rcpp::stop("Gradients are not available for integrate … with is(…, by = element), so gradient-based proposals cannot be used "
+  ilike::stop("Gradients are not available for integrate … with is(…, by = element), so gradient-based proposals cannot be used "
              "for the parameters it depends on.");
 }
 

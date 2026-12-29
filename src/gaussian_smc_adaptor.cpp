@@ -1,4 +1,5 @@
 #include "gaussian_smc_adaptor.h"
+#include "hooks.h"
 #include "transform.h"
 #include "proposal_kernel.h"
 #include "smc_output.h"
@@ -90,10 +91,10 @@ void GaussianSMCAdaptor::adapt_from(const arma::mat &points,
                                     size_t d)
 {
   if (this->proposal==NULL)
-    Rcpp::stop("SMC adaptor: not attached to a proposal.");
+    ilike::stop("SMC adaptor: not attached to a proposal.");
   GaussianProposalInfo* info = this->proposal->get_gaussian_proposal_info(this->variable);
   if (info==NULL)
-    Rcpp::stop("SMC adaptor: the proposal has no Gaussian covariance for variable " + this->variable + " to adapt.");
+    ilike::stop("SMC adaptor: the proposal has no Gaussian covariance for variable " + this->variable + " to adapt.");
   PrincipalComponentsInfo* components = this->proposal->get_principal_components(this->variable);
   arma::colvec* component_scales = this->proposal->get_component_scales(this->variable);
 

@@ -1,4 +1,5 @@
 #include <mutex>
+#include "hooks.h"
 #include "gaussian_proposal_info.h"
 #include "utils.h"
 
@@ -172,7 +173,7 @@ void GaussianProposalInfo::set_mean(const arma::colvec &mean_in)
 void GaussianProposalInfo::set_diagonal_covariance(const arma::colvec &variances_in)
 {
   if ((variances_in.n_elem == 0) || !variances_in.is_finite() || arma::any(variances_in <= 0.0))
-    Rcpp::stop("GaussianProposalInfo::set_diagonal_covariance - the variances must be positive numbers.");
+    ilike::stop("GaussianProposalInfo::set_diagonal_covariance - the variances must be positive numbers.");
   this->covariance.reset();
   this->chol.reset();
   this->chol_lower.reset();
@@ -215,7 +216,7 @@ void GaussianProposalInfo::set_covariance(const arma::mat &covariance_in)
     this->covariance = (this->covariance + this->covariance.t())/2.0;
     if (!this->covariance.is_sympd())
     {
-      Rcpp::stop("GaussianRandomWalkProposalKernel::setup_covariances - covariance matrix is not sympd.");
+      ilike::stop("GaussianRandomWalkProposalKernel::setup_covariances - covariance matrix is not sympd.");
     }
     this->chol= arma::chol(this->covariance);
     this->chol_lower = this->chol.t();
@@ -238,7 +239,7 @@ void GaussianProposalInfo::set_covariance_info()
     this->covariance = (this->covariance + this->covariance.t())/2.0;
     if (!this->covariance.is_sympd())
     {
-      Rcpp::stop("GaussianRandomWalkProposalKernel::set_covariance_info - covariance matrix is not sympd.");
+      ilike::stop("GaussianRandomWalkProposalKernel::set_covariance_info - covariance matrix is not sympd.");
     }
     this->chol= arma::chol(this->covariance);
     this->chol_lower = this->chol.t();

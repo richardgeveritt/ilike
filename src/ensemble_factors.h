@@ -2,6 +2,7 @@
 #define ENSEMBLEFACTORS_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 using namespace Rcpp;
 
 #include "distributions.h"
@@ -49,10 +50,10 @@ public:
       all[i] = i;
     return all;
   }
-  virtual arma::colvec compact_measurement_state(size_t j, const Parameters &parameters) { Rcpp::stop("EnsembleFactors::compact_measurement_state - not available."); }
-  virtual arma::colvec compact_noise(size_t j) { Rcpp::stop("EnsembleFactors::compact_noise - not available."); }
-  virtual void compact_simulate(size_t j, const Parameters &parameters, arma::colvec &measurement_state, arma::colvec &noise) { Rcpp::stop("EnsembleFactors::compact_simulate - not available."); }
-  virtual arma::colvec compact_shift(size_t j, const arma::colvec &measurement_state, const arma::colvec &noise, double inverse_incremental_temperature) const { Rcpp::stop("EnsembleFactors::compact_shift - not available."); }
+  virtual arma::colvec compact_measurement_state(size_t j, const Parameters &parameters) { ilike::stop("EnsembleFactors::compact_measurement_state - not available."); }
+  virtual arma::colvec compact_noise(size_t j) { ilike::stop("EnsembleFactors::compact_noise - not available."); }
+  virtual void compact_simulate(size_t j, const Parameters &parameters, arma::colvec &measurement_state, arma::colvec &noise) { ilike::stop("EnsembleFactors::compact_simulate - not available."); }
+  virtual arma::colvec compact_shift(size_t j, const arma::colvec &measurement_state, const arma::colvec &noise, double inverse_incremental_temperature) const { ilike::stop("EnsembleFactors::compact_shift - not available."); }
   // (C280) member i's weight from its rows: the sum over the estimators in
   // index of each one's ratio (a member's evaluate_ensemble_likelihood_ratios)
   virtual double compact_ensemble_likelihood_ratios(const Index* index,
@@ -60,7 +61,7 @@ public:
                                                     size_t i,
                                                     double inverse_incremental_temperature,
                                                     const std::vector<arma::mat> &inv_sigma_precomps,
-                                                    const std::vector<double> &log_det_precomps) const { Rcpp::stop("EnsembleFactors::compact_ensemble_likelihood_ratios - not available."); }
+                                                    const std::vector<double> &log_det_precomps) const { ilike::stop("EnsembleFactors::compact_ensemble_likelihood_ratios - not available."); }
   
   EnsembleFactors(const EnsembleFactors &another);
   
@@ -84,9 +85,9 @@ public:
   // member's estimate of a step's ratio, and the moments of the members'
   // log-likelihoods, both with the measurements' observation noise removed
   virtual arma::colvec log_increment_terms(const Ensemble* ensemble, double inverse_incremental_temperature) const
-  { Rcpp::stop("EnsembleFactors::log_increment_terms - not available."); }
+  { ilike::stop("EnsembleFactors::log_increment_terms - not available."); }
   virtual void log_likelihood_moments(const Ensemble* ensemble, double &mean, double &variance) const
-  { Rcpp::stop("EnsembleFactors::log_likelihood_moments - not available."); }
+  { ilike::stop("EnsembleFactors::log_likelihood_moments - not available."); }
   
   virtual void find_Cygivenx(const arma::mat &inv_Cxx,
                              const std::vector<arma::mat> &Cxys,

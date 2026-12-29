@@ -1,5 +1,6 @@
 // Include the class definition.
 #include "custom_leaf_transform_component.h"
+#include "hooks.h"
 
 namespace ilike
 {
@@ -108,7 +109,7 @@ int CustomLeafTransformComponent::find_parent_index(const std::vector<TransformC
 
 void CustomLeafTransformComponent::set_child(TransformComponent* new_child)
 {
-  Rcpp::stop("CustomLeafRootTransformComponent::set_child - this component has no children.");
+  ilike::stop("CustomLeafRootTransformComponent::set_child - this component has no children.");
 }
 
 void CustomLeafTransformComponent::set_parent(TransformComponent* new_parent)

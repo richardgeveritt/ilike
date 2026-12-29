@@ -1,4 +1,5 @@
 #include "estimator_coin.h"
+#include "hooks.h"
 #include "likelihood_estimator.h"
 #include "likelihood_estimator_output.h"
 
@@ -9,7 +10,7 @@ double estimator_coin_log_bound(const LikelihoodEstimator &estimator, const std:
 {
   double bound = estimator.coin_log_bound(parameters);
   if (!std::isfinite(bound))
-    Rcpp::stop(name + ": bernoulli_factory(sbi(…)) needs an ABC likelihood whose kernel has a known height (euclidean_uniform_abc, "
+    ilike::stop(name + ": bernoulli_factory(sbi(…)) needs an ABC likelihood whose kernel has a known height (euclidean_uniform_abc, "
                "lp_uniform_abc or gaussian_abc) and a fixed tolerance; this one has no known bound at these parameters.");
   return bound;
 }
@@ -56,7 +57,7 @@ double EstimatorBoundFactor::likelihood_evaluate(const Parameters &input) const
 
 arma::mat EstimatorBoundFactor::likelihood_evaluate_gradient(const std::string &variable, const Parameters &input) const
 {
-  Rcpp::stop(this->name + ": a bernoulli_factory factor has no gradient; use a move without gradients.");
+  ilike::stop(this->name + ": a bernoulli_factory factor has no gradient; use a move without gradients.");
 }
 
 }

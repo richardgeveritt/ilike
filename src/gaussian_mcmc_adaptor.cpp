@@ -1,4 +1,5 @@
 #include "stochastic_approximation.h"
+#include "hooks.h"
 #include "gaussian_mcmc_adaptor.h"
 #include "proposal_kernel.h"
 #include "particle.h"
@@ -51,11 +52,11 @@ GaussianMCMCAdaptor::GaussianMCMCAdaptor(const std::vector<std::string> &variabl
 :MCMCAdaptor()
 {
   if ( (target_acceptance_in<0.0) || (target_acceptance_in>=1.0) )
-    Rcpp::stop("MCMC adaptor: the target acceptance rate must be between 0 and 1.");
+    ilike::stop("MCMC adaptor: the target acceptance rate must be between 0 and 1.");
   if ( (gain_exponent_in<=0.5) || (gain_exponent_in>1.0) )
-    Rcpp::stop("MCMC adaptor: the gain exponent must be in (0.5, 1].");
+    ilike::stop("MCMC adaptor: the gain exponent must be in (0.5, 1].");
   if (gain_constant_in<=0.0)
-    Rcpp::stop("MCMC adaptor: the gain constant must be positive.");
+    ilike::stop("MCMC adaptor: the gain constant must be positive.");
   for (auto i=variable_names_in.begin(); i!=variable_names_in.end(); ++i)
   {
     VariableState state;
@@ -142,28 +143,28 @@ bool GaussianMCMCAdaptor::estimates_moments() const
 void GaussianMCMCAdaptor::bind()
 {
   if (this->proposal==NULL)
-    Rcpp::stop("MCMC adaptor: not attached to a proposal.");
+    ilike::stop("MCMC adaptor: not attached to a proposal.");
   this->writes_mean = this->proposal->proposal_uses_gaussian_mean();
   // (C504) a local metric (hug or hop with metric = hessian) has no global
   // covariance: only the step (scale) is adapted
   // (C518) extra chances: the kernel decides, so the acceptance read here is 0 or 1
   if (const HMCProposalKernel* hmc = dynamic_cast<const HMCProposalKernel*>(this->proposal))
     if (hmc->decides_acceptance())
-      Rcpp::stop("MCMC adaptor: hmc(…, chances = c) and hmc(…, sampling = multinomial) decide acceptance themselves, so their step "
+      ilike::stop("MCMC adaptor: hmc(…, chances = c) and hmc(…, sampling = multinomial) decide acceptance themselves, so their step "
                  "is not adapted (give chances = 0 and sampling = end to adapt, then use the step found).");
   if (this->proposal->uses_local_metric() && (this->method != GaussianAdaptationMethod::SCALE))
-    Rcpp::stop("MCMC adaptor: the proposal's metric is local (metric = hessian or hierarchical), so it has no covariance to adapt; adapt its step with scale().");
+    ilike::stop("MCMC adaptor: the proposal's metric is local (metric = hessian or hierarchical), so it has no covariance to adapt; adapt its step with scale().");
   for (auto i=this->states.begin(); i!=this->states.end(); ++i)
   {
     i->info = this->proposal->get_gaussian_proposal_info(i->variable);
     if (i->info==NULL)
-      Rcpp::stop("MCMC adaptor: the proposal has no Gaussian covariance for variable " + i->variable + " to adapt.");
+      ilike::stop("MCMC adaptor: the proposal has no Gaussian covariance for variable " + i->variable + " to adapt.");
     i->component_scales = this->proposal->get_component_scales(i->variable);
     if ( (this->method==GaussianAdaptationMethod::COMPONENTWISE_AM) && (i->component_scales==NULL) )
-      Rcpp::stop("MCMC adaptor: ilike::componentwise_am needs the proposal ilike::componentwise_rw.");
+      ilike::stop("MCMC adaptor: ilike::componentwise_am needs the proposal ilike::componentwise_rw.");
     i->components = this->proposal->get_principal_components(i->variable);
     if ( ((this->method==GaussianAdaptationMethod::PC_EIGEN) || (this->method==GaussianAdaptationMethod::PC_ONLINE)) && (i->components==NULL) )
-      Rcpp::stop("MCMC adaptor: ilike::pc_am and ilike::online_pc_am need the proposal ilike::pc_rw.");
+      ilike::stop("MCMC adaptor: ilike::pc_am and ilike::online_pc_am need the proposal ilike::pc_rw.");
   }
   this->bound_to = this->proposal;
 }
@@ -770,7 +771,7 @@ void GaussianMCMCAdaptor::append_state(std::vector<std::string> *names,
 void GaussianMCMCAdaptor::set_venter(const VenterGain &venter_in)
 {
   if ((this->method!=GaussianAdaptationMethod::SCALED_AM) && (this->method!=GaussianAdaptationMethod::SCALE))
-    Rcpp::stop("gain = venter(…) goes with the scale recursion: scale() or scaled_am().");
+    ilike::stop("gain = venter(…) goes with the scale recursion: scale() or scaled_am().");
   for (auto s=this->states.begin(); s!=this->states.end(); ++s)
     s->venter = venter_in;
 }

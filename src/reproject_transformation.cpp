@@ -1,4 +1,5 @@
 #include "reproject_transformation.h"
+#include "hooks.h"
 #include "importance_sampler.h"
 #include "smc_output.h"
 #include "particles.h"
@@ -69,7 +70,7 @@ void ReprojectTransformation::transform(SMCOutput* current_state, arma::colvec &
   const std::string who = "transformation = reproject(" + this->basis->get_variable() + ", " + this->basis->get_name() + ")";
   Particles &generation = current_state->back();
   if (generation.is_flat())
-    Rcpp::stop(who + ": the particles are not kept whole (an SMC with transformations keeps rich generations).");
+    ilike::stop(who + ": the particles are not kept whole (an SMC with transformations keeps rich generations).");
   const size_t M = generation.particles.size();
   if (M == 0)
     return;
@@ -131,7 +132,7 @@ void ReprojectTransformation::transform(SMCOutput* current_state, arma::colvec &
       }
   }
   if (rows.empty())
-    Rcpp::stop(who + ": no point has a finite gradient with a positive weight.");
+    ilike::stop(who + ": no point has a finite gradient with a positive weight.");
   arma::mat G(rows.size(), rows[0].n_elem);
   for (size_t r = 0; r < rows.size(); ++r)
     G.row(r) = rows[r];

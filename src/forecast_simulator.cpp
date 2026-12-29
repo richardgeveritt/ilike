@@ -1,4 +1,5 @@
 #include "forecast_simulator.h"
+#include "hooks.h"
 
 namespace ilike
 {
@@ -73,7 +74,7 @@ Parameters ForecastSimulator::independent_simulate(RandomNumberGenerator &rng,
       if (k == 0)
         noise.set_size(terms*u->n_elem);
       if (noise.n_elem != terms*u->n_elem)
-        Rcpp::stop("a prequential forecast written as a generator: the noise of row " + std::to_string(t) + " has " +
+        ilike::stop("a prequential forecast written as a generator: the noise of row " + std::to_string(t) + " has " +
                    std::to_string(u->n_elem) + " numbers, and each row's must have the same number.");
       if (u->n_elem > 0)
         noise.subvec(k*u->n_elem, (k + 1)*u->n_elem - 1) = arma::vectorise(*u);
@@ -82,7 +83,7 @@ Parameters ForecastSimulator::independent_simulate(RandomNumberGenerator &rng,
     if (k == 0)
       forecasts.set_size(terms, row.n_elem);
     if (row.n_elem != forecasts.n_cols)
-      Rcpp::stop("a prequential scoring rule: the forecast of row " + std::to_string(t) + " has " +
+      ilike::stop("a prequential scoring rule: the forecast of row " + std::to_string(t) + " has " +
                  std::to_string(row.n_elem) + " elements, others " + std::to_string(forecasts.n_cols) + ".");
     forecasts.row(k) = row;
   }

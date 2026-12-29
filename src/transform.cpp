@@ -1,5 +1,6 @@
 // Include the class definition.
 #include "transform.h"
+#include "hooks.h"
 #include "elementwise_transform_component.h"
 #include "transform_component.h"
 #include "custom_transform_component.h"
@@ -62,7 +63,7 @@ bool Transform::limits_read(const std::string &variable) const
 std::pair<double, double> Transform::limits_at(const std::string &variable, const Parameters &model, size_t k) const
 {
   if (!this->is_elementwise())
-    Rcpp::stop("The limits of " + variable + " are not known.");
+    ilike::stop("The limits of " + variable + " are not known.");
   return dynamic_cast<const ElementwiseTransformComponent*>(this->root)->limits_at(variable, model, k);
 }
 
@@ -95,7 +96,7 @@ bool Transform::gradient_to_transformed(const std::string &variable,
   {
     // (TL) in the same transform, so moved by the same kernel
     if (this->limits_read(variable))
-      Rcpp::stop("transform: the limits of another variable of this move read " + variable + ", so its gradient needs both together: "
+      ilike::stop("transform: the limits of another variable of this move read " + variable + ", so its gradient needs both together: "
                  "move them as one, e.g. nuts([a, b]) or langevin([a, b], ...).");
     elementwise->gradient_to_transformed(variable, transformed, gradient);
     return true;
@@ -111,10 +112,10 @@ bool Transform::gradient_to_transformed(const std::string &variable,
   {
     const arma::mat* z = transformed.find_vector(name);
     if (z == NULL)
-      Rcpp::stop("The transform of " + stacked_display_name(variable) + " does not match its gradient.");
+      ilike::stop("The transform of " + stacked_display_name(variable) + " does not match its gradient.");
     arma::uword size = elementwise->model_size(name, z->n_elem);
     if (offset + size > stacked.n_elem)
-      Rcpp::stop("The transform of " + stacked_display_name(variable) + " does not match its gradient.");
+      ilike::stop("The transform of " + stacked_display_name(variable) + " does not match its gradient.");
     if (size > 0)
     {
       arma::mat part = stacked.subvec(offset, offset + size - 1);
@@ -163,7 +164,7 @@ bool Transform::hessian_to_transformed(const std::string &variable,
     }
   }
   if ((dx.size() != hessian.n_rows) || (dx.size() != gradient.n_elem))
-    Rcpp::stop("The transform of " + stacked_display_name(variable) + " does not match its Hessian.");
+    ilike::stop("The transform of " + stacked_display_name(variable) + " does not match its Hessian.");
   arma::colvec D(dx);
   hessian = arma::diagmat(D)*hessian*arma::diagmat(D) + arma::diagmat(arma::colvec(c));
   return true;

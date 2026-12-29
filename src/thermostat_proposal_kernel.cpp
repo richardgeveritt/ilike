@@ -1,4 +1,5 @@
 #include <cmath>
+#include "hooks.h"
 #include "thermostat_proposal_kernel.h"
 #include "gradient_estimator.h"
 #include "gradient_estimator_output.h"
@@ -28,9 +29,9 @@ ThermostatProposalKernel::ThermostatProposalKernel(const ThermostatProposalKerne
 void ThermostatProposalKernel::set_fixed_friction(double friction_in, double noise_in)
 {
   if (!(friction_in > 0.0))
-    Rcpp::stop("ilike::sghmc: friction must be positive.");
+    ilike::stop("ilike::sghmc: friction must be positive.");
   if (!(noise_in >= 0.0) || !(noise_in < friction_in))
-    Rcpp::stop("ilike::sghmc: noise (B, the estimated gradient noise) must be at least 0 and below the friction C, so that the added "
+    ilike::stop("ilike::sghmc: noise (B, the estimated gradient noise) must be at least 0 and below the friction C, so that the added "
                "noise 2 (C - B) is positive.");
   this->fixed_friction = true;
   this->friction = friction_in;
@@ -171,14 +172,14 @@ Particle ThermostatProposalKernel::move(RandomNumberGenerator &rng,
       arma::mat per_direction;
       F = this->spsa_gradient(rng, particle, this->variable, this->spsa.c, &per_direction);
       if (F.n_elem != n)
-        Rcpp::stop("ilike::" + this->name + ": the gradient does not match the size of " + this->variable + ".");
+        ilike::stop("ilike::" + this->name + ": the gradient does not match the size of " + this->variable + ".");
       variance = arma::var(per_direction, 0, 1)/double(per_direction.n_cols);
     }
     else
     {
       const arma::colvec Fa = half(), Fb = half();
       if ((Fa.n_elem != n) || (Fb.n_elem != n))
-        Rcpp::stop("ilike::" + this->name + ": the gradient does not match the size of " + this->variable + ".");
+        ilike::stop("ilike::" + this->name + ": the gradient does not match the size of " + this->variable + ".");
       F = 0.5*(Fa + Fb);
       variance = 0.25*arma::square(Fa - Fb);
     }
@@ -195,12 +196,12 @@ Particle ThermostatProposalKernel::move(RandomNumberGenerator &rng,
   {
     F = this->gradient_for(rng, particle, this->variable);
     if (F.n_elem != n)
-      Rcpp::stop("ilike::" + this->name + ": the gradient does not match the size of " + this->variable + ".");
+      ilike::stop("ilike::" + this->name + ": the gradient does not match the size of " + this->variable + ".");
     if (this->gradient_noise > 0.0)
       F = F + this->gradient_noise*this->draw_momentum(rng, n, inactive);
   }
   if (!F.is_finite())
-    Rcpp::stop("ilike::" + this->name + ": the gradient of the target is not finite (try a smaller step).");
+    ilike::stop("ilike::" + this->name + ": the gradient of the target is not finite (try a smaller step).");
   if (inactive != NULL)
   {
     F.elem(inactive_entries).zeros(); // (C1768)
@@ -230,7 +231,7 @@ Particle ThermostatProposalKernel::move(RandomNumberGenerator &rng,
       xi = xi + (h/this->mu)*(kinetic2() - d);
   }
   if (!q.is_finite() || !p.is_finite() || !std::isfinite(xi))
-    Rcpp::stop("ilike::" + this->name + ": the path left the finite numbers (try a smaller step).");
+    ilike::stop("ilike::" + this->name + ": the path left the finite numbers (try a smaller step).");
 
   Parameters moved;
   moved.set_stacked(this->variable, q, current);

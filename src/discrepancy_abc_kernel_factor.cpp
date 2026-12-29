@@ -1,4 +1,5 @@
 #include "discrepancy_abc_kernel_factor.h"
+#include "hooks.h"
 
 namespace ilike
 {
@@ -15,7 +16,7 @@ DiscrepancyABCKernelFactor::DiscrepancyABCKernelFactor(const DiscrepancySpec &sp
   {
     this->spec.bandwidth = median_row_distance(this->observed);
     if (!(this->spec.bandwidth > 0.0))
-      Rcpp::stop("mmd_abc: the bandwidth cannot be set from the observations (fewer than two, or all equal): give it (bandwidth = …).");
+      ilike::stop("mmd_abc: the bandwidth cannot be set from the observations (fewer than two, or all equal): give it (bandwidth = …).");
   }
 }
 
@@ -70,7 +71,7 @@ arma::mat DiscrepancyABCKernelFactor::rows_of(const Parameters &values) const
     else
     {
       if (part.n_rows != rows.n_rows)
-        Rcpp::stop("a discrepancy between data sets: the data variables are the columns of the rows, so they have the same number of rows.");
+        ilike::stop("a discrepancy between data sets: the data variables are the columns of the rows, so they have the same number of rows.");
       rows = arma::join_rows(rows, part);
     }
   }
@@ -89,7 +90,7 @@ void DiscrepancyABCKernelFactor::find_distance(const Parameters &input, double &
 arma::rowvec DiscrepancyABCKernelFactor::log_kernel_gradient(const Parameters &simulation) const
 {
   if (!this->gaussian)
-    Rcpp::stop("the gradient of an ABC likelihood needs a Gaussian kernel (kernel = gaussian): a uniform kernel is a step, with no gradient.");
+    ilike::stop("the gradient of an ABC likelihood needs a Gaussian kernel (kernel = gaussian): a uniform kernel is a step, with no gradient.");
   const double epsilon = simulation[this->epsilon_variable][0];
   const arma::mat rows = this->rows_of(simulation);
   if (std::isinf(epsilon))
@@ -128,7 +129,7 @@ double DiscrepancyABCKernelFactor::likelihood_evaluate(const Parameters &input) 
 
 arma::mat DiscrepancyABCKernelFactor::likelihood_evaluate_gradient(const std::string &variable, const Parameters &input) const
 {
-  Rcpp::stop("an ABC kernel on a discrepancy has no gradient.");
+  ilike::stop("an ABC kernel on a discrepancy has no gradient.");
 }
 
 void DiscrepancyABCKernelFactor::specific_set_data()

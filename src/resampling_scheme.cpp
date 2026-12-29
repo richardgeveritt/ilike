@@ -1,4 +1,5 @@
 #include "resampling_scheme.h"
+#include "hooks.h"
 #include <algorithm>
 #include <cmath>
 
@@ -15,7 +16,7 @@ ResamplingScheme resampling_scheme_from_name(const std::string &name, const std:
     return ResamplingScheme::systematic;
   if (name == "residual")
     return ResamplingScheme::residual;
-  Rcpp::stop(who + ": resampling_scheme = " + name + " is not a resampling scheme; use multinomial, stratified, systematic or residual.");
+  ilike::stop(who + ": resampling_scheme = " + name + " is not a resampling scheme; use multinomial, stratified, systematic or residual.");
 }
 
 std::string resampling_scheme_name(ResamplingScheme scheme)

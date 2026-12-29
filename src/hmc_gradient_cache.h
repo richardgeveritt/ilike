@@ -2,6 +2,7 @@
 #define HMCGRADIENTCACHE_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 using namespace Rcpp;
 
 #include "gradient_estimator_output.h"
@@ -27,11 +28,11 @@ public:
   GradientEstimatorOutput* duplicate() const { return new HMCGradientCache(*this); }
   arma::mat get_gradient_of_log(const std::string &variable, const Index* index, const Particle &particle)
   {
-    Rcpp::stop("HMCGradientCache: holds the gradient of hmc's block only.");
+    ilike::stop("HMCGradientCache: holds the gradient of hmc's block only.");
   }
   arma::mat subsample_get_gradient_of_log(const std::string &variable, const Index* index, const Particle &particle)
   {
-    Rcpp::stop("HMCGradientCache: holds the gradient of hmc's block only.");
+    ilike::stop("HMCGradientCache: holds the gradient of hmc's block only.");
   }
   void simulate_auxiliary_variables() {}
   void forget_gradients() { this->valid = false; this->x.reset(); this->gradient.reset(); }

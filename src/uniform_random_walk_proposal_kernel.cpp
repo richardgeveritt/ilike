@@ -1,4 +1,5 @@
 #include <iterator>
+#include "hooks.h"
 #include "uniform_random_walk_proposal_kernel.h"
 #include "likelihood_estimator_output.h"
 #include "likelihood_estimator.h"
@@ -220,14 +221,14 @@ arma::mat UniformRandomWalkProposalKernel::specific_gradient_of_log(const std::s
                                                                     const Particle &proposed_particle,
                                                                     const Particle &old_particle)
 {
-  Rcpp::stop("UniformRandomWalkProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("UniformRandomWalkProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 arma::mat UniformRandomWalkProposalKernel::specific_subsample_gradient_of_log(const std::string &variable,
                                                                               const Particle &proposed_particle,
                                                                               const Particle &old_particle)
 {
-  Rcpp::stop("UniformRandomWalkProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("UniformRandomWalkProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 void UniformRandomWalkProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

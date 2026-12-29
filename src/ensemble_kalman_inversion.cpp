@@ -1,4 +1,5 @@
 #include <numeric>
+#include "hooks.h"
 #include "ensemble_kalman_inversion.h"
 #include "ensemble_kalman_output.h"
 #include "cess_smc_criterion.h"
@@ -367,7 +368,7 @@ namespace ilike
       }
       else
       {
-        Rcpp::stop("The scale variable must be the same length as the data.");
+        ilike::stop("The scale variable must be the same length as the data.");
       }
     }
 
@@ -689,7 +690,7 @@ namespace ilike
   {
     // set sequencer to have values from conditioned_on_parameters
     if (!this->sequencer_limit_is_fixed)
-      Rcpp::stop("EnsembleKalmanInversion::evaluate_smcadaptive_part_given_smcfixed_smc - need fixed sequencer limit if we are not conditioning on parameters.");
+      ilike::stop("EnsembleKalmanInversion::evaluate_smcadaptive_part_given_smcfixed_smc - need fixed sequencer limit if we are not conditioning on parameters.");
 
     // iterate until stop.
     bool terminate = FALSE;

@@ -1,4 +1,5 @@
 #include "gaussian_noise_proposal_kernel.h" // (TW-S3: stack_gaussian_blocks, sorted_keys)
+#include "hooks.h"
 #include <iterator>
 #include "gaussian_random_walk_proposal_kernel.h"
 #include "coupled_draws.h" // (C1810) coupled_proposal_unmasked
@@ -296,14 +297,14 @@ arma::mat GaussianRandomWalkProposalKernel::specific_gradient_of_log(const std::
                                                                      const Particle &proposed_particle,
                                                                      const Particle &old_particle)
 {
-  Rcpp::stop("GaussianRandomWalkProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("GaussianRandomWalkProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 arma::mat GaussianRandomWalkProposalKernel::specific_subsample_gradient_of_log(const std::string &variable,
                                                                                const Particle &proposed_particle,
                                                                                const Particle &old_particle)
 {
-  Rcpp::stop("GaussianRandomWalkProposalKernel::specific_gradient_of_log - not written yet.");
+  ilike::stop("GaussianRandomWalkProposalKernel::specific_gradient_of_log - not written yet.");
 }
 
 void GaussianRandomWalkProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

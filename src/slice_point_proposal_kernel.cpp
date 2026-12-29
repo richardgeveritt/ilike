@@ -1,4 +1,5 @@
 #include "slice_point_proposal_kernel.h"
+#include "hooks.h"
 
 namespace ilike
 {
@@ -29,9 +30,9 @@ SlicePointProposalKernel::SlicePointProposalKernel(const std::string &variable_i
 :ProposalKernel(), variable(variable_in), width(width_in), lower(lower_in), upper(upper_in), max_steps(max_steps_in)
 {
   if (!(lower_in < upper_in))
-    Rcpp::stop("ilike::slice: lower < upper is needed.");
+    ilike::stop("ilike::slice: lower < upper is needed.");
   if (!(width_in > 0.0) && !(std::isfinite(lower_in) && std::isfinite(upper_in)))
-    Rcpp::stop("ilike::slice: a positive width is needed unless both lower and upper are finite.");
+    ilike::stop("ilike::slice: a positive width is needed unless both lower and upper are finite.");
 }
 
 SlicePointProposalKernel::SlicePointProposalKernel(const SlicePointProposalKernel &another)
@@ -71,7 +72,7 @@ double SlicePointProposalKernel::specific_evaluate_kernel(const Particle &propos
                                                                          const Particle &old_particle) const
 {
   // (not a proposal with a density: SliceMCMC never asks for it)
-  Rcpp::stop("ilike::slice is a move of its own (move m = slice(x, ...)), not a proposal.");
+  ilike::stop("ilike::slice is a move of its own (move m = slice(x, ...)), not a proposal.");
 }
 
 double SlicePointProposalKernel::specific_subsample_evaluate_kernel(const Particle &proposed_particle,
@@ -87,7 +88,7 @@ Parameters SlicePointProposalKernel::simulate(RandomNumberGenerator &rng,
   const Parameters &current = particle.get_transformed_parameters(this);
   arma::colvec x = current.get_colvec(this->variable);
   if (the_point.element >= x.n_elem)
-    Rcpp::stop("ilike::slice: element outside the variable.");
+    ilike::stop("ilike::slice: element outside the variable.");
   x[the_point.element] = the_point.value;
   Parameters output;
   output.set_stacked(this->variable, x, current);
@@ -113,14 +114,14 @@ arma::mat SlicePointProposalKernel::specific_gradient_of_log(const std::string &
                                                                             const Particle &proposed_particle,
                                                                             const Particle &old_particle)
 {
-  Rcpp::stop("ilike::slice: the gradient of the proposal's log density is not available.");
+  ilike::stop("ilike::slice: the gradient of the proposal's log density is not available.");
 }
 
 arma::mat SlicePointProposalKernel::specific_subsample_gradient_of_log(const std::string &variable_in,
                                                                                       const Particle &proposed_particle,
                                                                                       const Particle &old_particle)
 {
-  Rcpp::stop("ilike::slice: the gradient of the proposal's log density is not available.");
+  ilike::stop("ilike::slice: the gradient of the proposal's log density is not available.");
 }
 
 void SlicePointProposalKernel::set_proposal_parameters(Parameters* proposal_parameters_in)

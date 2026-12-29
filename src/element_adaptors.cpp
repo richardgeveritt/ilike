@@ -1,4 +1,5 @@
 #include "stochastic_approximation.h"
+#include "hooks.h"
 #include "element_adaptors.h"
 #include "element_random_walk_proposal_kernel.h"
 #include "covariance_tools.h"
@@ -82,7 +83,7 @@ ElementRandomWalkProposalKernel* ElementScaleAdaptor::kernel() const
 {
   ElementRandomWalkProposalKernel* element = dynamic_cast<ElementRandomWalkProposalKernel*>(this->proposal);
   if (element == NULL)
-    Rcpp::stop("ElementScaleAdaptor: not attached to a move on an element.");
+    ilike::stop("ElementScaleAdaptor: not attached to a move on an element.");
   return element;
 }
 
@@ -215,7 +216,7 @@ void ElementSMCAdaptor::adapt_from(const arma::mat &points,
 {
   ElementRandomWalkProposalKernel* element = dynamic_cast<ElementRandomWalkProposalKernel*>(this->proposal);
   if (element == NULL)
-    Rcpp::stop("ElementSMCAdaptor: not attached to a move on an element.");
+    ilike::stop("ElementSMCAdaptor: not attached to a move on an element.");
   auto found = std::find(names.begin(), names.end(), element->get_variable());
   if ((found == names.end()) || (points.n_rows < 2))
     return;
@@ -249,7 +250,7 @@ void ElementSMCAdaptor::smc_adapt(SMCOutput* current_state)
 {
   ElementRandomWalkProposalKernel* element = dynamic_cast<ElementRandomWalkProposalKernel*>(this->proposal);
   if (element == NULL)
-    Rcpp::stop("ElementSMCAdaptor: not attached to a move on an element.");
+    ilike::stop("ElementSMCAdaptor: not attached to a move on an element.");
   Particles &generation = current_state->back();
   std::vector<std::string> names;
   std::vector<size_t> offsets;
@@ -268,7 +269,7 @@ void ElementSMCAdaptor::ensemble_adapt(EnsembleKalmanOutput* current_state)
 {
   ElementRandomWalkProposalKernel* element = dynamic_cast<ElementRandomWalkProposalKernel*>(this->proposal);
   if (element == NULL)
-    Rcpp::stop("ElementSMCAdaptor: not attached to a move on an element.");
+    ilike::stop("ElementSMCAdaptor: not attached to a move on an element.");
   Ensemble &ensemble = current_state->back();
   std::vector<std::string> names;
   std::vector<size_t> offsets;

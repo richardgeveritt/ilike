@@ -2,6 +2,7 @@
 #define SUBSAMPLEDGRADIENT_H
 
 #include <RcppArmadillo.h>
+#include "hooks.h"
 #include <map>
 #include <memory>
 #include <string>
@@ -45,7 +46,7 @@ struct SubsampledGradient
                   const std::string &variable, const Parameters &x) const
   {
     if (factor_variables == NULL)
-      Rcpp::stop("subsample = m needs the model's factors.");
+      ilike::stop("subsample = m needs the model's factors.");
     // (C3560) variable may be several joined ("a;b", a move on them together):
     // one minibatch for all, their gradients stacked in its order
     const std::vector<std::string> names = split_stacked_name(variable);
@@ -78,7 +79,7 @@ struct SubsampledGradient
   {
     arma::mat estimate = this->at(rng, factor_variables, index, variable, model);
     if (!transform->gradient_to_transformed(variable, transformed, estimate))
-      Rcpp::stop(label + ": subsample = m with a transform written by the user is not available (the built-in transforms are).");
+      ilike::stop(label + ": subsample = m with a transform written by the user is not available (the built-in transforms are).");
     return arma::vectorise(estimate);
   }
 };

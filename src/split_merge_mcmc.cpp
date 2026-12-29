@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "hooks.h"
 #include "split_merge_mcmc.h"
 #include "smc_generic.h"
 #include "particle.h"
@@ -84,22 +85,22 @@ Particle SplitMergeMCMC::move(RandomNumberGenerator &rng,
 {
   const std::string who = "conditional_smc(" + this->variable + ", …, sequence = split_merge())";
   if (this->sampler == NULL)
-    Rcpp::stop(who + ": the move's sampler was not built.");
+    ilike::stop(who + ": the move's sampler was not built.");
   const arma::mat* found = static_cast<const Parameters&>(particle.parameters).find_vector(this->variable);
   if (found == NULL)
-    Rcpp::stop(who + ": " + this->variable + " has no value (initial_values).");
+    ilike::stop(who + ": " + this->variable + " has no value (initial_values).");
   const arma::mat z = *found;
   const size_t n = z.n_elem;
   if (n < 2)
-    Rcpp::stop(who + ": " + this->variable + " has fewer than two points.");
+    ilike::stop(who + ": " + this->variable + " has fewer than two points.");
   const double K = double(this->labels);
   for (size_t i = 0; i < n; ++i)
     if ((z(i) < 1.0) || (z(i) > K) || (z(i) != std::floor(z(i))))
-      Rcpp::stop(who + ": " + this->variable + "[" + std::to_string(i + 1) + "] = " + std::to_string(z(i)) +
+      ilike::stop(who + ": " + this->variable + "[" + std::to_string(i + 1) + "] = " + std::to_string(z(i)) +
                  " is not one of the labels 1, …, " + std::to_string(this->labels) + ".");
 
   if (this->anchors > n)
-    Rcpp::stop(who + ": " + std::to_string(this->anchors) + " anchors, but " + this->variable + " has " + std::to_string(n) + " points.");
+    ilike::stop(who + ": " + std::to_string(this->anchors) + " anchors, but " + this->variable + " has " + std::to_string(n) + " points.");
   auto uniform_index = [&rng](size_t m) {
     size_t k = size_t(std::floor(runif(rng)*double(m)));
     return std::min(k, m - 1);
@@ -225,7 +226,7 @@ Particle SplitMergeMCMC::move(RandomNumberGenerator &rng,
       const size_t i = size_t(order(k)) - 1;
       const size_t b = std::find(old_labels.begin(), old_labels.end(), drawn(i)) - old_labels.begin();
       if (b == old_labels.size())
-        Rcpp::stop(who + ": point " + std::to_string(i + 1) + " ended in a block holding no anchor.");
+        ilike::stop(who + ": point " + std::to_string(i + 1) + " ended in a block holding no anchor.");
       drawn(i) = new_labels[b];
     }
   }
@@ -266,7 +267,7 @@ void SplitMergeMCMC::adaptive_move_in_place(RandomNumberGenerator &rng,
 Particle SplitMergeMCMC::subsample_move(RandomNumberGenerator &rng,
                                         const Particle &particle) const
 {
-  Rcpp::stop("conditional_smc(…, sequence = split_merge()) with subsampling is not available.");
+  ilike::stop("conditional_smc(…, sequence = split_merge()) with subsampling is not available.");
 }
 
 }

@@ -1,4 +1,5 @@
 #include <unordered_set>
+#include "hooks.h"
 #include <algorithm>
 #include "plate_likelihood_estimator_output.h"
 #include "plate_likelihood_estimator.h"
@@ -428,7 +429,7 @@ void PlateLikelihoodEstimatorOutput::grouped_check(const Parameters &parameters)
   fresh.grouped_full(parameters);
   for (size_t i = 0; i < this->item_term.size(); ++i)
     if (*fresh.item_term.get(i) != *this->item_term.get(i))
-      Rcpp::stop("check_factor_index: item " + std::to_string(i + 1) + " of the factor " + p->name +
+      ilike::stop("check_factor_index: item " + std::to_string(i + 1) + " of the factor " + p->name +
                  " changed its group although none of the parameters it was listed as reading changed (its list of dependencies is wrong).");
   // (B1) the groups' sums, kept as items move, agree with a full evaluation's
   // to rounding: a wrong list of dependencies changes a value by far more
@@ -436,7 +437,7 @@ void PlateLikelihoodEstimatorOutput::grouped_check(const Parameters &parameters)
   {
     double a = fresh.tree[fresh.leaves + t], b = this->tree[this->leaves + t];
     if ((a != b) && !(std::isnan(a) && std::isnan(b)) && !(std::abs(a - b) <= 1e-9*(1.0 + std::abs(a))))
-      Rcpp::stop("check_factor_index: group " + std::to_string(t + 1) + " of the factor " + p->name +
+      ilike::stop("check_factor_index: group " + std::to_string(t + 1) + " of the factor " + p->name +
                  " changed although none of the parameters it was listed as reading changed (its list of dependencies is wrong).");
   }
 }
@@ -528,7 +529,7 @@ void PlateLikelihoodEstimatorOutput::restore_from_summary(const double *values, 
     return;
   }
   if (!this->plate->has_kernel_summary())
-    Rcpp::stop("PlateLikelihoodEstimatorOutput::restore_from_summary: this factor has no summary.");
+    ilike::stop("PlateLikelihoodEstimatorOutput::restore_from_summary: this factor has no summary.");
   this->reinitialise(parameters);
   this->kernel_values[0] = values[0];
   this->kernel_values[1] = values[1];
@@ -545,12 +546,12 @@ void PlateLikelihoodEstimatorOutput::evaluate_smcadaptive_part_given_smcfixed(co
 
 void PlateLikelihoodEstimatorOutput::subsample_evaluate_smcfixed_part(const Parameters &parameters)
 {
-  Rcpp::stop("Subsampling is not available for factors written as model statements.");
+  ilike::stop("Subsampling is not available for factors written as model statements.");
 }
 
 void PlateLikelihoodEstimatorOutput::subsample_evaluate_smcadaptive_part_given_smcfixed(const Parameters &parameters)
 {
-  Rcpp::stop("Subsampling is not available for factors written as model statements.");
+  ilike::stop("Subsampling is not available for factors written as model statements.");
 }
 
 // (C537; C545, mcmc-kernels.md F1) control variates under data tempering:
@@ -558,13 +559,13 @@ void PlateLikelihoodEstimatorOutput::subsample_evaluate_smcadaptive_part_given_s
 // (minibatches alone are available)
 static void refuse_tempered_subsample(const std::string &name)
 {
-  Rcpp::stop("control variates (adapt = control_variate(…)) are not available under data tempering (the factor " + name +
+  ilike::stop("control variates (adapt = control_variate(…)) are not available under data tempering (the factor " + name +
              "): the full gradient at the centre would change as data points enter; use subsample = m without them.");
 }
 
 static void refuse_tempered_gradient(const PlateLikelihoodEstimator* p, const std::string &name)
 {
-  Rcpp::stop("Gradients are not available for the factor " + name +
+  ilike::stop("Gradients are not available for the factor " + name +
              " under data tempering (its terms have no generated gradient of chosen terms), so gradient-based proposals cannot be used with it in this SMC sampler.");
 }
 
@@ -631,7 +632,7 @@ arma::mat PlateLikelihoodEstimatorOutput::get_gradient_of_log(const std::string 
   if (this->plate->tempered)
     return this->tempered_gradients(std::vector<std::string>(1, variable), x)[0];
   if (this->plate->gradient_function == NULL)
-    Rcpp::stop("Gradients are not available for the factor " + this->plate->name +
+    ilike::stop("Gradients are not available for the factor " + this->plate->name +
                " (written as model statements), so gradient-based proposals cannot be used with it.");
   return this->plate->scale*this->plate->gradient_function(variable, x, this->plate->plate_data());
 }
@@ -782,9 +783,9 @@ arma::mat PlateLikelihoodEstimatorOutput::get_second_gradient_of_log(const std::
                                                                     const Parameters &x)
 {
   if (this->plate->tempered)
-    Rcpp::stop("Second derivatives are not available for the factor " + this->plate->name + " under data tempering.");
+    ilike::stop("Second derivatives are not available for the factor " + this->plate->name + " under data tempering.");
   if (this->plate->hessian_function == NULL)
-    Rcpp::stop("Second derivatives are not available for the factor " + this->plate->name +
+    ilike::stop("Second derivatives are not available for the factor " + this->plate->name +
                " (written as model statements): they are generated for statements on numbers and elements, not for those through "
                "vectors or matrices (%*%, mvnorm and the other vector distributions, row or matrix nodes), tnorm or vonmises.");
   return this->plate->scale*this->plate->hessian_function(variable1, variable2, x, this->plate->plate_data());
@@ -943,7 +944,7 @@ double PlateLikelihoodEstimatorOutput::tempered_evaluate(const Parameters &param
         double kept = this->tree[this->leaves + t];
         if ((fresh != kept) && !(std::isnan(fresh) && std::isnan(kept)) &&
             !(std::abs(fresh - kept) <= 1e-12*(1.0 + std::abs(fresh))))
-          Rcpp::stop("check_factor_index: term " + std::to_string(t + 1) + " of the factor " + p->name +
+          ilike::stop("check_factor_index: term " + std::to_string(t + 1) + " of the factor " + p->name +
                      " changed although none of the parameters it was listed as reading changed (its list of dependencies is wrong).");
       }
     }
@@ -992,7 +993,7 @@ double PlateLikelihoodEstimatorOutput::plate_evaluate(const Parameters &paramete
         double kept = this->tree[this->leaves + t];
         if ((fresh != kept) && !(std::isnan(fresh) && std::isnan(kept)) &&
             !(std::abs(fresh - kept) <= 1e-12*(1.0 + std::abs(fresh))))
-          Rcpp::stop("check_factor_index: term " + std::to_string(t + 1) + " of the factor " + p->name +
+          ilike::stop("check_factor_index: term " + std::to_string(t + 1) + " of the factor " + p->name +
                      " changed although none of the parameters it was listed as reading changed (its list of dependencies is wrong).");
       }
     }
@@ -1035,7 +1036,7 @@ bool PlateLikelihoodEstimatorOutput::change_in_place(const Parameters &parameter
   {
     const arma::mat* value = find_matrix(parameters, variable);
     if (value == NULL)
-      Rcpp::stop("The factor " + p->name + ": internal error, " + variable + " changed but has no value.");
+      ilike::stop("The factor " + p->name + ": internal error, " + variable + " changed but has no value.");
     linear_key = PlateLikelihoodEstimator::one_index_key(row, column, value->n_rows);
   }
 
@@ -1133,7 +1134,7 @@ bool PlateLikelihoodEstimatorOutput::change_in_place(const Parameters &parameter
       double kept = this->tree[this->leaves + t];
       if ((fresh != kept) && !(std::isnan(fresh) && std::isnan(kept)) &&
           !(std::abs(fresh - kept) <= 1e-12*(1.0 + std::abs(fresh))))
-        Rcpp::stop("check_factor_index: term " + std::to_string(t + 1) + " of the factor " + p->name +
+        ilike::stop("check_factor_index: term " + std::to_string(t + 1) + " of the factor " + p->name +
                    " changed although none of the parameters it was listed as reading changed (its list of dependencies is wrong).");
     }
   }
