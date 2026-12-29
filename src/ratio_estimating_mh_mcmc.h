@@ -83,6 +83,13 @@ public:
   // points = N: the averaged acceptance ratio (above); parallel: the N draws
   // in RcppParallel's threads (the same results either way)
   EstimatedRatio& estimated_ratio() { return this->ratio; }
+  // (C5290) the proposal's needs, and the step's
+  void factor_needs(std::vector<FactorNeed> &needs) const
+  {
+    MetropolisHastingsMCMC::factor_needs(needs);
+    if (this->ratio.get_step() != NULL)
+      this->ratio.get_step()->factor_needs(needs);
+  }
   void link_kernel(const std::vector<const MCMC*> &cycle) { if (this->ratio.get_step() != NULL) this->ratio.get_step()->link_kernel(cycle); }
 
 protected:

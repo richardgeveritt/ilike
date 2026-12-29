@@ -103,6 +103,33 @@ test_that("multiple_try with parallel tries gives the same chain with 1 and 4 th
   expect_lt(max(abs(apply(x, 2, sd)/s - 1)), 0.1)
 })
 
+# (C5290) the tries are evaluated by several threads, which share an estimate's random numbers (the same seed then gave
+# different chains) and may not call R (which crashed): refused when the moves are built, before anything runs; without
+# parallel = true both run
+test_that("multiple_try with parallel tries is refused with an estimated likelihood or a function in R", {
+  run = function(lines, parallel)
+  {
+    f = tempfile(fileext = ".ilike")
+    results = tempfile("mtm_threads")
+    on.exit(unlink(c(f, results), recursive = TRUE), add = TRUE)
+    writeLines(c(lines, "algorithm mcmc {", paste0("  move m = multiple_try(norm_rw(theta, 1), tries = 3", if (parallel) ", parallel = true", ")"),
+                 "  termination = iterations(20)", "}"), f)
+    ilike::MCMC(ilike::compile(f), results_name = basename(results), results_path = dirname(results), seed = 1,
+                initial_values = list(list(theta = 1)))
+    o = ilike::load_mcmc_output(results)
+    o$Value[o$ParameterName == "theta"]
+  }
+  estimated = c("data { y = [1.3, 0.2, 0.9] }", "model {", "  theta ~ norm(0, 3)",
+                "  for (i in 1:3) u[i] ~ norm(theta, 1)", "  for (i in 1:3) y[i] ~ norm(u[i], 1)",
+                "  integrate u with is(points = 5)", "}")
+  in_r = c("data { y = [1.3, 0.2, 0.9] }", "r {", "ll = function(parameters, data) sum(dnorm(data$y, parameters$theta, 1, log = TRUE))", "}",
+           "model {", "  theta ~ norm(0, 3)", "  factor f = density(log = r::ll)", "}")
+  expect_error(run(estimated, TRUE), "random numbers that the threads would share")
+  expect_error(run(in_r, TRUE), "cannot be called from several threads")
+  expect_identical(run(estimated, FALSE), run(estimated, FALSE))
+  expect_length(run(in_r, FALSE), 20)
+})
+
 # (C545, F2) pseudo-marginal multiple-try (Andrieu et al. 2020, section 5.3): each try and reference point with a
 # fresh estimate, the current point's kept; a random-effects model whose likelihood is estimated by importance
 # sampling with few points (noisy), against its exact posterior

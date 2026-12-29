@@ -1318,6 +1318,16 @@ static void attach_transform(ProposalKernel *proposal, const RecipeValue &propos
     proposal->set_transform(transform);
 }
 
+// (C5290) R has one thread: a move that evaluates the model in several stops
+// here if any of the model's functions call R (as parallel = TRUE does for the
+// whole run, prepare_parallel in R)
+static void refuse_r_functions_in_threads(const RecipeValue &model) {
+  if (model.contains("uses_r_functions") && model["uses_r_functions"].as_bool())
+    ilike::stop("multiple_try(…, parallel = true) needs a model written in C++ (or with ilike's built-in functions): this model has functions "
+                "written in R, Python or Julia, or R expressions, which cannot be called from several threads. Remove parallel = true from the "
+                "move: it is exact without it.");
+}
+
 // (BA-1) whether a move's block asks for Barker's acceptance rule (accept = barker)
 static bool barker_acceptance(const RecipeValue &proposal_info) {
   return proposal_info.is_list() && proposal_info.contains("acceptance") &&
@@ -2270,8 +2280,10 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
             // (C542, mcmc-kernels.md L2) multiple-try Metropolis with a proposal that is not symmetric
             const RecipeValue &settings = proposal_infos[simulate_mh_proposal_index]["multiple_try"];
             MultipleTryStep *step = new MultipleTryStep(size_t(settings["tries"].as_double()), true);
-            if (settings.contains("parallel")) // (C545)
+            if (settings.contains("parallel")) { // (C545)
+              refuse_r_functions_in_threads(model);
               step->set_parallel(true, model.contains("number_of_threads") ? size_t(model["number_of_threads"].as_double()) : 1);
+            }
             mcmc = (several) ? new RatioEstimatingMHMCMC(1, proposal, step)
                              : new RatioEstimatingMHMCMC(termination_method, proposal, step);
           } else if (proposal_infos[simulate_mh_proposal_index].contains("averaged")) {
@@ -2529,8 +2541,10 @@ static MCMC *make_mcmc_moves(const RecipeValue &model, const RecipeValue &model_
             MultipleTryStep *step = settings.contains("threshold")
               ? new MultipleTryStep(settings["threshold"].as_double(), size_t(settings["max_tries"].as_double()))
               : new MultipleTryStep(size_t(settings["tries"].as_double()));
-            if (settings.contains("parallel")) // (C545)
+            if (settings.contains("parallel")) { // (C545)
+              refuse_r_functions_in_threads(model);
               step->set_parallel(true, model.contains("number_of_threads") ? size_t(model["number_of_threads"].as_double()) : 1);
+            }
             mcmc = (several) ? new RatioEstimatingMCMC(1, proposal, step)
                              : new RatioEstimatingMCMC(termination_method, proposal, step);
           } else if (proposal_infos[simulate_m_proposal_index].contains("averaged")) {

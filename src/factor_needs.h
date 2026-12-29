@@ -37,7 +37,8 @@ struct FactorNeed
     no_random_value,   // as exact_value, but an estimate whose value is known will do
     same_again,        // the same value and gradient when evaluated again at the same variables
     gradient,          // the gradient of the factor's log
-    one_element_terms  // terms that each read at most one element of `variable`
+    one_element_terms, // terms that each read at most one element of `variable`
+    several_threads    // may be evaluated at several points at once, by several threads
   };
   Kind kind = Kind::exact_value;
   std::string who;     // the move as the messages name it: "slice(x)"

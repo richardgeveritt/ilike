@@ -82,6 +82,13 @@ static std::string obstacle(const FactorNeed &need, const LikelihoodEstimator &f
       return p.same_again ? "" : " is an estimate" + kind;
     case FactorNeed::Kind::gradient:
       return p.gradient ? "" : " has no gradient" + kind;
+    case FactorNeed::Kind::several_threads:
+      // (C5290) the same question as a parallel SMC's (an estimate draws from
+      // the one generator and seed counter that all evaluations share)
+      if (factor.supports_parallel_chunks())
+        return "";
+      return random ? " is an estimate, made with random numbers that the threads would share" + kind
+                    : " keeps values while it is evaluated, which the threads would share" + kind;
     case FactorNeed::Kind::one_element_terms:
     {
       if (random)

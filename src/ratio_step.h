@@ -6,6 +6,7 @@
 
 #include "distributions.h"
 #include "parameters.h"
+#include "factor_needs.h"
 #include <vector>
 
 namespace ilike
@@ -90,6 +91,8 @@ public:
   // (C516) the move's own proposal (not owned): multiple_try draws its other
   // tries from it; set by RatioEstimatingMCMC when it is made and copied
   virtual void use_proposal(const ProposalKernel* proposal_in) {}
+  // (C5290) what the step itself needs of the move's factors (factor_needs.h)
+  virtual void factor_needs(std::vector<FactorNeed> &needs) const {}
 
 };
 

@@ -97,6 +97,13 @@ public:
   // points = N: the averaged acceptance ratio (above); parallel: the N draws
   // in RcppParallel's threads (the same results either way)
   EstimatedRatio& estimated_ratio() { return this->ratio; }
+  // (C5290) the proposal's needs, and the step's
+  void factor_needs(std::vector<FactorNeed> &needs) const
+  {
+    MetropolisMCMC::factor_needs(needs);
+    if (this->ratio.get_step() != NULL)
+      this->ratio.get_step()->factor_needs(needs);
+  }
   void link_kernel(const std::vector<const MCMC*> &cycle) { if (this->ratio.get_step() != NULL) this->ratio.get_step()->link_kernel(cycle); }
   // (U5a) not as part of an annealed move's kernel (it moves the parameters
   // of a normalising constant, with an estimated ratio)

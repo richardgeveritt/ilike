@@ -18,6 +18,18 @@ static double log_sum_exp(const arma::colvec &a)
   return top + std::log(arma::accu(arma::exp(a - top)));
 }
 
+void MultipleTryStep::factor_needs(std::vector<FactorNeed> &needs) const
+{
+  if (!this->parallel)
+    return;
+  FactorNeed need;
+  need.kind = FactorNeed::Kind::several_threads;
+  need.who = "multiple_try(…, parallel = true)";
+  need.because = "the tries are evaluated at the same time, in several threads";
+  need.advice = "Remove parallel = true from the move: it is exact without it.";
+  needs.push_back(need);
+}
+
 double MultipleTryStep::draw_state(RandomNumberGenerator &rng,
                                    const Index* index,
                                    const Particle &current,

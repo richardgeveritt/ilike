@@ -59,6 +59,8 @@ public:
                     Particle &proposed) const override;
   // the move's proposal q (not owned; set by the move, and again on its copies)
   void use_proposal(const ProposalKernel* proposal_in) override { this->proposal = proposal_in; }
+  // (C5290) parallel = true: factors that several threads may evaluate at once
+  void factor_needs(std::vector<FactorNeed> &needs) const override;
 
 protected:
 

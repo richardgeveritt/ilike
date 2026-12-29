@@ -742,10 +742,8 @@ test_that("SMC with multifidelity continuation adapted between steps has the ABC
   expect_equal(x$mean, m, tolerance = 0.1)
 })
 
-# (C5280) the tries of multiple_try(..., parallel = true) are evaluated on worker
-# threads, where R may not be called: the note of optimal(...) is not given there
-# (it may be, once, if the last point of the pilot is evaluated on the main thread)
-test_that("optimal(…) gives its note as a message, and never from a worker thread", {
+# (C5280) (C5290: the move that evaluated the factor on worker threads, where R may not be called, is refused)
+test_that("optimal(…) gives its note as a message, and parallel tries are refused", {
   run = function(parallel)
   {
     f = tempfile(fileext = ".ilike")
@@ -762,9 +760,7 @@ test_that("optimal(…) gives its note as a message, and never from a worker thr
     c(notes = sum(grepl("^multifidelity:", notes)), printed = sum(grepl("multifidelity:", printed)))
   }
   expect_equal(run(FALSE), c(notes = 1, printed = 0))
-  several = run(TRUE)
-  expect_lte(several[["notes"]], 1)
-  expect_equal(several[["printed"]], 0)
+  expect_error(run(TRUE), "random numbers that the threads would share")
 })
 
 # (DA4) multifidelity with common_seeds = true (the high level's simulation

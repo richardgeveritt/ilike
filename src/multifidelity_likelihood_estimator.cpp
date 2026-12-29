@@ -182,8 +182,7 @@ void MultifidelityLikelihoodEstimator::record(bool low_positive, bool continued,
                this->floor1, this->floor2, r.eta1, r.eta2);
   if (!r.chosen)
   {
-    // (not shown from a worker thread, where the front end may not be called:
-    // the tries of multiple_try(..., parallel = true))
+    // (not shown from a worker thread, where the front end may not be called)
     std::ostringstream note;
     note << "multifidelity: after " << r.n << " points, rates (agree, false positive, false negative) = ("
          << r.tp/n << ", " << r.fp/n << ", " << r.fn/n << "): continuation = [" << r.eta1 << ", " << r.eta2 << "]";
