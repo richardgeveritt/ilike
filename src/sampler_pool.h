@@ -10,6 +10,11 @@
 namespace ilike
 {
 
+// a copy of a sampler, for another thread (anything but an SMC gives its own
+// overload, found by the pool: SMCPath's FieldSampler)
+template<class T>
+T* duplicate_sampler(const T &sampler) { return static_cast<T*>(sampler.smc_duplicate()); }
+
 // An inner sampler that a move or a path runs (T: an SMC), with a copy of it
 // for each thread that needs one (A2; shared by SMCPath and SplitMergeMCMC
 // since C5330). A run writes to its sampler (its starting particles, generator
@@ -76,7 +81,7 @@ private:
 
   T* duplicate_original() const
   {
-    return (this->original != NULL) ? static_cast<T*>(this->original->smc_duplicate()) : NULL;
+    return (this->original != NULL) ? duplicate_sampler(*this->original) : NULL;
   }
 
   T* acquire() const
@@ -97,7 +102,7 @@ private:
     std::unique_ptr<T> copy;
     try
     {
-      copy.reset(static_cast<T*>(source->smc_duplicate()));
+      copy.reset(duplicate_sampler(*source));
     }
     catch (...)
     {

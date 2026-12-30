@@ -22,6 +22,18 @@ class MCMC;
 class IndependentProposalKernel;
 struct ParticleTuning;
 
+// the inner model of a distribution written as a block, for draws by MCMC: its
+// factors, their index and its kernel (owned)
+struct FieldSampler
+{
+  FieldSampler(Factors* factors_in, Index* index_in, MCMC* mcmc_in);
+  ~FieldSampler();
+  std::unique_ptr<Factors> factors;
+  std::unique_ptr<Index> index;
+  std::unique_ptr<MCMC> mcmc;
+};
+FieldSampler* duplicate_sampler(const FieldSampler &sampler);
+
 // The general engine for annealed paths (dev/plan.md 3.22 U4, "The engines"):
 // the package's own SMC with MCMC moves, run on the inner model of an
 // unnormalised distribution written as a block (its base measure and its
@@ -122,7 +134,7 @@ public:
   bool has_path() const { return bool(this->smc); }
   // (C366) the runs' resampling scheme (the original and any copies made)
   void set_resampling_scheme(ResamplingScheme scheme);
-  bool can_draw() const { return this->draw_mcmc != NULL; }
+  bool can_draw() const { return bool(this->field); }
   // (L11) the path is a geometric bridge (BridgeLikelihoodEstimator factors)
   // (C3410) the variables of the sequence that the move is inside, which its
   // factors read: given to the run from the state (where they are fixed)
@@ -141,9 +153,9 @@ protected:
 
   // (A2) the path's SMC, with a copy for each thread that runs it at once
   SamplerPool<SMCMCMCMove> smc;
-  mutable std::unique_ptr<Factors> draw_factors;
-  std::unique_ptr<Index> draw_index;
-  std::unique_ptr<MCMC> draw_mcmc;
+  // (C5340) what draw() runs, with a copy for each thread too: a draw sets up
+  // its factors at the parameters and evaluates them
+  SamplerPool<FieldSampler> field;
   std::unique_ptr<IndependentProposalKernel> base;
   std::vector<std::string> variables;
   std::vector<std::string> normaliser;

@@ -13,6 +13,22 @@
 namespace ilike
 {
 
+FieldSampler::FieldSampler(Factors* factors_in, Index* index_in, MCMC* mcmc_in)
+  : factors(factors_in), index(index_in), mcmc(mcmc_in)
+{
+}
+
+FieldSampler::~FieldSampler()
+{
+}
+
+FieldSampler* duplicate_sampler(const FieldSampler &sampler)
+{
+  return new FieldSampler((sampler.factors != NULL) ? sampler.factors->duplicate() : NULL,
+                          (sampler.index != NULL) ? sampler.index->duplicate() : NULL,
+                          sampler.mcmc->mcmc_duplicate());
+}
+
 SMCPath::SMCPath()
 {
 }
@@ -23,7 +39,7 @@ SMCPath::SMCPath(SMCMCMCMove* smc_in,
                  MCMC* draw_mcmc_in,
                  const std::vector<std::string> &variables_in,
                  const std::vector<std::string> &normaliser_in)
-  : smc(smc_in), draw_factors(draw_factors_in), draw_index(draw_index_in), draw_mcmc(draw_mcmc_in),
+  : smc(smc_in), field((draw_mcmc_in != NULL) ? new FieldSampler(draw_factors_in, draw_index_in, draw_mcmc_in) : NULL),
     variables(variables_in), normaliser(normaliser_in)
 {
   if (this->smc)
@@ -35,14 +51,8 @@ SMCPath::~SMCPath()
 }
 
 SMCPath::SMCPath(const SMCPath &another)
-  : AnnealedPath(another), smc(another.smc)
+  : AnnealedPath(another), smc(another.smc), field(another.field)
 {
-  if (another.draw_factors != NULL)
-    this->draw_factors.reset(another.draw_factors->duplicate());
-  if (another.draw_index != NULL)
-    this->draw_index.reset(another.draw_index->duplicate());
-  if (another.draw_mcmc != NULL)
-    this->draw_mcmc.reset(another.draw_mcmc->mcmc_duplicate());
   if (another.base != NULL)
     this->base.reset(another.base->independent_proposal_kernel_duplicate());
   this->variables = another.variables;
@@ -287,18 +297,20 @@ arma::mat SMCPath::conditional_state(RandomNumberGenerator &rng, const Parameter
 
 void SMCPath::draw(RandomNumberGenerator &rng, Parameters &state, const Parameters &at, size_t sweeps) const
 {
-  if (this->draw_mcmc == NULL)
+  if (!this->field)
     ilike::stop("simulate = sweeps(m): this distribution's MCMC kernel was not built.");
   Parameters point;
   for (const std::string &v : this->variables)
     point[v] = state[v];
   for (const std::string &name : this->normaliser)
     point[name] = at[name];
-  this->draw_factors->setup(point);
-  Particle particle(point, this->draw_factors.get(), NULL, NULL);
-  particle.evaluate_likelihoods(this->draw_index.get());
+  // (the particle points at the leased factors: it is dropped before the lease ends)
+  SamplerPool<FieldSampler>::Lease lease(this->field);
+  lease->factors->setup(point);
+  Particle particle(point, lease->factors.get(), NULL, NULL);
+  particle.evaluate_likelihoods(lease->index.get());
   for (size_t k = 0; k < sweeps; ++k)
-    this->draw_mcmc->move_in_place(rng, particle);
+    lease->mcmc->move_in_place(rng, particle);
   for (const std::string &v : this->variables)
     state[v] = particle.parameters[v];
 }

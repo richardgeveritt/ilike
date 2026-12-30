@@ -854,6 +854,26 @@ test_that("an ising field written as a block: beta by exchange and by SAV throug
   }
 })
 
+# (C5340) the draws of the field run the block's own kernel on its own factors: each thread has a copy of them
+# (one set shared by all could crash R)
+test_that("an ising field written as a block: exchange in parallel is exchange in sequence", {
+  folder = tempfile()
+  dir.create(folder)
+  old = setwd(folder)
+  on.exit({ setwd(old); unlink(folder, recursive = TRUE) })
+  chains = function(move, parallel)
+  {
+    writeLines(c(block_ising(sweeps = 10)$model, "algorithm mcmc {", paste0("  move b = exchange(norm_rw(beta, 1), ", move, "transform = auto)"), "  termination = iterations(100)", "}"), "m.ilike")
+    unlink("r", recursive = TRUE)
+    suppressMessages(ilike::MCMC("m.ilike", number_of_chains = 8, results_name = "r", seed = 1, parallel = parallel, initial_values = rep(list(list(beta = 0.3)), 8)))
+    ilike::load_mcmc_output("r")$Value
+  }
+  for (move in c("", "bridges = 3, ", "points = 4, "))
+    expect_identical(chains(move, TRUE), chains(move, FALSE))
+  # (the last: several draws in each move) the move's own threads
+  expect_identical(chains("points = 4, parallel = true, ", FALSE), chains("points = 4, ", FALSE))
+})
+
 test_that("a latent field written as a block: its states by gibbs moves and beta by exchange, against enumeration", {
   skip_on_cran()
   g = lattice(3); e = unnormalised_edges(g)
