@@ -2,7 +2,6 @@
 #include "hooks.h"
 #include "esjd_adaptor.h"
 #include "annealed_likelihood_estimator.h"
-#include "transport_plan.h"
 #include "pro_factors.h"
 #include "discrepancy.h"
 #include "plate_likelihood_estimator.h"
@@ -21,7 +20,6 @@
 #include "forecast_simulator.h"
 #include "dc_smc.h"
 #include "quadratic_policy.h"
-#include "recipe_from_r.h"
 #include "core_functions.h"
 #include "smc_marginal.h"
 #include "laplace_approximation.h"
@@ -61,15 +59,6 @@ static std::vector<SMC::FieldStart> read_field_starts(const RecipeValue &model) 
   }
   return starts;
 }
-
-// R binding (dev/plan.md 3.14, I1): R lists of values for the state
-// (algorithm parameters) become Parameters here; Parameters
-// keeps every kind of value it supports, including "any" values.
-Parameters make_algorithm_parameters(const Rcpp::List &algorithm_parameter_list) {
-
-  return list_to_parameters(algorithm_parameter_list);
-}
-
 
 // (dev/plan.md 3.20, S3) an algorithm whose particles vary a parameter of an
 // unnormalised distribution's normaliser would weight them without Z
@@ -3669,12 +3658,12 @@ RecipeValue ilike::do_particle_filter(const RecipeValue &model, const RecipeValu
 
 // Factor numbers given by the user in evaluate_log are 1-based (as in .ilike
 // files); C++ indexes the factors from 0.
-VectorIndex* user_factor_index(const Rcpp::IntegerVector &index_in,
-                               size_t number_of_factors)
+static VectorIndex* user_factor_index(const std::vector<int> &index_in,
+                                      size_t number_of_factors)
 {
   std::vector<size_t> indices_in;
-  for (R_xlen_t k = 0; k < index_in.size(); ++k) {
-    if ((index_in[k] == NA_INTEGER) || (index_in[k] < 1) ||
+  for (size_t k = 0; k < index_in.size(); ++k) {
+    if ((index_in[k] == missing_integer) || (index_in[k] < 1) ||
         (size_t(index_in[k]) > number_of_factors))
       ilike::stop("evaluate_log: index must contain factor numbers between 1 and " +
                  std::to_string(number_of_factors) + ".");
@@ -3725,18 +3714,14 @@ static arma::mat gradient_of_log_at(Particle &particle, const std::string &varia
 // The gradient of the log target (the sum of the factors' gradients) with
 // respect to one variable at a point: for checking gradients, e.g. those
 // generated from model statements (dev/plan.md I4e), against finite differences.
-// [[Rcpp::export]]
-arma::mat do_evaluate_gradient_log(const Rcpp::List &model_R,
-                                   const Rcpp::List &model_parameters_R,
-                                   const Rcpp::List &parameters_in,
-                                   const std::string &variable,
-                                   const Rcpp::IntegerVector &index_in,
-                                   size_t seed)
+arma::mat ilike::do_evaluate_gradient_log(const RecipeValue &model,
+                                          const RecipeValue &model_parameters,
+                                          const Parameters &parameters,
+                                          const std::string &variable,
+                                          const std::vector<int> &index_in,
+                                          size_t seed)
 {
-  RecipeValue model = recipe_from_R(model_R);
-  RecipeValue model_parameters = recipe_from_R(model_parameters_R);
   Parameters algorithm_parameters;
-  Parameters parameters = list_to_parameters(parameters_in);
   // (C287) seeded, for factors whose gradient is estimated by simulation
   RandomNumberGenerator rng;
   rng.seed(seed);
@@ -3771,17 +3756,15 @@ arma::mat do_evaluate_gradient_log(const Rcpp::List &model_R,
 // target at many points, for zero-variance post-processing: one row per point,
 // the gradients of the variables stacked (each column-major, in the order
 // given). The factors are made once and each point evaluated with them.
-// [[Rcpp::export]]
-arma::mat do_gradients_at_stored_points(const Rcpp::List &model_R,
-                                          const Rcpp::List &model_parameters_R,
-                                          const Rcpp::List &points,
-                                          const std::vector<std::string> &variables,
-                                          size_t seed)
+arma::mat ilike::do_gradients_at_stored_points(const RecipeValue &model,
+                                               const RecipeValue &model_parameters,
+                                               size_t number_of_points,
+                                               const std::function<Parameters(size_t)> &point,
+                                               const std::vector<std::string> &variables,
+                                               size_t seed)
 {
-  if (points.size() == 0)
+  if (number_of_points == 0)
     return arma::mat();
-  RecipeValue model = recipe_from_R(model_R);
-  RecipeValue model_parameters = recipe_from_R(model_parameters_R);
   Parameters algorithm_parameters;
   RandomNumberGenerator rng;
   rng.seed(seed);
@@ -3803,9 +3786,9 @@ arma::mat do_gradients_at_stored_points(const Rcpp::List &model_R,
   std::unique_ptr<Factors> factors(new VectorFactors(likelihood_estimators));
   std::unique_ptr<Index> index(full_index->duplicate());
   arma::mat result;
-  for (R_xlen_t i = 0; i < points.size(); ++i)
+  for (size_t i = 0; i < number_of_points; ++i)
   {
-    Parameters parameters = list_to_parameters(Rcpp::as<Rcpp::List>(points[i]));
+    Parameters parameters = point(i);
     if (i == 0)
       factors->setup(parameters);
     Particle particle(parameters, factors.get(), NULL, NULL);
@@ -3816,7 +3799,7 @@ arma::mat do_gradients_at_stored_points(const Rcpp::List &model_R,
       row.insert(row.end(), gradient.begin(), gradient.end());
     }
     if (i == 0)
-      result.set_size(points.size(), row.size());
+      result.set_size(number_of_points, row.size());
     if (row.size() != result.n_cols)
       ilike::stop("zero_variance: the points' variables do not all have the same size.");
     for (size_t k = 0; k < row.size(); ++k)
@@ -3834,18 +3817,14 @@ arma::mat do_gradients_at_stored_points(const Rcpp::List &model_R,
 // factors' second derivatives) with respect to the variables stacked (each
 // column-major, in the order given) at a point: for checking second
 // derivatives against differences of the gradient (check_hessian).
-// [[Rcpp::export]]
-arma::mat do_evaluate_hessian_log(const Rcpp::List &model_R,
-                                  const Rcpp::List &model_parameters_R,
-                                  const Rcpp::List &parameters_in,
-                                  const std::vector<std::string> &variables,
-                                  const Rcpp::IntegerVector &index_in,
-                                  size_t seed)
+arma::mat ilike::do_evaluate_hessian_log(const RecipeValue &model,
+                                         const RecipeValue &model_parameters,
+                                         const Parameters &parameters,
+                                         const std::vector<std::string> &variables,
+                                         const std::vector<int> &index_in,
+                                         size_t seed)
 {
-  RecipeValue model = recipe_from_R(model_R);
-  RecipeValue model_parameters = recipe_from_R(model_parameters_R);
   Parameters algorithm_parameters;
-  Parameters parameters = list_to_parameters(parameters_in);
   RandomNumberGenerator rng;
   rng.seed(seed);
   Data the_data = get_data(model);
@@ -3883,22 +3862,19 @@ arma::mat do_evaluate_hessian_log(const Rcpp::List &model_R,
 // parameters_in; with no rows, draws points are simulated from the prior
 // (all variables) with the given seed. Returns the points and the gradients,
 // one row each.
-// [[Rcpp::export]]
-Rcpp::List do_evaluate_gradients_at_points(const Rcpp::List &model_R,
-                                           const Rcpp::List &model_parameters_R,
-                                           const Rcpp::List &parameters_in,
-                                           const arma::mat &points,
-                                           const std::string &variable,
-                                           const Rcpp::IntegerVector &index_in,
-                                           size_t draws,
-                                           size_t seed)
+RecipeValue ilike::do_evaluate_gradients_at_points(const RecipeValue &model,
+                                                   const RecipeValue &model_parameters,
+                                                   const std::function<Parameters()> &parameters,
+                                                   const arma::mat &points,
+                                                   const std::string &variable,
+                                                   const std::vector<int> &index_in,
+                                                   size_t draws,
+                                                   size_t seed)
 {
   if (is_stacked_name(variable))
     ilike::stop("active_subspace: give one variable (a vector), not several.");
-  RecipeValue model = recipe_from_R(model_R);
-  RecipeValue model_parameters = recipe_from_R(model_parameters_R);
   Parameters algorithm_parameters;
-  Parameters base = list_to_parameters(parameters_in);
+  Parameters base = parameters();
   RandomNumberGenerator rng;
   rng.seed(seed);
   Data the_data = get_data(model);
@@ -3991,7 +3967,10 @@ Rcpp::List do_evaluate_gradients_at_points(const Rcpp::List &model_R,
     points_out.row(m) = arma::vectorise(value).t();
     gradients.row(m) = arma::vectorise(gradient).t();
   }
-  return Rcpp::List::create(Rcpp::Named("points") = points_out, Rcpp::Named("gradients") = gradients);
+  RecipeValue result = RecipeValue::list();
+  result.push_back(std::move(points_out), "points");
+  result.push_back(std::move(gradients), "gradients");
+  return result;
 }
 
 // (FS3, dev/algorithms/state-space.md FS) forward_backward(): at each point
@@ -4000,18 +3979,16 @@ Rcpp::List do_evaluate_gradients_at_points(const Rcpp::List &model_R,
 // log-likelihood of the model's finite-state factor (forward(inner, …) or
 // ssm(inner, path = x) on a state with the values 1..K): factor_in, 1-based,
 // or 0 for the only such factor. The model's factors are made once.
-// [[Rcpp::export]]
-Rcpp::List do_forward_backward(const Rcpp::List &model_R,
-                               const Rcpp::List &model_parameters_R,
-                               const Rcpp::List &algorithm_parameter_list_R,
-                               const Rcpp::List &points,
-                               int factor_in,
-                               bool pairwise,
-                               size_t seed)
+void ilike::do_forward_backward(const RecipeValue &model,
+                                const RecipeValue &model_parameters,
+                                const Parameters &algorithm_parameters,
+                                size_t number_of_points,
+                                const std::function<Parameters(size_t)> &point,
+                                int factor_in,
+                                bool pairwise,
+                                size_t seed,
+                                const std::function<void(size_t, const FiniteStateSmoothing &)> &keep)
 {
-  RecipeValue model = recipe_from_R(model_R);
-  RecipeValue model_parameters = recipe_from_R(model_parameters_R);
-  Parameters algorithm_parameters = make_algorithm_parameters(algorithm_parameter_list_R);
   RandomNumberGenerator rng;
   rng.seed(seed);
   Data the_data = get_data(model);
@@ -4073,10 +4050,9 @@ Rcpp::List do_forward_backward(const Rcpp::List &model_R,
     if (ssm == NULL)
       ssm = dynamic_cast<const CompleteDataSSMFactor*>(exact->get_likelihood_factor(i));
   }
-  Rcpp::List results(points.size());
-  for (R_xlen_t m = 0; m < points.size(); ++m)
+  for (size_t m = 0; m < number_of_points; ++m)
   {
-    Parameters at = list_to_parameters(Rcpp::as<Rcpp::List>(points[m]));
+    Parameters at = point(m);
     if (m == 0)
       factors->setup(at);
     FiniteStateSmoothing out;
@@ -4084,43 +4060,21 @@ Rcpp::List do_forward_backward(const Rcpp::List &model_R,
       forward->smooth(at, pairwise, out);
     else
       ssm->smooth_finite_state(at, pairwise, out);
-    Rcpp::List one = Rcpp::List::create(Rcpp::Named("log_likelihood") = out.log_likelihood,
-                                        Rcpp::Named("filtering") = out.filtering,
-                                        Rcpp::Named("smoothing") = out.smoothing,
-                                        Rcpp::Named("viterbi") = Rcpp::NumericVector(out.viterbi.begin(), out.viterbi.end()));
-    if (pairwise)
-      one["pairwise"] = out.pairwise;
-    // (FS11) several state variables: the Viterbi path in each one's values
-    if (out.variables.size() > 1)
-    {
-      Rcpp::NumericMatrix values = Rcpp::wrap(out.viterbi_values);
-      Rcpp::colnames(values) = Rcpp::wrap(out.variables);
-      one["viterbi"] = values;
-      one["variables"] = Rcpp::wrap(out.variables);
-    }
-    results[m] = one;
+    keep(m, out); // (one at a time, so that all of them are never held twice)
   }
-  return results;
 }
 
-// (with attribute sign, 1 or -1, when a factor's estimate may be negative: the
-// value is then the log of the absolute value)
-// [[Rcpp::export]]
-Rcpp::NumericVector do_evaluate_log(const Rcpp::List &model_R,
-                       const Rcpp::List &model_parameters_R,
-                       const Rcpp::List &algorithm_parameter_list_R,
-                       const Rcpp::List &parameters_in,
-                       const Rcpp::IntegerVector &index_in,
-                       const std::string &results_name_in,
-                       size_t seed)
+// (sign: 1 or -1 when a factor's estimate may be negative: the value is then the
+// log of the absolute value; otherwise 0)
+double ilike::do_evaluate_log(const RecipeValue &model,
+                              const RecipeValue &model_parameters,
+                              const Parameters &algorithm_parameters,
+                              const Parameters &parameters,
+                              const std::vector<int> &index_in,
+                              const std::string &results_name_in,
+                              size_t seed,
+                              double &sign)
 {
-  RecipeValue model = recipe_from_R(model_R);
-  RecipeValue model_parameters = recipe_from_R(model_parameters_R);
-  Parameters algorithm_parameters = make_algorithm_parameters(algorithm_parameter_list_R);
-
-
-  Parameters parameters = list_to_parameters(parameters_in);
-
   RandomNumberGenerator rng;
   // (C283) the seed argument seeds the shared generator: estimators that
   // draw from it (e.g. normaliser = sav(...)) gave the same value for every seed
@@ -4205,11 +4159,10 @@ Rcpp::NumericVector do_evaluate_log(const Rcpp::List &model_R,
 
   }
 
-  Rcpp::NumericVector result(1);
-  result[0] = output;
+  sign = 0.0;
   if ((particle.factor_variables != NULL) && particle.factor_variables->may_be_negative())
-    result.attr("sign") = (particle.factor_variables->sign() < 0.0) ? -1.0 : 1.0;
-  return result;
+    sign = (particle.factor_variables->sign() < 0.0) ? -1.0 : 1.0;
+  return output;
 }
 
 // (GB2b, dev/algorithms/generalised-bayes.md) the loss of a scoring-rule
@@ -4218,18 +4171,16 @@ Rcpp::NumericVector do_evaluate_log(const Rcpp::List &model_R,
 // sum_k W_k P_{theta_k}, from points_per_particle simulations at each
 // particle. The factor is built from the model (its bandwidth from the
 // model's data); the test data are scored. Smaller is better.
-// [[Rcpp::export]]
-double do_predictive_score(const Rcpp::List &model_R,
-                           const Rcpp::List &model_parameters_R,
-                           const Rcpp::List &particles_in,
-                           const Rcpp::NumericVector &log_weights_in,
-                           int factor_in,
-                           size_t points_per_particle,
-                           const Rcpp::List &test_in,
-                           size_t seed)
+double ilike::do_predictive_score(const RecipeValue &model,
+                                  const RecipeValue &model_parameters,
+                                  size_t number_of_particles,
+                                  const std::function<Parameters(size_t)> &particle,
+                                  const arma::colvec &log_weights,
+                                  int factor_in,
+                                  size_t points_per_particle,
+                                  const std::function<Data()> &test,
+                                  size_t seed)
 {
-  RecipeValue model = recipe_from_R(model_R);
-  RecipeValue model_parameters = recipe_from_R(model_parameters_R);
   Parameters algorithm_parameters;
   RandomNumberGenerator rng;
   rng.seed(seed);
@@ -4259,26 +4210,22 @@ double do_predictive_score(const Rcpp::List &model_R,
     ilike::stop("predictive score: factor " + std::to_string(factor_in) + " is not a scoring rule (sbi(energy_score(…), …), "
                "kernel_score or mmd).");
   std::vector<Parameters> particles;
-  particles.reserve(particles_in.size());
-  for (R_xlen_t k = 0; k < particles_in.size(); ++k)
-    particles.push_back(list_to_parameters(Rcpp::as<Rcpp::List>(particles_in[k])));
-  arma::colvec log_weights = Rcpp::as<arma::colvec>(log_weights_in);
-  Data test = list_to_parameters(test_in);
-  return estimator->predictive_loss(particles, log_weights, points_per_particle, rng, test);
+  particles.reserve(number_of_particles);
+  for (size_t k = 0; k < number_of_particles; ++k)
+    particles.push_back(particle(k));
+  Data test_data = test();
+  return estimator->predictive_loss(particles, log_weights, points_per_particle, rng, test_data);
 }
 
 // (GB2c, dev/algorithms/generalised-bayes.md) the terms of a factor written
 // as model statements (number factor_in, from 1), each at parameters_in; an
 // empty vector for a factor that is not made of terms
-// [[Rcpp::export]]
-Rcpp::NumericVector do_evaluate_terms(const Rcpp::List &model_R,
-                                const Rcpp::List &model_parameters_R,
-                                const Rcpp::List &parameters_in,
-                                int factor_in,
-                                size_t seed)
+std::vector<double> ilike::do_evaluate_terms(const RecipeValue &model,
+                                             const RecipeValue &model_parameters,
+                                             const std::function<Parameters()> &given,
+                                             int factor_in,
+                                             size_t seed)
 {
-  RecipeValue model = recipe_from_R(model_R);
-  RecipeValue model_parameters = recipe_from_R(model_parameters_R);
   Parameters algorithm_parameters;
   RandomNumberGenerator rng;
   rng.seed(seed);
@@ -4313,40 +4260,34 @@ Rcpp::NumericVector do_evaluate_terms(const Rcpp::List &model_R,
     if (ExactLikelihoodEstimator* exact = dynamic_cast<ExactLikelihoodEstimator*>(estimator))
       if (const ProLogScoreFactor* pro = (exact->number_of_likelihood_factors() == 1) ? dynamic_cast<const ProLogScoreFactor*>(exact->get_likelihood_factor(0)) : NULL)
       {
-        Parameters parameters = list_to_parameters(parameters_in);
+        Parameters parameters = given();
         std::vector<double> values = pro->term_values(parameters);
-        return Rcpp::NumericVector(values.begin(), values.end());
+        return values;
       }
   if (plate == NULL)
-    return Rcpp::NumericVector(0);
-  Parameters parameters = list_to_parameters(parameters_in);
+    return std::vector<double>();
+  Parameters parameters = given();
   plate->setup(parameters);
   delete plate->initialise(); // (the plate's terms are built with its first output)
   std::vector<double> values = plate->term_values(parameters);
-  return Rcpp::NumericVector(values.begin(), values.end());
+  return values;
 }
 
 // (RL2) the model's data (with any data_override applied), as a named list of
 // matrices: continue_SMC appends the new rows to it
-// [[Rcpp::export]]
-Rcpp::List do_get_data(const Rcpp::List &model_R)
+Data ilike::do_get_data(const RecipeValue &model)
 {
-  RecipeValue model = recipe_from_R(model_R);
-  Data data = get_data(model);
-  Rcpp::List out;
-  for (const std::string &name : data.get_vector_variables())
-    out[name] = Rcpp::wrap(arma::mat(data[name]));
-  return out;
+  return get_data(model);
 }
 
 // (generalised-bayes.md RL3) n draws of row t (from 1) from a prequential
 // factor's forecast (factor_in, from 1), at each of the points in
 // parameters_in, given the model's data (with any data_override applied):
 // one n x d matrix per point. simulate_forecast() in R.
-// [[Rcpp::export]]
-Rcpp::List do_simulate_forecast(const Rcpp::List &model_R, int factor_in, const Rcpp::List &parameters_in, int t, int n, size_t seed)
+void ilike::do_simulate_forecast(const RecipeValue &model, int factor_in, size_t number_of_points,
+                                 const std::function<Parameters(size_t)> &point, int t, int n, size_t seed,
+                                 const std::function<void(size_t, const arma::mat &)> &keep)
 {
-  RecipeValue model = recipe_from_R(model_R);
   const RecipeValue &factors = model["factor"];
   RecipeValue factor = factors[factor_in - 1];
   if (!factor.contains("forecast_simulate"))
@@ -4356,10 +4297,9 @@ Rcpp::List do_simulate_forecast(const Rcpp::List &model_R, int factor_in, const 
   Data data = get_data(model);
   RandomNumberGenerator rng;
   rng.seed(seed);
-  Rcpp::List out(parameters_in.size());
-  for (R_xlen_t p = 0; p < parameters_in.size(); ++p)
+  for (size_t p = 0; p < number_of_points; ++p)
   {
-    Parameters parameters = list_to_parameters(Rcpp::as<Rcpp::List>(parameters_in[p]));
+    Parameters parameters = point(p);
     arma::mat draws;
     for (int i = 0; i < n; ++i)
     {
@@ -4371,19 +4311,15 @@ Rcpp::List do_simulate_forecast(const Rcpp::List &model_R, int factor_in, const 
         ilike::stop("simulate_forecast: the forecasts of row " + std::to_string(t) + " differ in size.");
       draws.row(i) = row;
     }
-    out[p] = Rcpp::wrap(draws);
+    keep(p, draws);
   }
-  return out;
 }
 
 // (C960) the generated functions held by factor factor_in (from 1, a plate
 // of model statements) and by a duplicate of it: for the test that a copy
 // keeps them all
-// [[Rcpp::export]]
-Rcpp::List do_plate_functions(const Rcpp::List &model_R, const Rcpp::List &model_parameters_R, int factor_in)
+RecipeValue ilike::do_plate_functions(const RecipeValue &model, const RecipeValue &model_parameters, int factor_in)
 {
-  RecipeValue model = recipe_from_R(model_R);
-  RecipeValue model_parameters = recipe_from_R(model_parameters_R);
   Parameters algorithm_parameters;
   RandomNumberGenerator rng;
   size_t seed = 1;
@@ -4412,8 +4348,9 @@ Rcpp::List do_plate_functions(const Rcpp::List &model_R, const Rcpp::List &model
     ilike::stop("plate functions: the factor is not made of model statements.");
   std::unique_ptr<LikelihoodEstimator> copy(plate->duplicate());
   PlateLikelihoodEstimator* copied = dynamic_cast<PlateLikelihoodEstimator*>(copy.get());
-  Rcpp::List out = Rcpp::List::create(Rcpp::Named("original") = plate->functions_set(),
-                                      Rcpp::Named("copy") = copied->functions_set());
+  RecipeValue out = RecipeValue::list();
+  out.push_back(plate->functions_set(), "original");
+  out.push_back(copied->functions_set(), "copy");
   for (LikelihoodEstimator* e : likelihood_estimators)
     delete e;
   return out;
@@ -4421,9 +4358,8 @@ Rcpp::List do_plate_functions(const Rcpp::List &model_R, const Rcpp::List &model
 
 // (GB7) a discrepancy between two data sets given as rows (for the tests,
 // and for checking a choice of method): kind wasserstein or mmd
-// [[Rcpp::export]]
-double do_discrepancy(const arma::mat &x, const arma::mat &y, const std::string &kind, double p, const std::string &method,
-                      const std::vector<int> &lags, double curve, double bandwidth)
+double ilike::do_discrepancy(const arma::mat &x, const arma::mat &y, const std::string &kind, double p, const std::string &method,
+                             const std::vector<int> &lags, double curve, double bandwidth)
 {
   DiscrepancySpec spec;
   spec.kind = kind;
@@ -4462,15 +4398,15 @@ static double audit_evaluate(LikelihoodEstimator *estimator,
 
 // Internal check of shared_point_weights (used by the parameter estimators'
 // fit from MoveOutputs, which R cannot reach): particle i's points are the
-// rows of points_per_particle[[i]] (variable "x"). Returns the points (one
+// rows of points_of(i) (variable "x"). Returns the points (one
 // per row) and their normalised log weights.
-// [[Rcpp::export]]
-Rcpp::List shared_point_weights_check(const Rcpp::List &points_per_particle,
-                                const arma::colvec &normalised_log_weights) {
+void ilike::shared_point_weights_check(size_t number_of_particles, const std::function<arma::mat(size_t)> &points_of,
+                                       const arma::colvec &normalised_log_weights, arma::mat &points_out,
+                                       arma::colvec &log_weights_out) {
 
-  std::vector< std::vector<Parameters> > points(points_per_particle.size());
+  std::vector< std::vector<Parameters> > points(number_of_particles);
   for (size_t i = 0; i < points.size(); ++i) {
-    arma::mat m = Rcpp::as<arma::mat>(points_per_particle[i]);
+    const arma::mat m = points_of(i);
     for (size_t r = 0; r < m.n_rows; ++r) {
       Parameters p;
       p["x"] = arma::colvec(m.row(r).t());
@@ -4478,11 +4414,8 @@ Rcpp::List shared_point_weights_check(const Rcpp::List &points_per_particle,
     }
   }
   std::vector<Parameters> all_points;
-  arma::colvec all_normalised_log_weights;
-  shared_point_weights(points, normalised_log_weights, all_points,
-                       all_normalised_log_weights);
-  return Rcpp::List::create(Rcpp::Named("points") = vector_of_parameters_to_mat("x", all_points),
-                      Rcpp::Named("log_weights") = all_normalised_log_weights);
+  shared_point_weights(points, normalised_log_weights, all_points, log_weights_out);
+  points_out = vector_of_parameters_to_mat("x", all_points);
 }
 
 // (C2300) copy_audit's subsample: all of the data
@@ -4497,17 +4430,10 @@ public:
 };
 }
 
-// [[Rcpp::export]]
-Rcpp::List copy_audit(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
-                const Rcpp::List &algorithm_parameter_list_R,
-                const Rcpp::List &mcmc_termination_method_R,
-                const Rcpp::List &mcmc_weights_method_R, size_t seed_value) {
-  RecipeValue model = recipe_from_R(model_R);
-  RecipeValue parameters = recipe_from_R(parameters_R);
-  Parameters algorithm_parameters = make_algorithm_parameters(algorithm_parameter_list_R);
-  RecipeValue mcmc_termination_method = recipe_from_R(mcmc_termination_method_R);
-  RecipeValue mcmc_weights_method = recipe_from_R(mcmc_weights_method_R);
-
+RecipeValue ilike::copy_audit(const RecipeValue &model, const RecipeValue &parameters,
+                              const Parameters &algorithm_parameters,
+                              const RecipeValue &mcmc_termination_method,
+                              const RecipeValue &mcmc_weights_method, size_t seed_value) {
   RandomNumberGenerator rng;
   size_t seed = seed_value;
   Data the_data = get_data(model);
@@ -4547,9 +4473,9 @@ Rcpp::List copy_audit(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   }
 
   std::vector<std::string> messages;
-  Rcpp::NumericVector original(likelihood_estimators.size(), NA_REAL);
-  Rcpp::NumericVector copy(likelihood_estimators.size(), NA_REAL);
-  Rcpp::NumericVector original_again(likelihood_estimators.size(), NA_REAL);
+  std::vector<double> original(likelihood_estimators.size(), missing_number());
+  std::vector<double> copy(likelihood_estimators.size(), missing_number());
+  std::vector<double> original_again(likelihood_estimators.size(), missing_number());
   for (size_t i = 0; i < likelihood_estimators.size(); ++i) {
     std::string message = "";
     try {
@@ -4569,7 +4495,7 @@ Rcpp::List copy_audit(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
 
   // one MCMC move by the move and by its copy
   std::string mcmc_message = "";
-  Rcpp::NumericVector mcmc_values(3, NA_REAL);
+  std::vector<double> mcmc_values(3, missing_number());
   arma::mat subsample_chains;
   std::string subsample_message = "";
   VectorFactors *factors = new VectorFactors(likelihood_estimators);
@@ -4635,13 +4561,16 @@ Rcpp::List copy_audit(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
   if (full_index != NULL)
     delete full_index;
 
-  return Rcpp::List::create(Rcpp::Named("original") = original, Rcpp::Named("copy") = copy,
-                      Rcpp::Named("original_again") = original_again,
-                      Rcpp::Named("messages") = messages,
-                      Rcpp::Named("mcmc") = mcmc_values,
-                      Rcpp::Named("mcmc_message") = mcmc_message,
-                      Rcpp::Named("subsample_chains") = subsample_chains,
-                      Rcpp::Named("subsample_message") = subsample_message);
+  RecipeValue result = RecipeValue::list();
+  result.push_back(original, "original");
+  result.push_back(copy, "copy");
+  result.push_back(original_again, "original_again");
+  result.push_back(messages, "messages");
+  result.push_back(mcmc_values, "mcmc");
+  result.push_back(mcmc_message, "mcmc_message");
+  result.push_back(subsample_chains, "subsample_chains");
+  result.push_back(subsample_message, "subsample_message");
+  return result;
 }
 
 // Draws from the simulator of an unnormalised distribution (dev/plan.md
@@ -4657,12 +4586,11 @@ typedef Parameters (*UnnormalisedExactPtr)(RandomNumberGenerator &rng, const Par
 // with the score's matrix V and k neighbours; then, at parameters, reps
 // estimates of log Z(root)/Z(theta) with fresh draws at the points (fresh)
 // or with the cache's, and the path's score and number of hops.
-// [[Rcpp::export]]
-Rcpp::List do_path_estimate_check(const Rcpp::List &model_R, const std::string &variable, const Rcpp::List &parameters_in,
-                                  const arma::mat &points, const arma::rowvec &root, const arma::mat &V, size_t neighbours,
-                                  size_t reps, bool fresh, size_t seed)
+RecipeValue ilike::do_path_estimate_check(const RecipeValue &model, const std::string &variable,
+                                          const std::function<Parameters()> &parameters, const arma::mat &points,
+                                          const arma::rowvec &root, const arma::mat &V, size_t neighbours,
+                                          size_t reps, bool fresh, size_t seed)
 {
-  RecipeValue model = recipe_from_R(model_R);
   RecipeValue factors = model["factor"];
   int found = -1;
   for (size_t i = 0; i < factors.size(); ++i)
@@ -4683,32 +4611,33 @@ Rcpp::List do_path_estimate_check(const Rcpp::List &model_R, const std::string &
                                             entry.contains("sweep") ? entry["sweep"].function_pointer<UnnormalisedSweepFunctionPtr>() : NULL,
                                             size_t(entry["sweeps"].as_double()), 1, normaliser, at, false);
   estimator.set_path(neighbours, 1);
-  Parameters base = list_to_parameters(parameters_in);
+  Parameters base = parameters();
   estimator.set_path_cache(points, root, V, base);
   estimator.set_path_fresh(fresh);
   size_t hops = 0;
   double score = estimator.path_score(base, hops);
-  Rcpp::NumericVector estimates(reps);
+  std::vector<double> estimates(reps);
   for (size_t r = 0; r < reps; ++r)
   {
     if (fresh)
       estimator.set_path_fresh(true); // (new draws at the points for each estimate)
     estimates[r] = estimator.path_estimate_for_test(base);
   }
-  return Rcpp::List::create(Rcpp::Named("log_estimates") = estimates, Rcpp::Named("score") = score,
-                            Rcpp::Named("hops") = int(hops));
+  RecipeValue result = RecipeValue::list();
+  result.push_back(std::move(estimates), "log_estimates");
+  result.push_back(score, "score");
+  result.push_back(int(hops), "hops");
+  return result;
 }
 
-// [[Rcpp::export]]
-arma::mat do_simulate_unnormalised(const Rcpp::List &model_R,
-                                   const std::string &variable,
-                                   const Rcpp::List &parameters_in,
-                                   size_t draws,
-                                   const std::string &method,
-                                   size_t sweeps,
-                                   size_t seed)
+arma::mat ilike::do_simulate_unnormalised(const RecipeValue &model,
+                                          const std::string &variable,
+                                          const std::function<Parameters()> &parameters,
+                                          size_t draws,
+                                          const std::string &method,
+                                          size_t sweeps,
+                                          size_t seed)
 {
-  RecipeValue model = recipe_from_R(model_R);
   if (!model.contains("unnormalised"))
     ilike::stop("The recipe has no unnormalised distribution.");
   const RecipeValue &entries = model["unnormalised"];
@@ -4720,7 +4649,7 @@ arma::mat do_simulate_unnormalised(const Rcpp::List &model_R,
     ilike::stop("The recipe has no unnormalised distribution for " + variable + ".");
   const RecipeValue &entry = entries[size_t(found)];
   Data the_data = get_data(model);
-  Parameters start = list_to_parameters(parameters_in);
+  Parameters start = parameters();
   RandomNumberGenerator rng;
   rng.seed(seed);
   arma::mat output;
@@ -4747,16 +4676,6 @@ arma::mat do_simulate_unnormalised(const Rcpp::List &model_R,
     output.row(d) = arma::vectorise(x).t();
   }
   return output;
-}
-
-// (O4, C551) the factors a move uses, numbered from 1, from the function its
-// recipe entry holds (*_factor_index): for maximise(), which reports the
-// objective and the Hessian of the moves' factors
-// [[Rcpp::export]]
-Rcpp::NumericVector do_recipe_factor_index(const Rcpp::List &holder)
-{
-  RecipeValue value = recipe_from_R(holder);
-  return (value["index"]).function_pointer<NumericVectorPtr>()();
 }
 
 // (C552) the factor that is 0 everywhere: Laplace() draws with equal weights
@@ -4787,15 +4706,14 @@ struct LaplaceProblem
   bool allow_differences = false; // (C557)
   std::string who_name;
 
-  LaplaceProblem(const Rcpp::List &model_R, const Rcpp::List &model_parameters_R, const Rcpp::List &algorithm_parameter_list_R,
-                 const Rcpp::List &initial_R, const std::vector<std::string> &variables_in, const std::string &transform_source,
+  LaplaceProblem(const RecipeValue &model_in, const RecipeValue &model_parameters_in,
+                 const std::function<Parameters()> &algorithm_parameters_in,
+                 const std::function<Parameters()> &initial_in, const std::vector<std::string> &variables_in, const std::string &transform_source,
                  size_t seed_in, const std::string &who, bool allow_differences_in = false)
-  : variables(variables_in), allow_differences(allow_differences_in), who_name(who)
+  : model(model_in), model_parameters(model_parameters_in), variables(variables_in), allow_differences(allow_differences_in), who_name(who)
   {
-    this->model = recipe_from_R(model_R);
-    this->model_parameters = recipe_from_R(model_parameters_R);
-    this->algorithm_parameters = make_algorithm_parameters(algorithm_parameter_list_R);
-    this->initial = list_to_parameters(initial_R);
+    this->algorithm_parameters = algorithm_parameters_in();
+    this->initial = initial_in();
     this->seed = seed_in;
     this->rng.seed(seed_in);
     this->the_data = get_data(this->model);
@@ -4923,20 +4841,20 @@ struct LaplaceProblem
 // (L, C552, dev/algorithms/optimisation.md) Laplace(): the Laplace
 // approximation of the posterior over `variables`, on the scale of the
 // recipe's automatic transform (use_transform; the mode then includes
-// log|dx/dz|), from the point initial_R; then draws from it through the
+// log|dx/dz|), from the point initial; then draws from it through the
 // importance sampler (correct: weights pi/q; otherwise equal weights), written
 // to results_name. Random factors are refused.
-// [[Rcpp::export]]
-Rcpp::List do_laplace(const Rcpp::List &model_R, const Rcpp::List &model_parameters_R,
-                      const Rcpp::List &algorithm_parameter_list_R, const Rcpp::List &initial_R,
-                      const std::vector<std::string> &variables, const std::string &transform_source,
-                      double tolerance, size_t max_iterations, size_t draws, bool correct,
-                      bool parallel_in, size_t grain_size_in, const std::string &results_name_in, size_t seed,
-                      const std::string &derivatives)
+RecipeValue ilike::do_laplace(const RecipeValue &model_in, const RecipeValue &model_parameters_in,
+                              const std::function<Parameters()> &algorithm_parameters_in,
+                              const std::function<Parameters()> &initial_in,
+                              const std::vector<std::string> &variables, const std::string &transform_source,
+                              double tolerance, size_t max_iterations, size_t draws, bool correct,
+                              bool parallel_in, size_t grain_size_in, const std::string &results_name_in, size_t seed,
+                              const std::string &derivatives)
 {
   if ((derivatives != "exact") && (derivatives != "differences"))
     ilike::stop("Laplace: derivatives is \"exact\" or \"differences\".");
-  LaplaceProblem problem(model_R, model_parameters_R, algorithm_parameter_list_R, initial_R, variables, transform_source, seed, "Laplace",
+  LaplaceProblem problem(model_in, model_parameters_in, algorithm_parameters_in, initial_in, variables, transform_source, seed, "Laplace",
                          derivatives == "differences");
   RandomNumberGenerator &rng = problem.rng;
   const RecipeValue &model = problem.model;
@@ -4969,9 +4887,9 @@ Rcpp::List do_laplace(const Rcpp::List &model_R, const Rcpp::List &model_paramet
 
   // the mode on the model's scale, as a list
   Parameters mode_x = x_parameters(z_parameters(laplace.mode));
-  Rcpp::List mode;
+  RecipeValue mode = RecipeValue::list();
   for (const std::string &variable : variables)
-    mode[variable] = Rcpp::wrap(mode_x[variable]);
+    mode.set(variable, mode_x[variable]);
 
   // the covariance on the model's scale by the delta method: J Sigma J', J = dx/dz
   // at the mode (by central differences of x(z))
@@ -4990,18 +4908,19 @@ Rcpp::List do_laplace(const Rcpp::List &model_R, const Rcpp::List &model_paramet
     }
     covariance_x = J*laplace.covariance*J.t();
   }
-  Rcpp::List result = Rcpp::List::create(Rcpp::Named("mode") = mode,
-                                         Rcpp::Named("mode_transformed") = Rcpp::wrap(arma::vec(laplace.mode)),
-                                         Rcpp::Named("covariance_transformed") = Rcpp::wrap(laplace.covariance),
-                                         Rcpp::Named("covariance") = Rcpp::wrap(covariance_x),
-                                         Rcpp::Named("log_evidence") = laplace.log_evidence,
-                                         Rcpp::Named("log_target") = laplace.log_target,
-                                         Rcpp::Named("iterations") = double(laplace.iterations),
-                                         Rcpp::Named("gradient_norm") = laplace.gradient_norm,
-                                         Rcpp::Named("converged") = laplace.converged,
-                                         Rcpp::Named("hessian_by_differences") = laplace.hessian_by_differences,
-                                         Rcpp::Named("search") = std::string(laplace.search_by_lbfgs ? "lbfgs" : "newton"),
-                                         Rcpp::Named("transformed") = (transform != NULL));
+  RecipeValue result = RecipeValue::list();
+  result.push_back(mode, "mode");
+  result.push_back(arma::mat(laplace.mode), "mode_transformed"); // (one column)
+  result.push_back(laplace.covariance, "covariance_transformed");
+  result.push_back(std::move(covariance_x), "covariance");
+  result.push_back(laplace.log_evidence, "log_evidence");
+  result.push_back(laplace.log_target, "log_target");
+  result.push_back(double(laplace.iterations), "iterations");
+  result.push_back(laplace.gradient_norm, "gradient_norm");
+  result.push_back(laplace.converged, "converged");
+  result.push_back(laplace.hessian_by_differences, "hessian_by_differences");
+  result.push_back(laplace.search_by_lbfgs ? "lbfgs" : "newton", "search");
+  result.push_back(transform != NULL, "transformed");
   if (draws == 0)
     return result;
 
@@ -5039,7 +4958,7 @@ Rcpp::List do_laplace(const Rcpp::List &model_R, const Rcpp::List &model_paramet
   warn_if_nan_weights();
   if (strcmp(results_name_in.c_str(), "") != 0)
     output->write(results_name_in.c_str());
-  result["importance_log_evidence"] = result_to_R(evidence_result(output));
+  result.push_back(evidence_result(output), "importance_log_evidence");
   return result;
 }
 
@@ -5048,18 +4967,20 @@ Rcpp::List do_laplace(const Rcpp::List &model_R, const Rcpp::List &model_paramet
 // target on that scale (with log|dx/dz|), the point on the model's scale, and
 // from the factor that integrates by Laplace (integrate x with laplace(…)) the
 // latent field's mode and the Gaussian's covariance there.
-// [[Rcpp::export]]
-Rcpp::List do_inla_points(const Rcpp::List &model_R, const Rcpp::List &model_parameters_R,
-                          const Rcpp::List &algorithm_parameter_list_R, const Rcpp::List &initial_R,
-                          const std::vector<std::string> &variables, const std::string &transform_source,
-                          const arma::mat &points_z, size_t seed, const std::vector<int> &draws_per_point,
-                          const std::vector<int> &simplified_elements, bool simplified_required, int check_draws,
-                          const std::string &check_method, int check_moves, double check_rho, double simplified_cutoff)
+RecipeValue ilike::do_inla_points(const RecipeValue &model, const RecipeValue &model_parameters,
+                                  const std::function<Parameters()> &algorithm_parameters,
+                                  const std::function<Parameters()> &initial,
+                                  const std::vector<std::string> &variables, const std::string &transform_source,
+                                  const arma::mat &points_z, size_t seed, const std::vector<int> &draws_per_point,
+                                  const std::vector<int> &simplified_elements, bool simplified_required, int check_draws,
+                                  const std::string &check_method, int check_moves, double check_rho,
+                                  double simplified_cutoff,
+                                  const std::function<void(size_t, const arma::mat &)> &keep_draws)
 {
   if (!(simplified_cutoff >= 0.0) || !(simplified_cutoff < 1.0))
     ilike::stop("INLA: simplified_cutoff is a correlation in [0, 1).");
   size_t simplified_passes = 0;
-  LaplaceProblem problem(model_R, model_parameters_R, algorithm_parameter_list_R, initial_R, variables, transform_source, seed, "INLA");
+  LaplaceProblem problem(model, model_parameters, algorithm_parameters, initial, variables, transform_source, seed, "INLA");
   // (A) check_method = "importance" (C563) or "annealed" (tempered SMC with pCN moves)
   if ((check_method != "importance") && (check_method != "annealed"))
     ilike::stop("INLA: check_method is \"importance\" or \"annealed\".");
@@ -5073,7 +4994,6 @@ Rcpp::List do_inla_points(const Rcpp::List &model_R, const Rcpp::List &model_par
   arma::colvec log_target(K);
   arma::mat theta;
   std::vector<arma::colvec> modes(K);
-  Rcpp::List latent_draws(K);
   std::string latent;
   std::vector<std::string> latent_labels_variables; // (B2)
   std::vector<int> latent_labels_elements;
@@ -5194,7 +5114,7 @@ Rcpp::List do_inla_points(const Rcpp::List &model_R, const Rcpp::List &model_par
         arma::mat drawn(count, modes[k].n_elem);
         for (int d = 0; d < count; ++d)
           drawn.row(d) = arma::vectorise(found->draw(problem.rng)).t();
-        latent_draws[k] = Rcpp::wrap(drawn);
+        keep_draws(k, drawn);
       }
     }
   }
@@ -5214,31 +5134,33 @@ Rcpp::List do_inla_points(const Rcpp::List &model_R, const Rcpp::List &model_par
         latent_variances.zeros(K, variances[k].n_elem);
       latent_variances.row(k) = variances[k].t();
     }
-  return Rcpp::List::create(Rcpp::Named("log_target") = Rcpp::wrap(arma::vec(log_target)),
-                            Rcpp::Named("latent_variances") = Rcpp::wrap(latent_variances),
-                            Rcpp::Named("theta") = Rcpp::wrap(theta),
-                            Rcpp::Named("latent") = latent,
-                            Rcpp::Named("latent_variables") = Rcpp::wrap(latent_labels_variables),
-                            Rcpp::Named("latent_elements") = Rcpp::wrap(latent_labels_elements),
-                            Rcpp::Named("latent_modes") = Rcpp::wrap(latent_modes),
-                            Rcpp::Named("latent_draws") = latent_draws,
-                            Rcpp::Named("latent_shifts") = Rcpp::wrap(shifts),
-                            Rcpp::Named("latent_skewnesses") = Rcpp::wrap(skewnesses),
-                            Rcpp::Named("simplified_note") = simplified_note,
-                            Rcpp::Named("simplified_passes") = double(simplified_passes),
-                            Rcpp::Named("check_log_weights") = Rcpp::wrap(check_log_weights),
-                            Rcpp::Named("check_laplace") = Rcpp::wrap(check_laplace),
-                            Rcpp::Named("check_means") = Rcpp::wrap(check_means),
-                            Rcpp::Named("check_seconds") = Rcpp::wrap(check_seconds),
-                            Rcpp::Named("check_steps") = Rcpp::wrap(check_steps),
-                            Rcpp::Named("check_ess") = Rcpp::wrap(check_ess));
+  // (each name kept in its place: the draws were given to keep_draws)
+  RecipeValue result = RecipeValue::list();
+  result.push_back(arma::mat(log_target), "log_target"); // (one column, as the other vectors here)
+  result.push_back(std::move(latent_variances), "latent_variances");
+  result.push_back(std::move(theta), "theta");
+  result.push_back(latent, "latent");
+  result.push_back(latent_labels_variables, "latent_variables");
+  result.push_back(std::move(latent_labels_elements), "latent_elements");
+  result.push_back(std::move(latent_modes), "latent_modes");
+  result.push_back(RecipeValue(), "latent_draws");
+  result.push_back(std::move(shifts), "latent_shifts");
+  result.push_back(std::move(skewnesses), "latent_skewnesses");
+  result.push_back(simplified_note, "simplified_note");
+  result.push_back(double(simplified_passes), "simplified_passes");
+  result.push_back(std::move(check_log_weights), "check_log_weights");
+  result.push_back(arma::mat(check_laplace), "check_laplace");
+  result.push_back(std::move(check_means), "check_means");
+  result.push_back(std::move(check_seconds), "check_seconds");
+  result.push_back(arma::mat(check_steps), "check_steps");
+  result.push_back(arma::mat(check_ess), "check_ess");
+  return result;
 }
 
 
 // (C559) for the tests: the diagonal of (P + U U')^-1 conditioned on A z = 0
 // by selected inversion, P given dense (internal, not exported)
-// [[Rcpp::export]]
-arma::colvec do_selected_variances(const arma::mat &P, const arma::mat &U, const arma::mat &A)
+arma::colvec ilike::do_selected_variances(const arma::mat &P, const arma::mat &U, const arma::mat &A)
 {
   Eigen::SparseMatrix<double> sparse(P.n_rows, P.n_cols);
   std::vector<Eigen::Triplet<double>> triplets;
@@ -5251,12 +5173,4 @@ arma::colvec do_selected_variances(const arma::mat &P, const arma::mat &U, const
   if (llt.info() != Eigen::Success)
     ilike::stop("do_selected_variances: P is not positive definite.");
   return selected_variances(llt, U, A);
-}
-
-// (unbiased-mcmc.md UM-26) the optimal transport plan, for the tests (not
-// exported: ilike:::ilike_transport_plan)
-// [[Rcpp::export]]
-arma::mat ilike_transport_plan(const arma::colvec &mu, const arma::colvec &nu, const arma::mat &D)
-{
-  return ilike::transport_plan(mu, nu, D);
 }

@@ -79,10 +79,10 @@ public:
   static RecipeValue list();
   static RecipeValue list(std::initializer_list<RecipeValue> values);
   static RecipeValue other(const std::string &description);
-  static RecipeValue logicals(const std::vector<int> &values);
-  static RecipeValue integers(const std::vector<int> &values);
+  static RecipeValue logicals(std::vector<int> values);
+  static RecipeValue integers(std::vector<int> values);
 
-  void push_back(const RecipeValue &value, const std::string &name = "");
+  void push_back(RecipeValue value, std::string name = "");
 
   Kind kind() const;
   std::string kind_name() const;
@@ -118,6 +118,7 @@ public:
   void track_lookups();
   bool was_looked_up(const std::string &name) const;
   std::vector<std::string> names() const;
+  const std::string &name_of(size_t index) const; // (one of them, without copying it)
 
   // conversions (with R's rules: the first element of a vector; a vector as
   // a one-column matrix; integers and logicals as reals)
@@ -134,10 +135,11 @@ public:
   std::vector<size_t> as_size_ts() const;
   std::vector<std::string> as_strings() const;
   const FunctionReference &as_function() const;
-  // what a matrix, a vector of reals, or one of whole numbers or logicals holds, without copying it
+  // what a matrix, a vector of reals, one of whole numbers or logicals, or one of strings holds, without copying it
   const arma::mat &matrix() const;
   const std::vector<double> &reals() const;
   const std::vector<int> &ints() const;
+  const std::vector<std::string> &strings() const;
 
   operator double() const { return this->as_double(); }
   operator bool() const { return this->as_bool(); }
@@ -188,7 +190,9 @@ private:
 
   explicit RecipeValue(std::shared_ptr<Node> node_in);
   Node &writable();
-  void require(bool condition, const std::string &wanted) const;
+  // (the text is made only for an error: every lookup asks)
+  void require(bool condition, const char *wanted) const;
+  [[noreturn]] void refuse(const std::string &wanted) const;
   void write_json(std::string &out) const;
 
 };

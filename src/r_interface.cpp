@@ -2,17 +2,18 @@
 // the engine's, calls the engine's function of the same name (core_functions.h)
 // or one of its own headers, and turns what comes back into R's: nothing else
 // is done here, so that another language needs only this file written again.
-// (The functions that evaluate, check or fit are still in algorithm_interface.cpp.)
 
 #include <RcppArmadillo.h>
 #include "builtin_registry.h"
 #include "core_functions.h"
+#include "finite_state_recursions.h"
 #include "gaussian_mcmc_adaptor.h"
 #include "ilike_language.h"
 #include "ilike_spectral.h"
 #include "pareto_smoothing.h"
 #include "recipe_from_r.h"
 #include "smc_mcmc_move.h"
+#include "transport_plan.h"
 #include "utils.h"
 #include <map>
 #include <memory>
@@ -22,6 +23,7 @@ using ilike::recipe_to_R;
 using ilike::RecipeValue;
 using ilike::result_to_R;
 using ilike::table_to_R;
+using ilike::value_from_R;
 
 // ---- before a run
 
@@ -427,6 +429,258 @@ double do_particle_filter_with_policy(const Rcpp::List &model_R, const Rcpp::Lis
       }, seed);
 }
 
+// ---- evaluations at given values, the data, and draws (algorithm_interface.cpp). Values
+// that were converted only in some calls, or late in one, are given by functions, so that
+// one of the wrong type is refused where it always was. The recipe is converted by
+// value_from_R: only a run checks that each line of its algorithm section was read, and
+// recipe_from_R's preparation for that calls R, which a short evaluation would feel.
+
+// The point with this number (from 0) of a list of points, each a list of named values.
+static std::function<Parameters(size_t)> point_of(const Rcpp::List &points)
+{
+  return [&points](size_t i) { return ilike::list_to_parameters(Rcpp::as<Rcpp::List>(points[i])); };
+}
+
+static std::function<Parameters()> values_of(const Rcpp::List &values)
+{
+  return [&values]() { return ilike::list_to_parameters(values); };
+}
+
+// [[Rcpp::export]]
+arma::mat do_evaluate_gradient_log(const Rcpp::List &model_R,
+                                   const Rcpp::List &model_parameters_R,
+                                   const Rcpp::List &parameters_in,
+                                   const std::string &variable,
+                                   const Rcpp::IntegerVector &index_in,
+                                   size_t seed)
+{
+  const RecipeValue model = value_from_R(model_R);
+  const RecipeValue model_parameters = value_from_R(model_parameters_R);
+  const Parameters parameters = ilike::list_to_parameters(parameters_in);
+  return ilike::do_evaluate_gradient_log(model, model_parameters, parameters, variable,
+                                         Rcpp::as<std::vector<int>>(index_in), seed);
+}
+
+// [[Rcpp::export]]
+arma::mat do_gradients_at_stored_points(const Rcpp::List &model_R,
+                                          const Rcpp::List &model_parameters_R,
+                                          const Rcpp::List &points,
+                                          const std::vector<std::string> &variables,
+                                          size_t seed)
+{
+  const RecipeValue model = value_from_R(model_R);
+  const RecipeValue model_parameters = value_from_R(model_parameters_R);
+  return ilike::do_gradients_at_stored_points(model, model_parameters, points.size(), point_of(points), variables, seed);
+}
+
+// [[Rcpp::export]]
+arma::mat do_evaluate_hessian_log(const Rcpp::List &model_R,
+                                  const Rcpp::List &model_parameters_R,
+                                  const Rcpp::List &parameters_in,
+                                  const std::vector<std::string> &variables,
+                                  const Rcpp::IntegerVector &index_in,
+                                  size_t seed)
+{
+  const RecipeValue model = value_from_R(model_R);
+  const RecipeValue model_parameters = value_from_R(model_parameters_R);
+  const Parameters parameters = ilike::list_to_parameters(parameters_in);
+  return ilike::do_evaluate_hessian_log(model, model_parameters, parameters, variables,
+                                        Rcpp::as<std::vector<int>>(index_in), seed);
+}
+
+// [[Rcpp::export]]
+Rcpp::List do_evaluate_gradients_at_points(const Rcpp::List &model_R,
+                                           const Rcpp::List &model_parameters_R,
+                                           const Rcpp::List &parameters_in,
+                                           const arma::mat &points,
+                                           const std::string &variable,
+                                           const Rcpp::IntegerVector &index_in,
+                                           size_t draws,
+                                           size_t seed)
+{
+  const RecipeValue model = value_from_R(model_R);
+  const RecipeValue model_parameters = value_from_R(model_parameters_R);
+  return recipe_to_R(ilike::do_evaluate_gradients_at_points(
+      model, model_parameters, values_of(parameters_in), points, variable, Rcpp::as<std::vector<int>>(index_in),
+      draws, seed));
+}
+
+// (each point's result is made into R's as soon as it is there: a long series has
+// large ones)
+// [[Rcpp::export]]
+Rcpp::List do_forward_backward(const Rcpp::List &model_R,
+                               const Rcpp::List &model_parameters_R,
+                               const Rcpp::List &algorithm_parameter_list_R,
+                               const Rcpp::List &points,
+                               int factor_in,
+                               bool pairwise,
+                               size_t seed)
+{
+  const RecipeValue model = value_from_R(model_R);
+  const RecipeValue model_parameters = value_from_R(model_parameters_R);
+  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
+  Rcpp::List results(points.size());
+  ilike::do_forward_backward(
+      model, model_parameters, algorithm_parameters, points.size(), point_of(points), factor_in, pairwise, seed,
+      [&](size_t m, const ilike::FiniteStateSmoothing &out) {
+        Rcpp::List one = Rcpp::List::create(Rcpp::Named("log_likelihood") = out.log_likelihood,
+                                            Rcpp::Named("filtering") = out.filtering,
+                                            Rcpp::Named("smoothing") = out.smoothing,
+                                            Rcpp::Named("viterbi") = Rcpp::NumericVector(out.viterbi.begin(), out.viterbi.end()));
+        if (pairwise)
+          one["pairwise"] = out.pairwise;
+        // several state variables: the Viterbi path in each one's values
+        if (out.variables.size() > 1)
+        {
+          Rcpp::NumericMatrix values = Rcpp::wrap(out.viterbi_values);
+          Rcpp::colnames(values) = Rcpp::wrap(out.variables);
+          one["viterbi"] = values;
+          one["variables"] = Rcpp::wrap(out.variables);
+        }
+        results[m] = one;
+      });
+  return results;
+}
+
+// (with attribute sign, 1 or -1, when a factor's estimate may be negative: the
+// value is then the log of the absolute value)
+// [[Rcpp::export]]
+Rcpp::NumericVector do_evaluate_log(const Rcpp::List &model_R,
+                       const Rcpp::List &model_parameters_R,
+                       const Rcpp::List &algorithm_parameter_list_R,
+                       const Rcpp::List &parameters_in,
+                       const Rcpp::IntegerVector &index_in,
+                       const std::string &results_name_in,
+                       size_t seed)
+{
+  const RecipeValue model = value_from_R(model_R);
+  const RecipeValue model_parameters = value_from_R(model_parameters_R);
+  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
+  const Parameters parameters = ilike::list_to_parameters(parameters_in);
+  double sign = 0.0;
+  Rcpp::NumericVector result(1);
+  result[0] = ilike::do_evaluate_log(model, model_parameters, algorithm_parameters, parameters,
+                                     Rcpp::as<std::vector<int>>(index_in), results_name_in, seed, sign);
+  if (sign != 0.0)
+    result.attr("sign") = sign;
+  return result;
+}
+
+// [[Rcpp::export]]
+double do_predictive_score(const Rcpp::List &model_R,
+                           const Rcpp::List &model_parameters_R,
+                           const Rcpp::List &particles_in,
+                           const Rcpp::NumericVector &log_weights_in,
+                           int factor_in,
+                           size_t points_per_particle,
+                           const Rcpp::List &test_in,
+                           size_t seed)
+{
+  const RecipeValue model = value_from_R(model_R);
+  const RecipeValue model_parameters = value_from_R(model_parameters_R);
+  const arma::colvec log_weights = Rcpp::as<arma::colvec>(log_weights_in);
+  return ilike::do_predictive_score(model, model_parameters, particles_in.size(), point_of(particles_in), log_weights,
+                                    factor_in, points_per_particle, values_of(test_in), seed);
+}
+
+// [[Rcpp::export]]
+Rcpp::NumericVector do_evaluate_terms(const Rcpp::List &model_R,
+                                const Rcpp::List &model_parameters_R,
+                                const Rcpp::List &parameters_in,
+                                int factor_in,
+                                size_t seed)
+{
+  const RecipeValue model = value_from_R(model_R);
+  const RecipeValue model_parameters = value_from_R(model_parameters_R);
+  return Rcpp::wrap(ilike::do_evaluate_terms(model, model_parameters, values_of(parameters_in), factor_in, seed));
+}
+
+// The model's data, as a named list of matrices.
+// [[Rcpp::export]]
+Rcpp::List do_get_data(const Rcpp::List &model_R)
+{
+  const Data data = ilike::do_get_data(value_from_R(model_R));
+  Rcpp::List out;
+  for (const std::string &name : data.get_vector_variables())
+    out[name] = Rcpp::wrap(data[name]);
+  return out;
+}
+
+// [[Rcpp::export]]
+Rcpp::List do_simulate_forecast(const Rcpp::List &model_R, int factor_in, const Rcpp::List &parameters_in, int t, int n, size_t seed)
+{
+  const RecipeValue model = value_from_R(model_R);
+  Rcpp::List out(parameters_in.size());
+  ilike::do_simulate_forecast(model, factor_in, parameters_in.size(), point_of(parameters_in), t, n, seed,
+                              [&](size_t p, const arma::mat &draws) { out[p] = Rcpp::wrap(draws); });
+  return out;
+}
+
+// [[Rcpp::export]]
+arma::mat do_simulate_unnormalised(const Rcpp::List &model_R,
+                                   const std::string &variable,
+                                   const Rcpp::List &parameters_in,
+                                   size_t draws,
+                                   const std::string &method,
+                                   size_t sweeps,
+                                   size_t seed)
+{
+  return ilike::do_simulate_unnormalised(value_from_R(model_R), variable, values_of(parameters_in), draws, method,
+                                         sweeps, seed);
+}
+
+// The factors a move uses, numbered from 1, from the function that its recipe entry holds
+// (*_factor_index), for maximise(). A model compiled in R gives R's own vector, which is
+// passed on (the engine's way to the same numbers: recipe_function_numbers).
+// [[Rcpp::export]]
+Rcpp::NumericVector do_recipe_factor_index(const Rcpp::List &holder)
+{
+  const RecipeValue value = value_from_R(holder);
+  return value["index"].function_pointer<ilike::NumericVectorPtr>()();
+}
+
+// ---- Laplace and INLA (algorithm_interface.cpp)
+
+// [[Rcpp::export]]
+Rcpp::List do_laplace(const Rcpp::List &model_R, const Rcpp::List &model_parameters_R,
+                      const Rcpp::List &algorithm_parameter_list_R, const Rcpp::List &initial_R,
+                      const std::vector<std::string> &variables, const std::string &transform_source,
+                      double tolerance, size_t max_iterations, size_t draws, bool correct,
+                      bool parallel_in, size_t grain_size_in, const std::string &results_name_in, size_t seed,
+                      const std::string &derivatives)
+{
+  const RecipeValue model = value_from_R(model_R);
+  const RecipeValue model_parameters = value_from_R(model_parameters_R);
+  const RecipeValue result = ilike::do_laplace(
+      model, model_parameters, values_of(algorithm_parameter_list_R), values_of(initial_R), variables,
+      transform_source, tolerance, max_iterations, draws, correct, parallel_in, grain_size_in, results_name_in, seed,
+      derivatives);
+  Rcpp::List out = recipe_to_R(result);
+  if (result.contains("importance_log_evidence")) // (a number with attributes)
+    out["importance_log_evidence"] = result_to_R(result["importance_log_evidence"]);
+  return out;
+}
+
+// [[Rcpp::export]]
+Rcpp::List do_inla_points(const Rcpp::List &model_R, const Rcpp::List &model_parameters_R,
+                          const Rcpp::List &algorithm_parameter_list_R, const Rcpp::List &initial_R,
+                          const std::vector<std::string> &variables, const std::string &transform_source,
+                          const arma::mat &points_z, size_t seed, const std::vector<int> &draws_per_point,
+                          const std::vector<int> &simplified_elements, bool simplified_required, int check_draws,
+                          const std::string &check_method, int check_moves, double check_rho, double simplified_cutoff)
+{
+  const RecipeValue model = value_from_R(model_R);
+  const RecipeValue model_parameters = value_from_R(model_parameters_R);
+  Rcpp::List latent_draws(points_z.n_rows);
+  Rcpp::List out = recipe_to_R(ilike::do_inla_points(
+      model, model_parameters, values_of(algorithm_parameter_list_R), values_of(initial_R), variables,
+      transform_source, points_z, seed, draws_per_point, simplified_elements, simplified_required, check_draws,
+      check_method, check_moves, check_rho, simplified_cutoff,
+      [&](size_t k, const arma::mat &drawn) { latent_draws[k] = Rcpp::wrap(drawn); }));
+  out["latent_draws"] = latent_draws;
+  return out;
+}
+
 // ---- MFDS for a hierarchical model (mfds_groups.cpp)
 
 // working: a named list, each variable's mean and sd. start: a named list of
@@ -550,4 +804,68 @@ Rcpp::List path_tree_check(const arma::mat &nodes, const arma::rowvec &root, con
 Rcpp::List sample_store_check()
 {
   return recipe_to_R(ilike::sample_store_check());
+}
+
+// [[Rcpp::export]]
+Rcpp::List do_plate_functions(const Rcpp::List &model_R, const Rcpp::List &model_parameters_R, int factor_in)
+{
+  const RecipeValue model = value_from_R(model_R);
+  const RecipeValue model_parameters = value_from_R(model_parameters_R);
+  return recipe_to_R(ilike::do_plate_functions(model, model_parameters, factor_in));
+}
+
+// [[Rcpp::export]]
+double do_discrepancy(const arma::mat &x, const arma::mat &y, const std::string &kind, double p, const std::string &method,
+                      const std::vector<int> &lags, double curve, double bandwidth)
+{
+  return ilike::do_discrepancy(x, y, kind, p, method, lags, curve, bandwidth);
+}
+
+// [[Rcpp::export]]
+Rcpp::List shared_point_weights_check(const Rcpp::List &points_per_particle,
+                                const arma::colvec &normalised_log_weights)
+{
+  arma::mat points;
+  arma::colvec log_weights;
+  ilike::shared_point_weights_check(
+      points_per_particle.size(), [&](size_t i) { return Rcpp::as<arma::mat>(points_per_particle[i]); },
+      normalised_log_weights, points, log_weights);
+  return Rcpp::List::create(Rcpp::Named("points") = points, Rcpp::Named("log_weights") = log_weights);
+}
+
+// [[Rcpp::export]]
+Rcpp::List copy_audit(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
+                const Rcpp::List &algorithm_parameter_list_R,
+                const Rcpp::List &mcmc_termination_method_R,
+                const Rcpp::List &mcmc_weights_method_R, size_t seed_value)
+{
+  const RecipeValue model = value_from_R(model_R);
+  const RecipeValue parameters = value_from_R(parameters_R);
+  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
+  const RecipeValue mcmc_termination_method = value_from_R(mcmc_termination_method_R);
+  const RecipeValue mcmc_weights_method = value_from_R(mcmc_weights_method_R);
+  return recipe_to_R(ilike::copy_audit(model, parameters, algorithm_parameters, mcmc_termination_method,
+                                       mcmc_weights_method, seed_value));
+}
+
+// [[Rcpp::export]]
+Rcpp::List do_path_estimate_check(const Rcpp::List &model_R, const std::string &variable, const Rcpp::List &parameters_in,
+                                  const arma::mat &points, const arma::rowvec &root, const arma::mat &V, size_t neighbours,
+                                  size_t reps, bool fresh, size_t seed)
+{
+  return recipe_to_R(ilike::do_path_estimate_check(value_from_R(model_R), variable, values_of(parameters_in), points,
+                                                   root, V, neighbours, reps, fresh, seed));
+}
+
+// (not exported to users: ilike:::do_selected_variances, ilike:::ilike_transport_plan)
+// [[Rcpp::export]]
+arma::colvec do_selected_variances(const arma::mat &P, const arma::mat &U, const arma::mat &A)
+{
+  return ilike::do_selected_variances(P, U, A);
+}
+
+// [[Rcpp::export]]
+arma::mat ilike_transport_plan(const arma::colvec &mu, const arma::colvec &nu, const arma::mat &D)
+{
+  return ilike::transport_plan(mu, nu, D);
 }

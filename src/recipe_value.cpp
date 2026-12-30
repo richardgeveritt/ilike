@@ -163,6 +163,12 @@ const std::vector<int> &RecipeValue::ints() const
   return this->node->logicals;
 }
 
+const std::vector<std::string> &RecipeValue::strings() const
+{
+  this->require(this->node->kind == Kind::String, "strings");
+  return this->node->strings;
+}
+
 void RecipeValue::set(const std::string &name, const RecipeValue &value)
 {
   this->require(this->node->kind == Kind::List, "a list");
@@ -202,19 +208,19 @@ RecipeValue RecipeValue::other(const std::string &description)
   return RecipeValue(n);
 }
 
-RecipeValue RecipeValue::logicals(const std::vector<int> &values)
+RecipeValue RecipeValue::logicals(std::vector<int> values)
 {
   auto n = std::make_shared<Node>();
   n->kind = Kind::Logical;
-  n->logicals = values;
+  n->logicals = std::move(values);
   return RecipeValue(n);
 }
 
-RecipeValue RecipeValue::integers(const std::vector<int> &values)
+RecipeValue RecipeValue::integers(std::vector<int> values)
 {
   auto n = std::make_shared<Node>();
   n->kind = Kind::Integer;
-  n->logicals = values;
+  n->logicals = std::move(values);
   return RecipeValue(n);
 }
 
@@ -226,12 +232,12 @@ RecipeValue::Node &RecipeValue::writable()
   return *this->node;
 }
 
-void RecipeValue::push_back(const RecipeValue &value, const std::string &name)
+void RecipeValue::push_back(RecipeValue value, std::string name)
 {
   this->require(this->node->kind == Kind::List, "a list");
   Node &n = this->writable();
-  n.items.push_back(value);
-  n.keys.push_back(name);
+  n.items.push_back(std::move(value));
+  n.keys.push_back(std::move(name));
 }
 
 RecipeValue::Kind RecipeValue::kind() const
@@ -255,10 +261,15 @@ std::string RecipeValue::kind_name() const
   }
 }
 
-void RecipeValue::require(bool condition, const std::string &wanted) const
+void RecipeValue::refuse(const std::string &wanted) const
+{
+  ilike::stop("Recipe: expected " + wanted + ", found " + this->kind_name() + ".");
+}
+
+void RecipeValue::require(bool condition, const char *wanted) const
 {
   if (!condition)
-    ilike::stop("Recipe: expected " + wanted + ", found " + this->kind_name() + ".");
+    this->refuse(wanted);
 }
 
 bool RecipeValue::is_null() const { return this->node->kind == Kind::Null; }
@@ -355,7 +366,8 @@ bool RecipeValue::contains(const std::string &name) const
 
 const RecipeValue &RecipeValue::operator[](const std::string &name) const
 {
-  this->require(this->node->kind == Kind::List, "a list (looking up \"" + name + "\")");
+  if (this->node->kind != Kind::List)
+    this->refuse("a list (looking up \"" + name + "\")");
   if (this->node->looked_up)
     this->node->looked_up->insert(name);
   for (size_t i = 0; i < this->node->keys.size(); ++i)
@@ -387,6 +399,12 @@ std::vector<std::string> RecipeValue::names() const
   if (this->node->kind != Kind::List)
     return std::vector<std::string>();
   return this->node->keys;
+}
+
+const std::string &RecipeValue::name_of(size_t index) const
+{
+  this->require((this->node->kind == Kind::List) && (index < this->node->keys.size()), "a list with that entry");
+  return this->node->keys[index];
 }
 
 double RecipeValue::as_double() const

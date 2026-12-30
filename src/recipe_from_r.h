@@ -15,7 +15,7 @@ namespace ilike
 // R binding: an R value (a recipe made by compile(), a list of run-time
 // constants, a method list) as a RecipeValue (dev/plan.md 3.14, I1).
 RecipeValue recipe_from_R(SEXP x);
-// the same without what recipe_from_R adds for a run (a recipe to be shown)
+// the same without what recipe_from_R adds for a run (a recipe to be shown or evaluated)
 RecipeValue value_from_R(SEXP x);
 
 // and back (functions as "language::name", values of other kinds as NULL)

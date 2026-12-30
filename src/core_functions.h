@@ -10,9 +10,6 @@
 // that is a number with details beside it is a list whose first entry is
 // "value"; a table is a list of its columns. The definitions are in the files
 // named above each group.
-//
-// (The functions of algorithm_interface.cpp that evaluate, check or fit are still
-// to come: they take R's types themselves until then.)
 
 #include "linear_algebra.h"
 #include "ilike_header.h"
@@ -26,6 +23,7 @@ namespace ilike
 {
 
 struct AdaptationRecord;
+struct FiniteStateSmoothing;
 
 // A large array that the front end makes in its own memory, so that it is not copied:
 // given the sizes and the names of the last dimension's entries, where to write it
@@ -132,6 +130,80 @@ double do_particle_filter_with_policy(const RecipeValue &model, const RecipeValu
                                       const std::vector<size_t> &numbers_given,
                                       const std::function<void(size_t, arma::mat &, arma::colvec &, double &)> &policy_step,
                                       size_t seed);
+
+// algorithm_interface.cpp: evaluations at given values, the data, and draws. index:
+// factors numbered from 1 (none: all of them). Points are given by a function of their
+// number (from 0), and a result that is one matrix or more for each point is handed over
+// point by point, to keep(number, result): so neither is held twice. Values given by a
+// function are asked for where the run needs them, as above.
+arma::mat do_evaluate_gradient_log(const RecipeValue &model, const RecipeValue &model_parameters,
+                                   const Parameters &parameters, const std::string &variable,
+                                   const std::vector<int> &index, size_t seed);
+arma::mat do_gradients_at_stored_points(const RecipeValue &model, const RecipeValue &model_parameters,
+                                        size_t number_of_points, const std::function<Parameters(size_t)> &point,
+                                        const std::vector<std::string> &variables, size_t seed);
+arma::mat do_evaluate_hessian_log(const RecipeValue &model, const RecipeValue &model_parameters,
+                                  const Parameters &parameters, const std::vector<std::string> &variables,
+                                  const std::vector<int> &index, size_t seed);
+RecipeValue do_evaluate_gradients_at_points(const RecipeValue &model, const RecipeValue &model_parameters,
+                                            const std::function<Parameters()> &parameters, const arma::mat &points,
+                                            const std::string &variable, const std::vector<int> &index, size_t draws,
+                                            size_t seed);
+void do_forward_backward(const RecipeValue &model, const RecipeValue &model_parameters,
+                         const Parameters &algorithm_parameters, size_t number_of_points,
+                         const std::function<Parameters(size_t)> &point, int factor, bool pairwise, size_t seed,
+                         const std::function<void(size_t, const FiniteStateSmoothing &)> &keep);
+// (sign: set to 1 or -1 when a factor's estimate may be negative, the value being then the log
+// of the absolute value, and otherwise to 0. A plain number, not a list: this is called often)
+double do_evaluate_log(const RecipeValue &model, const RecipeValue &model_parameters,
+                       const Parameters &algorithm_parameters, const Parameters &parameters,
+                       const std::vector<int> &index, const std::string &results_name_in, size_t seed, double &sign);
+double do_predictive_score(const RecipeValue &model, const RecipeValue &model_parameters, size_t number_of_particles,
+                           const std::function<Parameters(size_t)> &particle, const arma::colvec &log_weights,
+                           int factor, size_t points_per_particle, const std::function<Data()> &test, size_t seed);
+std::vector<double> do_evaluate_terms(const RecipeValue &model, const RecipeValue &model_parameters,
+                                      const std::function<Parameters()> &given, int factor, size_t seed);
+Data do_get_data(const RecipeValue &model);
+void do_simulate_forecast(const RecipeValue &model, int factor, size_t number_of_points,
+                          const std::function<Parameters(size_t)> &point, int t, int n, size_t seed,
+                          const std::function<void(size_t, const arma::mat &)> &keep);
+arma::mat do_simulate_unnormalised(const RecipeValue &model, const std::string &variable,
+                                   const std::function<Parameters()> &parameters, size_t draws,
+                                   const std::string &method, size_t sweeps, size_t seed);
+
+// algorithm_interface.cpp: Laplace and INLA. In the first result "importance_log_evidence"
+// (there if draws were asked for) is itself a result with details beside its value. In the
+// second "latent_draws" is empty: each design point's draws go to keep_draws, if it has any.
+RecipeValue do_laplace(const RecipeValue &model, const RecipeValue &model_parameters,
+                       const std::function<Parameters()> &algorithm_parameters,
+                       const std::function<Parameters()> &initial, const std::vector<std::string> &variables,
+                       const std::string &transform_source, double tolerance, size_t max_iterations, size_t draws,
+                       bool correct, bool parallel_in, size_t grain_size_in, const std::string &results_name_in,
+                       size_t seed, const std::string &derivatives);
+RecipeValue do_inla_points(const RecipeValue &model, const RecipeValue &model_parameters,
+                           const std::function<Parameters()> &algorithm_parameters,
+                           const std::function<Parameters()> &initial, const std::vector<std::string> &variables,
+                           const std::string &transform_source, const arma::mat &points_z, size_t seed,
+                           const std::vector<int> &draws_per_point, const std::vector<int> &simplified_elements,
+                           bool simplified_required, int check_draws, const std::string &check_method, int check_moves,
+                           double check_rho, double simplified_cutoff,
+                           const std::function<void(size_t, const arma::mat &)> &keep_draws);
+
+// algorithm_interface.cpp: for the tests
+RecipeValue do_plate_functions(const RecipeValue &model, const RecipeValue &model_parameters, int factor);
+double do_discrepancy(const arma::mat &x, const arma::mat &y, const std::string &kind, double p,
+                      const std::string &method, const std::vector<int> &lags, double curve, double bandwidth);
+void shared_point_weights_check(size_t number_of_particles, const std::function<arma::mat(size_t)> &points_of,
+                                const arma::colvec &normalised_log_weights, arma::mat &points_out,
+                                arma::colvec &log_weights_out);
+RecipeValue copy_audit(const RecipeValue &model, const RecipeValue &parameters, const Parameters &algorithm_parameters,
+                       const RecipeValue &mcmc_termination_method, const RecipeValue &mcmc_weights_method,
+                       size_t seed_value);
+RecipeValue do_path_estimate_check(const RecipeValue &model, const std::string &variable,
+                                   const std::function<Parameters()> &parameters, const arma::mat &points,
+                                   const arma::rowvec &root, const arma::mat &V, size_t neighbours, size_t reps,
+                                   bool fresh, size_t seed);
+arma::colvec do_selected_variances(const arma::mat &P, const arma::mat &U, const arma::mat &A);
 
 // mfds_groups.cpp: the two stages of MFDS for a hierarchical model
 // working: each variable's mean and sd. start: gives the starting values, and is

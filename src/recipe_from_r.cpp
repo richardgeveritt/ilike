@@ -28,7 +28,8 @@ static RecipeValue convert(SEXP x, const std::string &name)
           if (k != NA_STRING)
             key = CHAR(k);
         }
-        output.push_back(convert(VECTOR_ELT(x, i), key), key);
+        RecipeValue entry = convert(VECTOR_ELT(x, i), key);
+        output.push_back(std::move(entry), std::move(key));
       }
       return output;
     }
@@ -38,7 +39,7 @@ static RecipeValue convert(SEXP x, const std::string &name)
         return RecipeValue(Rcpp::as<arma::mat>(x));
       R_xlen_t n = Rf_xlength(x);
       std::vector<double> values(REAL(x), REAL(x) + n);
-      return RecipeValue(values);
+      return RecipeValue(std::move(values));
     }
     case INTSXP:
     {
@@ -114,6 +115,9 @@ RecipeValue recipe_from_R(SEXP x)
   return recipe;
 }
 
+// (each new R object is protected while the next is made; what a list is given is held by the
+// list. Made without Rcpp's vectors, which keep a register of what they hold: this runs for
+// every entry of every result, also of the shortest calls)
 SEXP recipe_to_R(const RecipeValue &x)
 {
   switch (x.kind())
@@ -121,34 +125,51 @@ SEXP recipe_to_R(const RecipeValue &x)
     case RecipeValue::Kind::Null:
       return R_NilValue;
     case RecipeValue::Kind::Logical:
+    case RecipeValue::Kind::Integer:
     {
       const std::vector<int> &values = x.ints();
-      Rcpp::LogicalVector output(values.size());
-      for (size_t i = 0; i < values.size(); ++i)
-        output[i] = values[i];
+      const bool logical = (x.kind() == RecipeValue::Kind::Logical);
+      SEXP output = Rf_allocVector(logical ? LGLSXP : INTSXP, values.size());
+      std::copy(values.begin(), values.end(), logical ? LOGICAL(output) : INTEGER(output));
       return output;
     }
-    case RecipeValue::Kind::Integer:
-      return Rcpp::wrap(x.ints());
     case RecipeValue::Kind::Real:
-      return Rcpp::wrap(x.reals());
+    {
+      const std::vector<double> &values = x.reals();
+      SEXP output = Rf_allocVector(REALSXP, values.size());
+      std::copy(values.begin(), values.end(), REAL(output));
+      return output;
+    }
     case RecipeValue::Kind::String:
-      return Rcpp::wrap(x.as_strings());
+      return Rcpp::wrap(x.strings());
     case RecipeValue::Kind::Matrix:
-      return Rcpp::wrap(x.matrix());
+    {
+      const arma::mat &values = x.matrix();
+      const Rcpp::Shield<SEXP> output(Rf_allocVector(REALSXP, values.n_elem));
+      std::copy(values.begin(), values.end(), REAL(output));
+      const Rcpp::Shield<SEXP> sizes(Rf_allocVector(INTSXP, 2));
+      INTEGER(sizes)[0] = int(values.n_rows);
+      INTEGER(sizes)[1] = int(values.n_cols);
+      Rf_setAttrib(output, R_DimSymbol, sizes);
+      return output;
+    }
     case RecipeValue::Kind::List:
     {
-      Rcpp::List output(x.size());
-      std::vector<std::string> keys = x.names();
+      const size_t n = x.size();
+      const Rcpp::Shield<SEXP> output(Rf_allocVector(VECSXP, n));
       bool named = false;
-      for (size_t i = 0; i < x.size(); ++i)
+      for (size_t i = 0; i < n; ++i)
       {
-        output[i] = recipe_to_R(x[i]);
-        if ((i < keys.size()) && !keys[i].empty())
-          named = true;
+        SET_VECTOR_ELT(output, i, recipe_to_R(x[i]));
+        named = named || !x.name_of(i).empty();
       }
       if (named)
-        output.attr("names") = Rcpp::wrap(keys);
+      {
+        const Rcpp::Shield<SEXP> names(Rf_allocVector(STRSXP, n));
+        for (size_t i = 0; i < n; ++i)
+          SET_STRING_ELT(names, i, Rf_mkChar(x.name_of(i).c_str()));
+        Rf_setAttrib(output, R_NamesSymbol, names);
+      }
       return output;
     }
     case RecipeValue::Kind::Function:

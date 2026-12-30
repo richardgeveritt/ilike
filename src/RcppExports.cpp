@@ -13,349 +13,6 @@ Rcpp::Rostream<true>&  Rcpp::Rcout = Rcpp::Rcpp_cout_get();
 Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
-// do_evaluate_gradient_log
-arma::mat do_evaluate_gradient_log(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& parameters_in, const std::string& variable, const Rcpp::IntegerVector& index_in, size_t seed);
-RcppExport SEXP _ilike_do_evaluate_gradient_log(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP parameters_inSEXP, SEXP variableSEXP, SEXP index_inSEXP, SEXP seedSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_in(parameters_inSEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type variable(variableSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type index_in(index_inSEXP);
-    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
-    rcpp_result_gen = Rcpp::wrap(do_evaluate_gradient_log(model_R, model_parameters_R, parameters_in, variable, index_in, seed));
-    return rcpp_result_gen;
-END_RCPP
-}
-// do_gradients_at_stored_points
-arma::mat do_gradients_at_stored_points(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& points, const std::vector<std::string>& variables, size_t seed);
-RcppExport SEXP _ilike_do_gradients_at_stored_points(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP pointsSEXP, SEXP variablesSEXP, SEXP seedSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type points(pointsSEXP);
-    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type variables(variablesSEXP);
-    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
-    rcpp_result_gen = Rcpp::wrap(do_gradients_at_stored_points(model_R, model_parameters_R, points, variables, seed));
-    return rcpp_result_gen;
-END_RCPP
-}
-// do_evaluate_hessian_log
-arma::mat do_evaluate_hessian_log(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& parameters_in, const std::vector<std::string>& variables, const Rcpp::IntegerVector& index_in, size_t seed);
-RcppExport SEXP _ilike_do_evaluate_hessian_log(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP parameters_inSEXP, SEXP variablesSEXP, SEXP index_inSEXP, SEXP seedSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_in(parameters_inSEXP);
-    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type variables(variablesSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type index_in(index_inSEXP);
-    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
-    rcpp_result_gen = Rcpp::wrap(do_evaluate_hessian_log(model_R, model_parameters_R, parameters_in, variables, index_in, seed));
-    return rcpp_result_gen;
-END_RCPP
-}
-// do_evaluate_gradients_at_points
-Rcpp::List do_evaluate_gradients_at_points(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& parameters_in, const arma::mat& points, const std::string& variable, const Rcpp::IntegerVector& index_in, size_t draws, size_t seed);
-RcppExport SEXP _ilike_do_evaluate_gradients_at_points(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP parameters_inSEXP, SEXP pointsSEXP, SEXP variableSEXP, SEXP index_inSEXP, SEXP drawsSEXP, SEXP seedSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_in(parameters_inSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type points(pointsSEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type variable(variableSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type index_in(index_inSEXP);
-    Rcpp::traits::input_parameter< size_t >::type draws(drawsSEXP);
-    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
-    rcpp_result_gen = Rcpp::wrap(do_evaluate_gradients_at_points(model_R, model_parameters_R, parameters_in, points, variable, index_in, draws, seed));
-    return rcpp_result_gen;
-END_RCPP
-}
-// do_forward_backward
-Rcpp::List do_forward_backward(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& algorithm_parameter_list_R, const Rcpp::List& points, int factor_in, bool pairwise, size_t seed);
-RcppExport SEXP _ilike_do_forward_backward(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP pointsSEXP, SEXP factor_inSEXP, SEXP pairwiseSEXP, SEXP seedSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type algorithm_parameter_list_R(algorithm_parameter_list_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type points(pointsSEXP);
-    Rcpp::traits::input_parameter< int >::type factor_in(factor_inSEXP);
-    Rcpp::traits::input_parameter< bool >::type pairwise(pairwiseSEXP);
-    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
-    rcpp_result_gen = Rcpp::wrap(do_forward_backward(model_R, model_parameters_R, algorithm_parameter_list_R, points, factor_in, pairwise, seed));
-    return rcpp_result_gen;
-END_RCPP
-}
-// do_evaluate_log
-Rcpp::NumericVector do_evaluate_log(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& algorithm_parameter_list_R, const Rcpp::List& parameters_in, const Rcpp::IntegerVector& index_in, const std::string& results_name_in, size_t seed);
-RcppExport SEXP _ilike_do_evaluate_log(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP parameters_inSEXP, SEXP index_inSEXP, SEXP results_name_inSEXP, SEXP seedSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type algorithm_parameter_list_R(algorithm_parameter_list_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_in(parameters_inSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type index_in(index_inSEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type results_name_in(results_name_inSEXP);
-    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
-    rcpp_result_gen = Rcpp::wrap(do_evaluate_log(model_R, model_parameters_R, algorithm_parameter_list_R, parameters_in, index_in, results_name_in, seed));
-    return rcpp_result_gen;
-END_RCPP
-}
-// do_predictive_score
-double do_predictive_score(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& particles_in, const Rcpp::NumericVector& log_weights_in, int factor_in, size_t points_per_particle, const Rcpp::List& test_in, size_t seed);
-RcppExport SEXP _ilike_do_predictive_score(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP particles_inSEXP, SEXP log_weights_inSEXP, SEXP factor_inSEXP, SEXP points_per_particleSEXP, SEXP test_inSEXP, SEXP seedSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type particles_in(particles_inSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type log_weights_in(log_weights_inSEXP);
-    Rcpp::traits::input_parameter< int >::type factor_in(factor_inSEXP);
-    Rcpp::traits::input_parameter< size_t >::type points_per_particle(points_per_particleSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type test_in(test_inSEXP);
-    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
-    rcpp_result_gen = Rcpp::wrap(do_predictive_score(model_R, model_parameters_R, particles_in, log_weights_in, factor_in, points_per_particle, test_in, seed));
-    return rcpp_result_gen;
-END_RCPP
-}
-// do_evaluate_terms
-Rcpp::NumericVector do_evaluate_terms(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& parameters_in, int factor_in, size_t seed);
-RcppExport SEXP _ilike_do_evaluate_terms(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP parameters_inSEXP, SEXP factor_inSEXP, SEXP seedSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_in(parameters_inSEXP);
-    Rcpp::traits::input_parameter< int >::type factor_in(factor_inSEXP);
-    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
-    rcpp_result_gen = Rcpp::wrap(do_evaluate_terms(model_R, model_parameters_R, parameters_in, factor_in, seed));
-    return rcpp_result_gen;
-END_RCPP
-}
-// do_get_data
-Rcpp::List do_get_data(const Rcpp::List& model_R);
-RcppExport SEXP _ilike_do_get_data(SEXP model_RSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
-    rcpp_result_gen = Rcpp::wrap(do_get_data(model_R));
-    return rcpp_result_gen;
-END_RCPP
-}
-// do_simulate_forecast
-Rcpp::List do_simulate_forecast(const Rcpp::List& model_R, int factor_in, const Rcpp::List& parameters_in, int t, int n, size_t seed);
-RcppExport SEXP _ilike_do_simulate_forecast(SEXP model_RSEXP, SEXP factor_inSEXP, SEXP parameters_inSEXP, SEXP tSEXP, SEXP nSEXP, SEXP seedSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
-    Rcpp::traits::input_parameter< int >::type factor_in(factor_inSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_in(parameters_inSEXP);
-    Rcpp::traits::input_parameter< int >::type t(tSEXP);
-    Rcpp::traits::input_parameter< int >::type n(nSEXP);
-    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
-    rcpp_result_gen = Rcpp::wrap(do_simulate_forecast(model_R, factor_in, parameters_in, t, n, seed));
-    return rcpp_result_gen;
-END_RCPP
-}
-// do_plate_functions
-Rcpp::List do_plate_functions(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, int factor_in);
-RcppExport SEXP _ilike_do_plate_functions(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP factor_inSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
-    Rcpp::traits::input_parameter< int >::type factor_in(factor_inSEXP);
-    rcpp_result_gen = Rcpp::wrap(do_plate_functions(model_R, model_parameters_R, factor_in));
-    return rcpp_result_gen;
-END_RCPP
-}
-// do_discrepancy
-double do_discrepancy(const arma::mat& x, const arma::mat& y, const std::string& kind, double p, const std::string& method, const std::vector<int>& lags, double curve, double bandwidth);
-RcppExport SEXP _ilike_do_discrepancy(SEXP xSEXP, SEXP ySEXP, SEXP kindSEXP, SEXP pSEXP, SEXP methodSEXP, SEXP lagsSEXP, SEXP curveSEXP, SEXP bandwidthSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::mat& >::type x(xSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type y(ySEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type kind(kindSEXP);
-    Rcpp::traits::input_parameter< double >::type p(pSEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type method(methodSEXP);
-    Rcpp::traits::input_parameter< const std::vector<int>& >::type lags(lagsSEXP);
-    Rcpp::traits::input_parameter< double >::type curve(curveSEXP);
-    Rcpp::traits::input_parameter< double >::type bandwidth(bandwidthSEXP);
-    rcpp_result_gen = Rcpp::wrap(do_discrepancy(x, y, kind, p, method, lags, curve, bandwidth));
-    return rcpp_result_gen;
-END_RCPP
-}
-// shared_point_weights_check
-Rcpp::List shared_point_weights_check(const Rcpp::List& points_per_particle, const arma::colvec& normalised_log_weights);
-RcppExport SEXP _ilike_shared_point_weights_check(SEXP points_per_particleSEXP, SEXP normalised_log_weightsSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type points_per_particle(points_per_particleSEXP);
-    Rcpp::traits::input_parameter< const arma::colvec& >::type normalised_log_weights(normalised_log_weightsSEXP);
-    rcpp_result_gen = Rcpp::wrap(shared_point_weights_check(points_per_particle, normalised_log_weights));
-    return rcpp_result_gen;
-END_RCPP
-}
-// copy_audit
-Rcpp::List copy_audit(const Rcpp::List& model_R, const Rcpp::List& parameters_R, const Rcpp::List& algorithm_parameter_list_R, const Rcpp::List& mcmc_termination_method_R, const Rcpp::List& mcmc_weights_method_R, size_t seed_value);
-RcppExport SEXP _ilike_copy_audit(SEXP model_RSEXP, SEXP parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP mcmc_termination_method_RSEXP, SEXP mcmc_weights_method_RSEXP, SEXP seed_valueSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_R(parameters_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type algorithm_parameter_list_R(algorithm_parameter_list_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type mcmc_termination_method_R(mcmc_termination_method_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type mcmc_weights_method_R(mcmc_weights_method_RSEXP);
-    Rcpp::traits::input_parameter< size_t >::type seed_value(seed_valueSEXP);
-    rcpp_result_gen = Rcpp::wrap(copy_audit(model_R, parameters_R, algorithm_parameter_list_R, mcmc_termination_method_R, mcmc_weights_method_R, seed_value));
-    return rcpp_result_gen;
-END_RCPP
-}
-// do_path_estimate_check
-Rcpp::List do_path_estimate_check(const Rcpp::List& model_R, const std::string& variable, const Rcpp::List& parameters_in, const arma::mat& points, const arma::rowvec& root, const arma::mat& V, size_t neighbours, size_t reps, bool fresh, size_t seed);
-RcppExport SEXP _ilike_do_path_estimate_check(SEXP model_RSEXP, SEXP variableSEXP, SEXP parameters_inSEXP, SEXP pointsSEXP, SEXP rootSEXP, SEXP VSEXP, SEXP neighboursSEXP, SEXP repsSEXP, SEXP freshSEXP, SEXP seedSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type variable(variableSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_in(parameters_inSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type points(pointsSEXP);
-    Rcpp::traits::input_parameter< const arma::rowvec& >::type root(rootSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type V(VSEXP);
-    Rcpp::traits::input_parameter< size_t >::type neighbours(neighboursSEXP);
-    Rcpp::traits::input_parameter< size_t >::type reps(repsSEXP);
-    Rcpp::traits::input_parameter< bool >::type fresh(freshSEXP);
-    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
-    rcpp_result_gen = Rcpp::wrap(do_path_estimate_check(model_R, variable, parameters_in, points, root, V, neighbours, reps, fresh, seed));
-    return rcpp_result_gen;
-END_RCPP
-}
-// do_simulate_unnormalised
-arma::mat do_simulate_unnormalised(const Rcpp::List& model_R, const std::string& variable, const Rcpp::List& parameters_in, size_t draws, const std::string& method, size_t sweeps, size_t seed);
-RcppExport SEXP _ilike_do_simulate_unnormalised(SEXP model_RSEXP, SEXP variableSEXP, SEXP parameters_inSEXP, SEXP drawsSEXP, SEXP methodSEXP, SEXP sweepsSEXP, SEXP seedSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type variable(variableSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_in(parameters_inSEXP);
-    Rcpp::traits::input_parameter< size_t >::type draws(drawsSEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type method(methodSEXP);
-    Rcpp::traits::input_parameter< size_t >::type sweeps(sweepsSEXP);
-    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
-    rcpp_result_gen = Rcpp::wrap(do_simulate_unnormalised(model_R, variable, parameters_in, draws, method, sweeps, seed));
-    return rcpp_result_gen;
-END_RCPP
-}
-// do_recipe_factor_index
-Rcpp::NumericVector do_recipe_factor_index(const Rcpp::List& holder);
-RcppExport SEXP _ilike_do_recipe_factor_index(SEXP holderSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type holder(holderSEXP);
-    rcpp_result_gen = Rcpp::wrap(do_recipe_factor_index(holder));
-    return rcpp_result_gen;
-END_RCPP
-}
-// do_laplace
-Rcpp::List do_laplace(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& algorithm_parameter_list_R, const Rcpp::List& initial_R, const std::vector<std::string>& variables, const std::string& transform_source, double tolerance, size_t max_iterations, size_t draws, bool correct, bool parallel_in, size_t grain_size_in, const std::string& results_name_in, size_t seed, const std::string& derivatives);
-RcppExport SEXP _ilike_do_laplace(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP initial_RSEXP, SEXP variablesSEXP, SEXP transform_sourceSEXP, SEXP toleranceSEXP, SEXP max_iterationsSEXP, SEXP drawsSEXP, SEXP correctSEXP, SEXP parallel_inSEXP, SEXP grain_size_inSEXP, SEXP results_name_inSEXP, SEXP seedSEXP, SEXP derivativesSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type algorithm_parameter_list_R(algorithm_parameter_list_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type initial_R(initial_RSEXP);
-    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type variables(variablesSEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type transform_source(transform_sourceSEXP);
-    Rcpp::traits::input_parameter< double >::type tolerance(toleranceSEXP);
-    Rcpp::traits::input_parameter< size_t >::type max_iterations(max_iterationsSEXP);
-    Rcpp::traits::input_parameter< size_t >::type draws(drawsSEXP);
-    Rcpp::traits::input_parameter< bool >::type correct(correctSEXP);
-    Rcpp::traits::input_parameter< bool >::type parallel_in(parallel_inSEXP);
-    Rcpp::traits::input_parameter< size_t >::type grain_size_in(grain_size_inSEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type results_name_in(results_name_inSEXP);
-    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type derivatives(derivativesSEXP);
-    rcpp_result_gen = Rcpp::wrap(do_laplace(model_R, model_parameters_R, algorithm_parameter_list_R, initial_R, variables, transform_source, tolerance, max_iterations, draws, correct, parallel_in, grain_size_in, results_name_in, seed, derivatives));
-    return rcpp_result_gen;
-END_RCPP
-}
-// do_inla_points
-Rcpp::List do_inla_points(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& algorithm_parameter_list_R, const Rcpp::List& initial_R, const std::vector<std::string>& variables, const std::string& transform_source, const arma::mat& points_z, size_t seed, const std::vector<int>& draws_per_point, const std::vector<int>& simplified_elements, bool simplified_required, int check_draws, const std::string& check_method, int check_moves, double check_rho, double simplified_cutoff);
-RcppExport SEXP _ilike_do_inla_points(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP initial_RSEXP, SEXP variablesSEXP, SEXP transform_sourceSEXP, SEXP points_zSEXP, SEXP seedSEXP, SEXP draws_per_pointSEXP, SEXP simplified_elementsSEXP, SEXP simplified_requiredSEXP, SEXP check_drawsSEXP, SEXP check_methodSEXP, SEXP check_movesSEXP, SEXP check_rhoSEXP, SEXP simplified_cutoffSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type algorithm_parameter_list_R(algorithm_parameter_list_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type initial_R(initial_RSEXP);
-    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type variables(variablesSEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type transform_source(transform_sourceSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type points_z(points_zSEXP);
-    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
-    Rcpp::traits::input_parameter< const std::vector<int>& >::type draws_per_point(draws_per_pointSEXP);
-    Rcpp::traits::input_parameter< const std::vector<int>& >::type simplified_elements(simplified_elementsSEXP);
-    Rcpp::traits::input_parameter< bool >::type simplified_required(simplified_requiredSEXP);
-    Rcpp::traits::input_parameter< int >::type check_draws(check_drawsSEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type check_method(check_methodSEXP);
-    Rcpp::traits::input_parameter< int >::type check_moves(check_movesSEXP);
-    Rcpp::traits::input_parameter< double >::type check_rho(check_rhoSEXP);
-    Rcpp::traits::input_parameter< double >::type simplified_cutoff(simplified_cutoffSEXP);
-    rcpp_result_gen = Rcpp::wrap(do_inla_points(model_R, model_parameters_R, algorithm_parameter_list_R, initial_R, variables, transform_source, points_z, seed, draws_per_point, simplified_elements, simplified_required, check_draws, check_method, check_moves, check_rho, simplified_cutoff));
-    return rcpp_result_gen;
-END_RCPP
-}
-// do_selected_variances
-arma::colvec do_selected_variances(const arma::mat& P, const arma::mat& U, const arma::mat& A);
-RcppExport SEXP _ilike_do_selected_variances(SEXP PSEXP, SEXP USEXP, SEXP ASEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::mat& >::type P(PSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type U(USEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type A(ASEXP);
-    rcpp_result_gen = Rcpp::wrap(do_selected_variances(P, U, A));
-    return rcpp_result_gen;
-END_RCPP
-}
-// ilike_transport_plan
-arma::mat ilike_transport_plan(const arma::colvec& mu, const arma::colvec& nu, const arma::mat& D);
-RcppExport SEXP _ilike_ilike_transport_plan(SEXP muSEXP, SEXP nuSEXP, SEXP DSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::colvec& >::type mu(muSEXP);
-    Rcpp::traits::input_parameter< const arma::colvec& >::type nu(nuSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type D(DSEXP);
-    rcpp_result_gen = Rcpp::wrap(ilike_transport_plan(mu, nu, D));
-    return rcpp_result_gen;
-END_RCPP
-}
 // reset_informs
 void reset_informs();
 RcppExport SEXP _ilike_reset_informs() {
@@ -834,6 +491,244 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// do_evaluate_gradient_log
+arma::mat do_evaluate_gradient_log(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& parameters_in, const std::string& variable, const Rcpp::IntegerVector& index_in, size_t seed);
+RcppExport SEXP _ilike_do_evaluate_gradient_log(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP parameters_inSEXP, SEXP variableSEXP, SEXP index_inSEXP, SEXP seedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_in(parameters_inSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type variable(variableSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type index_in(index_inSEXP);
+    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_evaluate_gradient_log(model_R, model_parameters_R, parameters_in, variable, index_in, seed));
+    return rcpp_result_gen;
+END_RCPP
+}
+// do_gradients_at_stored_points
+arma::mat do_gradients_at_stored_points(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& points, const std::vector<std::string>& variables, size_t seed);
+RcppExport SEXP _ilike_do_gradients_at_stored_points(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP pointsSEXP, SEXP variablesSEXP, SEXP seedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type points(pointsSEXP);
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type variables(variablesSEXP);
+    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_gradients_at_stored_points(model_R, model_parameters_R, points, variables, seed));
+    return rcpp_result_gen;
+END_RCPP
+}
+// do_evaluate_hessian_log
+arma::mat do_evaluate_hessian_log(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& parameters_in, const std::vector<std::string>& variables, const Rcpp::IntegerVector& index_in, size_t seed);
+RcppExport SEXP _ilike_do_evaluate_hessian_log(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP parameters_inSEXP, SEXP variablesSEXP, SEXP index_inSEXP, SEXP seedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_in(parameters_inSEXP);
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type variables(variablesSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type index_in(index_inSEXP);
+    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_evaluate_hessian_log(model_R, model_parameters_R, parameters_in, variables, index_in, seed));
+    return rcpp_result_gen;
+END_RCPP
+}
+// do_evaluate_gradients_at_points
+Rcpp::List do_evaluate_gradients_at_points(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& parameters_in, const arma::mat& points, const std::string& variable, const Rcpp::IntegerVector& index_in, size_t draws, size_t seed);
+RcppExport SEXP _ilike_do_evaluate_gradients_at_points(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP parameters_inSEXP, SEXP pointsSEXP, SEXP variableSEXP, SEXP index_inSEXP, SEXP drawsSEXP, SEXP seedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_in(parameters_inSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type points(pointsSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type variable(variableSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type index_in(index_inSEXP);
+    Rcpp::traits::input_parameter< size_t >::type draws(drawsSEXP);
+    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_evaluate_gradients_at_points(model_R, model_parameters_R, parameters_in, points, variable, index_in, draws, seed));
+    return rcpp_result_gen;
+END_RCPP
+}
+// do_forward_backward
+Rcpp::List do_forward_backward(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& algorithm_parameter_list_R, const Rcpp::List& points, int factor_in, bool pairwise, size_t seed);
+RcppExport SEXP _ilike_do_forward_backward(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP pointsSEXP, SEXP factor_inSEXP, SEXP pairwiseSEXP, SEXP seedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type algorithm_parameter_list_R(algorithm_parameter_list_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type points(pointsSEXP);
+    Rcpp::traits::input_parameter< int >::type factor_in(factor_inSEXP);
+    Rcpp::traits::input_parameter< bool >::type pairwise(pairwiseSEXP);
+    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_forward_backward(model_R, model_parameters_R, algorithm_parameter_list_R, points, factor_in, pairwise, seed));
+    return rcpp_result_gen;
+END_RCPP
+}
+// do_evaluate_log
+Rcpp::NumericVector do_evaluate_log(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& algorithm_parameter_list_R, const Rcpp::List& parameters_in, const Rcpp::IntegerVector& index_in, const std::string& results_name_in, size_t seed);
+RcppExport SEXP _ilike_do_evaluate_log(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP parameters_inSEXP, SEXP index_inSEXP, SEXP results_name_inSEXP, SEXP seedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type algorithm_parameter_list_R(algorithm_parameter_list_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_in(parameters_inSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type index_in(index_inSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type results_name_in(results_name_inSEXP);
+    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_evaluate_log(model_R, model_parameters_R, algorithm_parameter_list_R, parameters_in, index_in, results_name_in, seed));
+    return rcpp_result_gen;
+END_RCPP
+}
+// do_predictive_score
+double do_predictive_score(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& particles_in, const Rcpp::NumericVector& log_weights_in, int factor_in, size_t points_per_particle, const Rcpp::List& test_in, size_t seed);
+RcppExport SEXP _ilike_do_predictive_score(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP particles_inSEXP, SEXP log_weights_inSEXP, SEXP factor_inSEXP, SEXP points_per_particleSEXP, SEXP test_inSEXP, SEXP seedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type particles_in(particles_inSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type log_weights_in(log_weights_inSEXP);
+    Rcpp::traits::input_parameter< int >::type factor_in(factor_inSEXP);
+    Rcpp::traits::input_parameter< size_t >::type points_per_particle(points_per_particleSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type test_in(test_inSEXP);
+    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_predictive_score(model_R, model_parameters_R, particles_in, log_weights_in, factor_in, points_per_particle, test_in, seed));
+    return rcpp_result_gen;
+END_RCPP
+}
+// do_evaluate_terms
+Rcpp::NumericVector do_evaluate_terms(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& parameters_in, int factor_in, size_t seed);
+RcppExport SEXP _ilike_do_evaluate_terms(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP parameters_inSEXP, SEXP factor_inSEXP, SEXP seedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_in(parameters_inSEXP);
+    Rcpp::traits::input_parameter< int >::type factor_in(factor_inSEXP);
+    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_evaluate_terms(model_R, model_parameters_R, parameters_in, factor_in, seed));
+    return rcpp_result_gen;
+END_RCPP
+}
+// do_get_data
+Rcpp::List do_get_data(const Rcpp::List& model_R);
+RcppExport SEXP _ilike_do_get_data(SEXP model_RSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_get_data(model_R));
+    return rcpp_result_gen;
+END_RCPP
+}
+// do_simulate_forecast
+Rcpp::List do_simulate_forecast(const Rcpp::List& model_R, int factor_in, const Rcpp::List& parameters_in, int t, int n, size_t seed);
+RcppExport SEXP _ilike_do_simulate_forecast(SEXP model_RSEXP, SEXP factor_inSEXP, SEXP parameters_inSEXP, SEXP tSEXP, SEXP nSEXP, SEXP seedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    Rcpp::traits::input_parameter< int >::type factor_in(factor_inSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_in(parameters_inSEXP);
+    Rcpp::traits::input_parameter< int >::type t(tSEXP);
+    Rcpp::traits::input_parameter< int >::type n(nSEXP);
+    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_simulate_forecast(model_R, factor_in, parameters_in, t, n, seed));
+    return rcpp_result_gen;
+END_RCPP
+}
+// do_simulate_unnormalised
+arma::mat do_simulate_unnormalised(const Rcpp::List& model_R, const std::string& variable, const Rcpp::List& parameters_in, size_t draws, const std::string& method, size_t sweeps, size_t seed);
+RcppExport SEXP _ilike_do_simulate_unnormalised(SEXP model_RSEXP, SEXP variableSEXP, SEXP parameters_inSEXP, SEXP drawsSEXP, SEXP methodSEXP, SEXP sweepsSEXP, SEXP seedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type variable(variableSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_in(parameters_inSEXP);
+    Rcpp::traits::input_parameter< size_t >::type draws(drawsSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type method(methodSEXP);
+    Rcpp::traits::input_parameter< size_t >::type sweeps(sweepsSEXP);
+    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_simulate_unnormalised(model_R, variable, parameters_in, draws, method, sweeps, seed));
+    return rcpp_result_gen;
+END_RCPP
+}
+// do_recipe_factor_index
+Rcpp::NumericVector do_recipe_factor_index(const Rcpp::List& holder);
+RcppExport SEXP _ilike_do_recipe_factor_index(SEXP holderSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type holder(holderSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_recipe_factor_index(holder));
+    return rcpp_result_gen;
+END_RCPP
+}
+// do_laplace
+Rcpp::List do_laplace(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& algorithm_parameter_list_R, const Rcpp::List& initial_R, const std::vector<std::string>& variables, const std::string& transform_source, double tolerance, size_t max_iterations, size_t draws, bool correct, bool parallel_in, size_t grain_size_in, const std::string& results_name_in, size_t seed, const std::string& derivatives);
+RcppExport SEXP _ilike_do_laplace(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP initial_RSEXP, SEXP variablesSEXP, SEXP transform_sourceSEXP, SEXP toleranceSEXP, SEXP max_iterationsSEXP, SEXP drawsSEXP, SEXP correctSEXP, SEXP parallel_inSEXP, SEXP grain_size_inSEXP, SEXP results_name_inSEXP, SEXP seedSEXP, SEXP derivativesSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type algorithm_parameter_list_R(algorithm_parameter_list_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type initial_R(initial_RSEXP);
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type variables(variablesSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type transform_source(transform_sourceSEXP);
+    Rcpp::traits::input_parameter< double >::type tolerance(toleranceSEXP);
+    Rcpp::traits::input_parameter< size_t >::type max_iterations(max_iterationsSEXP);
+    Rcpp::traits::input_parameter< size_t >::type draws(drawsSEXP);
+    Rcpp::traits::input_parameter< bool >::type correct(correctSEXP);
+    Rcpp::traits::input_parameter< bool >::type parallel_in(parallel_inSEXP);
+    Rcpp::traits::input_parameter< size_t >::type grain_size_in(grain_size_inSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type results_name_in(results_name_inSEXP);
+    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type derivatives(derivativesSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_laplace(model_R, model_parameters_R, algorithm_parameter_list_R, initial_R, variables, transform_source, tolerance, max_iterations, draws, correct, parallel_in, grain_size_in, results_name_in, seed, derivatives));
+    return rcpp_result_gen;
+END_RCPP
+}
+// do_inla_points
+Rcpp::List do_inla_points(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, const Rcpp::List& algorithm_parameter_list_R, const Rcpp::List& initial_R, const std::vector<std::string>& variables, const std::string& transform_source, const arma::mat& points_z, size_t seed, const std::vector<int>& draws_per_point, const std::vector<int>& simplified_elements, bool simplified_required, int check_draws, const std::string& check_method, int check_moves, double check_rho, double simplified_cutoff);
+RcppExport SEXP _ilike_do_inla_points(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP initial_RSEXP, SEXP variablesSEXP, SEXP transform_sourceSEXP, SEXP points_zSEXP, SEXP seedSEXP, SEXP draws_per_pointSEXP, SEXP simplified_elementsSEXP, SEXP simplified_requiredSEXP, SEXP check_drawsSEXP, SEXP check_methodSEXP, SEXP check_movesSEXP, SEXP check_rhoSEXP, SEXP simplified_cutoffSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type algorithm_parameter_list_R(algorithm_parameter_list_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type initial_R(initial_RSEXP);
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type variables(variablesSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type transform_source(transform_sourceSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type points_z(points_zSEXP);
+    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
+    Rcpp::traits::input_parameter< const std::vector<int>& >::type draws_per_point(draws_per_pointSEXP);
+    Rcpp::traits::input_parameter< const std::vector<int>& >::type simplified_elements(simplified_elementsSEXP);
+    Rcpp::traits::input_parameter< bool >::type simplified_required(simplified_requiredSEXP);
+    Rcpp::traits::input_parameter< int >::type check_draws(check_drawsSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type check_method(check_methodSEXP);
+    Rcpp::traits::input_parameter< int >::type check_moves(check_movesSEXP);
+    Rcpp::traits::input_parameter< double >::type check_rho(check_rhoSEXP);
+    Rcpp::traits::input_parameter< double >::type simplified_cutoff(simplified_cutoffSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_inla_points(model_R, model_parameters_R, algorithm_parameter_list_R, initial_R, variables, transform_source, points_z, seed, draws_per_point, simplified_elements, simplified_required, check_draws, check_method, check_moves, check_rho, simplified_cutoff));
+    return rcpp_result_gen;
+END_RCPP
+}
 // do_mfds_groups
 Rcpp::List do_mfds_groups(const Rcpp::List& model_R, const Rcpp::List& parameters_R, size_t number_of_ensemble_members, size_t number_of_iterations, double delta_t, double tolerance, size_t points, double df, double prior_weight, const Rcpp::List& working, const Rcpp::List& start, size_t seed);
 RcppExport SEXP _ilike_do_mfds_groups(SEXP model_RSEXP, SEXP parameters_RSEXP, SEXP number_of_ensemble_membersSEXP, SEXP number_of_iterationsSEXP, SEXP delta_tSEXP, SEXP toleranceSEXP, SEXP pointsSEXP, SEXP dfSEXP, SEXP prior_weightSEXP, SEXP workingSEXP, SEXP startSEXP, SEXP seedSEXP) {
@@ -1030,29 +925,113 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// do_plate_functions
+Rcpp::List do_plate_functions(const Rcpp::List& model_R, const Rcpp::List& model_parameters_R, int factor_in);
+RcppExport SEXP _ilike_do_plate_functions(SEXP model_RSEXP, SEXP model_parameters_RSEXP, SEXP factor_inSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_parameters_R(model_parameters_RSEXP);
+    Rcpp::traits::input_parameter< int >::type factor_in(factor_inSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_plate_functions(model_R, model_parameters_R, factor_in));
+    return rcpp_result_gen;
+END_RCPP
+}
+// do_discrepancy
+double do_discrepancy(const arma::mat& x, const arma::mat& y, const std::string& kind, double p, const std::string& method, const std::vector<int>& lags, double curve, double bandwidth);
+RcppExport SEXP _ilike_do_discrepancy(SEXP xSEXP, SEXP ySEXP, SEXP kindSEXP, SEXP pSEXP, SEXP methodSEXP, SEXP lagsSEXP, SEXP curveSEXP, SEXP bandwidthSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::mat& >::type x(xSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type y(ySEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type kind(kindSEXP);
+    Rcpp::traits::input_parameter< double >::type p(pSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type method(methodSEXP);
+    Rcpp::traits::input_parameter< const std::vector<int>& >::type lags(lagsSEXP);
+    Rcpp::traits::input_parameter< double >::type curve(curveSEXP);
+    Rcpp::traits::input_parameter< double >::type bandwidth(bandwidthSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_discrepancy(x, y, kind, p, method, lags, curve, bandwidth));
+    return rcpp_result_gen;
+END_RCPP
+}
+// shared_point_weights_check
+Rcpp::List shared_point_weights_check(const Rcpp::List& points_per_particle, const arma::colvec& normalised_log_weights);
+RcppExport SEXP _ilike_shared_point_weights_check(SEXP points_per_particleSEXP, SEXP normalised_log_weightsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type points_per_particle(points_per_particleSEXP);
+    Rcpp::traits::input_parameter< const arma::colvec& >::type normalised_log_weights(normalised_log_weightsSEXP);
+    rcpp_result_gen = Rcpp::wrap(shared_point_weights_check(points_per_particle, normalised_log_weights));
+    return rcpp_result_gen;
+END_RCPP
+}
+// copy_audit
+Rcpp::List copy_audit(const Rcpp::List& model_R, const Rcpp::List& parameters_R, const Rcpp::List& algorithm_parameter_list_R, const Rcpp::List& mcmc_termination_method_R, const Rcpp::List& mcmc_weights_method_R, size_t seed_value);
+RcppExport SEXP _ilike_copy_audit(SEXP model_RSEXP, SEXP parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP mcmc_termination_method_RSEXP, SEXP mcmc_weights_method_RSEXP, SEXP seed_valueSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_R(parameters_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type algorithm_parameter_list_R(algorithm_parameter_list_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type mcmc_termination_method_R(mcmc_termination_method_RSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type mcmc_weights_method_R(mcmc_weights_method_RSEXP);
+    Rcpp::traits::input_parameter< size_t >::type seed_value(seed_valueSEXP);
+    rcpp_result_gen = Rcpp::wrap(copy_audit(model_R, parameters_R, algorithm_parameter_list_R, mcmc_termination_method_R, mcmc_weights_method_R, seed_value));
+    return rcpp_result_gen;
+END_RCPP
+}
+// do_path_estimate_check
+Rcpp::List do_path_estimate_check(const Rcpp::List& model_R, const std::string& variable, const Rcpp::List& parameters_in, const arma::mat& points, const arma::rowvec& root, const arma::mat& V, size_t neighbours, size_t reps, bool fresh, size_t seed);
+RcppExport SEXP _ilike_do_path_estimate_check(SEXP model_RSEXP, SEXP variableSEXP, SEXP parameters_inSEXP, SEXP pointsSEXP, SEXP rootSEXP, SEXP VSEXP, SEXP neighboursSEXP, SEXP repsSEXP, SEXP freshSEXP, SEXP seedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type variable(variableSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_in(parameters_inSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type points(pointsSEXP);
+    Rcpp::traits::input_parameter< const arma::rowvec& >::type root(rootSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type V(VSEXP);
+    Rcpp::traits::input_parameter< size_t >::type neighbours(neighboursSEXP);
+    Rcpp::traits::input_parameter< size_t >::type reps(repsSEXP);
+    Rcpp::traits::input_parameter< bool >::type fresh(freshSEXP);
+    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(do_path_estimate_check(model_R, variable, parameters_in, points, root, V, neighbours, reps, fresh, seed));
+    return rcpp_result_gen;
+END_RCPP
+}
+// do_selected_variances
+arma::colvec do_selected_variances(const arma::mat& P, const arma::mat& U, const arma::mat& A);
+RcppExport SEXP _ilike_do_selected_variances(SEXP PSEXP, SEXP USEXP, SEXP ASEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::mat& >::type P(PSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type U(USEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type A(ASEXP);
+    rcpp_result_gen = Rcpp::wrap(do_selected_variances(P, U, A));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ilike_transport_plan
+arma::mat ilike_transport_plan(const arma::colvec& mu, const arma::colvec& nu, const arma::mat& D);
+RcppExport SEXP _ilike_ilike_transport_plan(SEXP muSEXP, SEXP nuSEXP, SEXP DSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::colvec& >::type mu(muSEXP);
+    Rcpp::traits::input_parameter< const arma::colvec& >::type nu(nuSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type D(DSEXP);
+    rcpp_result_gen = Rcpp::wrap(ilike_transport_plan(mu, nu, D));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
-    {"_ilike_do_evaluate_gradient_log", (DL_FUNC) &_ilike_do_evaluate_gradient_log, 6},
-    {"_ilike_do_gradients_at_stored_points", (DL_FUNC) &_ilike_do_gradients_at_stored_points, 5},
-    {"_ilike_do_evaluate_hessian_log", (DL_FUNC) &_ilike_do_evaluate_hessian_log, 6},
-    {"_ilike_do_evaluate_gradients_at_points", (DL_FUNC) &_ilike_do_evaluate_gradients_at_points, 8},
-    {"_ilike_do_forward_backward", (DL_FUNC) &_ilike_do_forward_backward, 7},
-    {"_ilike_do_evaluate_log", (DL_FUNC) &_ilike_do_evaluate_log, 7},
-    {"_ilike_do_predictive_score", (DL_FUNC) &_ilike_do_predictive_score, 8},
-    {"_ilike_do_evaluate_terms", (DL_FUNC) &_ilike_do_evaluate_terms, 5},
-    {"_ilike_do_get_data", (DL_FUNC) &_ilike_do_get_data, 1},
-    {"_ilike_do_simulate_forecast", (DL_FUNC) &_ilike_do_simulate_forecast, 6},
-    {"_ilike_do_plate_functions", (DL_FUNC) &_ilike_do_plate_functions, 3},
-    {"_ilike_do_discrepancy", (DL_FUNC) &_ilike_do_discrepancy, 8},
-    {"_ilike_shared_point_weights_check", (DL_FUNC) &_ilike_shared_point_weights_check, 2},
-    {"_ilike_copy_audit", (DL_FUNC) &_ilike_copy_audit, 6},
-    {"_ilike_do_path_estimate_check", (DL_FUNC) &_ilike_do_path_estimate_check, 10},
-    {"_ilike_do_simulate_unnormalised", (DL_FUNC) &_ilike_do_simulate_unnormalised, 7},
-    {"_ilike_do_recipe_factor_index", (DL_FUNC) &_ilike_do_recipe_factor_index, 1},
-    {"_ilike_do_laplace", (DL_FUNC) &_ilike_do_laplace, 15},
-    {"_ilike_do_inla_points", (DL_FUNC) &_ilike_do_inla_points, 16},
-    {"_ilike_do_selected_variances", (DL_FUNC) &_ilike_do_selected_variances, 3},
-    {"_ilike_ilike_transport_plan", (DL_FUNC) &_ilike_ilike_transport_plan, 3},
     {"_ilike_reset_informs", (DL_FUNC) &_ilike_reset_informs, 0},
     {"_ilike_ilike_rdtsc", (DL_FUNC) &_ilike_ilike_rdtsc, 0},
     {"_ilike_ilike_language_syntax_tree", (DL_FUNC) &_ilike_ilike_language_syntax_tree, 3},
@@ -1083,6 +1062,20 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_do_ensemble_kalman_filter", (DL_FUNC) &_ilike_do_ensemble_kalman_filter, 10},
     {"_ilike_do_particle_filter", (DL_FUNC) &_ilike_do_particle_filter, 10},
     {"_ilike_do_particle_filter_with_policy", (DL_FUNC) &_ilike_do_particle_filter_with_policy, 8},
+    {"_ilike_do_evaluate_gradient_log", (DL_FUNC) &_ilike_do_evaluate_gradient_log, 6},
+    {"_ilike_do_gradients_at_stored_points", (DL_FUNC) &_ilike_do_gradients_at_stored_points, 5},
+    {"_ilike_do_evaluate_hessian_log", (DL_FUNC) &_ilike_do_evaluate_hessian_log, 6},
+    {"_ilike_do_evaluate_gradients_at_points", (DL_FUNC) &_ilike_do_evaluate_gradients_at_points, 8},
+    {"_ilike_do_forward_backward", (DL_FUNC) &_ilike_do_forward_backward, 7},
+    {"_ilike_do_evaluate_log", (DL_FUNC) &_ilike_do_evaluate_log, 7},
+    {"_ilike_do_predictive_score", (DL_FUNC) &_ilike_do_predictive_score, 8},
+    {"_ilike_do_evaluate_terms", (DL_FUNC) &_ilike_do_evaluate_terms, 5},
+    {"_ilike_do_get_data", (DL_FUNC) &_ilike_do_get_data, 1},
+    {"_ilike_do_simulate_forecast", (DL_FUNC) &_ilike_do_simulate_forecast, 6},
+    {"_ilike_do_simulate_unnormalised", (DL_FUNC) &_ilike_do_simulate_unnormalised, 7},
+    {"_ilike_do_recipe_factor_index", (DL_FUNC) &_ilike_do_recipe_factor_index, 1},
+    {"_ilike_do_laplace", (DL_FUNC) &_ilike_do_laplace, 15},
+    {"_ilike_do_inla_points", (DL_FUNC) &_ilike_do_inla_points, 16},
     {"_ilike_do_mfds_groups", (DL_FUNC) &_ilike_do_mfds_groups, 12},
     {"_ilike_do_mfds_groups_target", (DL_FUNC) &_ilike_do_mfds_groups_target, 0},
     {"_ilike_do_mfds_groups_target_gradient", (DL_FUNC) &_ilike_do_mfds_groups_target_gradient, 0},
@@ -1098,6 +1091,13 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_covariance_tools_check", (DL_FUNC) &_ilike_covariance_tools_check, 3},
     {"_ilike_path_tree_check", (DL_FUNC) &_ilike_path_tree_check, 5},
     {"_ilike_sample_store_check", (DL_FUNC) &_ilike_sample_store_check, 0},
+    {"_ilike_do_plate_functions", (DL_FUNC) &_ilike_do_plate_functions, 3},
+    {"_ilike_do_discrepancy", (DL_FUNC) &_ilike_do_discrepancy, 8},
+    {"_ilike_shared_point_weights_check", (DL_FUNC) &_ilike_shared_point_weights_check, 2},
+    {"_ilike_copy_audit", (DL_FUNC) &_ilike_copy_audit, 6},
+    {"_ilike_do_path_estimate_check", (DL_FUNC) &_ilike_do_path_estimate_check, 10},
+    {"_ilike_do_selected_variances", (DL_FUNC) &_ilike_do_selected_variances, 3},
+    {"_ilike_ilike_transport_plan", (DL_FUNC) &_ilike_ilike_transport_plan, 3},
     {NULL, NULL, 0}
 };
 
