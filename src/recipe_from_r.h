@@ -2,8 +2,11 @@
 #define RECIPE_FROM_R_H
 
 #include <RcppArmadillo.h>
+#include <map>
 #include <set>
 #include <string>
+#include <vector>
+#include "parameters.h"
 #include "recipe_value.h"
 
 namespace ilike
@@ -22,8 +25,13 @@ SEXP recipe_to_R(const RecipeValue &x);
 Rcpp::DataFrame table_to_R(const RecipeValue &columns);
 
 // A result whose first entry is "value" as R has it: that number, with every
-// other entry as an attribute; those named in tables are data frames.
-Rcpp::NumericVector result_to_R(const RecipeValue &result, const std::set<std::string> &tables = {});
+// other entry as an attribute, in the same order; those named in tables are data
+// frames, and those named in made are given there (what only R's side can make).
+Rcpp::NumericVector result_to_R(const RecipeValue &result, const std::set<std::string> &tables = {},
+                                const std::map<std::string, Rcpp::RObject> &made = {});
+
+// The points that chains or particles start from: a list, one for each, of named lists.
+std::vector<Parameters> make_initial_points(const Rcpp::List &initial_values);
 
 }
 

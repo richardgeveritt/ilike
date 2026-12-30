@@ -2,7 +2,7 @@
 // the engine's, calls the engine's function of the same name (core_functions.h)
 // or one of its own headers, and turns what comes back into R's: nothing else
 // is done here, so that another language needs only this file written again.
-// (The functions that run an algorithm are still in algorithm_interface.cpp.)
+// (The functions that evaluate, check or fit are still in algorithm_interface.cpp.)
 
 #include <RcppArmadillo.h>
 #include "builtin_registry.h"
@@ -12,11 +12,16 @@
 #include "ilike_spectral.h"
 #include "pareto_smoothing.h"
 #include "recipe_from_r.h"
+#include "smc_mcmc_move.h"
 #include "utils.h"
+#include <map>
+#include <memory>
 
 using ilike::recipe_from_R;
 using ilike::recipe_to_R;
 using ilike::RecipeValue;
+using ilike::result_to_R;
+using ilike::table_to_R;
 
 // ---- before a run
 
@@ -119,6 +124,307 @@ Rcpp::List mfds_moments(SEXP recipe, SEXP constants)
 double mirror_default_target(int d)
 {
   return ilike::mirror_default_target_acceptance(size_t(d));
+}
+
+// ---- the runs (algorithm_interface.cpp). Each argument is converted here, in the
+// order of the function's arguments, but for those that only some runs read.
+
+// [[Rcpp::export]]
+Rcpp::NumericVector do_importance_sampler(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
+                             const Rcpp::List &algorithm_parameter_list_R,
+                             size_t number_of_importance_points,
+                             bool parallel_in, size_t grain_size_in,
+                             const std::string &results_name_in, size_t seed)
+{
+  const RecipeValue model = recipe_from_R(model_R);
+  const RecipeValue parameters = recipe_from_R(parameters_R);
+  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
+  return result_to_R(ilike::do_importance_sampler(
+      model, parameters, algorithm_parameters, number_of_importance_points, parallel_in, grain_size_in,
+      results_name_in, seed), {"components"});
+}
+
+// [[Rcpp::export]]
+Rcpp::NumericVector do_importance_sampler_with_fixed_params(
+    const Rcpp::List &model_R, const Rcpp::List &parameters_R,
+    const Rcpp::List &algorithm_parameter_list_R, const Rcpp::List &fixed_parameter_list,
+    size_t number_of_importance_points, bool parallel_in, size_t grain_size_in,
+    const std::string &results_name_in, size_t seed)
+{
+  const RecipeValue model = recipe_from_R(model_R);
+  const RecipeValue parameters = recipe_from_R(parameters_R);
+  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
+  return result_to_R(ilike::do_importance_sampler_with_fixed_params(
+      model, parameters, algorithm_parameters, [&]() { return ilike::list_to_parameters(fixed_parameter_list); },
+      number_of_importance_points, parallel_in, grain_size_in, results_name_in, seed), {"components"});
+}
+
+// [[Rcpp::export]]
+void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
+             const Rcpp::List &algorithm_parameter_list_R, const Rcpp::List &initial_values,
+             const Rcpp::List &mcmc_termination_method_R,
+             const Rcpp::List &mcmc_weights_method_R, size_t number_of_chains,
+             bool parallel_in, size_t grain_size_in,
+             const std::string &results_name_in, size_t seed)
+{
+  const RecipeValue model = recipe_from_R(model_R);
+  const RecipeValue parameters = recipe_from_R(parameters_R);
+  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
+  const RecipeValue mcmc_termination_method = recipe_from_R(mcmc_termination_method_R);
+  const RecipeValue mcmc_weights_method = recipe_from_R(mcmc_weights_method_R);
+  ilike::do_mcmc(
+      model, parameters, algorithm_parameters, initial_values.size() > 0,
+      [&]() { return ilike::make_initial_points(initial_values); }, mcmc_termination_method, mcmc_weights_method,
+      number_of_chains, parallel_in, grain_size_in, results_name_in, seed);
+}
+
+// [[Rcpp::export]]
+Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
+                                     const Rcpp::List &algorithm_parameter_list_R, const Rcpp::List &initial_values,
+                                     const Rcpp::List &mcmc_termination_method_R,
+                                     const Rcpp::List &mcmc_weights_method_R, size_t number_of_pairs,
+                                     size_t length, size_t lag,
+                                     const std::vector<std::string> &unmoved_variables,
+                                     size_t cap,
+                                     bool parallel_in, size_t grain_size_in,
+                                     const std::string &results_name_in, size_t seed)
+{
+  const RecipeValue model = recipe_from_R(model_R);
+  const RecipeValue parameters = recipe_from_R(parameters_R);
+  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
+  const RecipeValue mcmc_termination_method = recipe_from_R(mcmc_termination_method_R);
+  const RecipeValue mcmc_weights_method = recipe_from_R(mcmc_weights_method_R);
+  return Rcpp::wrap(ilike::do_unbiased_mcmc(
+      model, parameters, algorithm_parameters, initial_values.size() > 0,
+      [&]() { return ilike::make_initial_points(initial_values); }, mcmc_termination_method, mcmc_weights_method,
+      number_of_pairs, length, lag, unmoved_variables, cap, parallel_in, grain_size_in, results_name_in, seed));
+}
+
+// The populations that this run's adaptors were given are an object of the engine
+// that R holds for the next round, and frees.
+// [[Rcpp::export]]
+Rcpp::NumericVector do_smc_mcmc_move(
+    const Rcpp::List &model_R, const Rcpp::List &parameters_R,
+    const Rcpp::List &algorithm_parameter_list_R, size_t number_of_particles,
+    const Rcpp::List &mcmc_termination_method_R, const Rcpp::List &mcmc_weights_method_R,
+    const Rcpp::List &smc_sequencer_method_R, const Rcpp::List &adaptive_target_method_R,
+    const Rcpp::List &smc_termination_method_R, size_t smc_iterations_to_store,
+    bool write_to_file_at_each_iteration, bool parallel_in,
+    size_t grain_size_in, const std::string &results_name_in, size_t seed)
+{
+  const RecipeValue model = recipe_from_R(model_R);
+  const RecipeValue parameters = recipe_from_R(parameters_R);
+  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
+  const RecipeValue mcmc_termination_method = recipe_from_R(mcmc_termination_method_R);
+  const RecipeValue mcmc_weights_method = recipe_from_R(mcmc_weights_method_R);
+  const RecipeValue smc_sequencer_method = recipe_from_R(smc_sequencer_method_R);
+  const RecipeValue adaptive_target_method = recipe_from_R(adaptive_target_method_R);
+  const RecipeValue smc_termination_method = recipe_from_R(smc_termination_method_R);
+  std::unique_ptr<ilike::AdaptationRecord> adaptation_record;
+  const RecipeValue result = ilike::do_smc_mcmc_move(
+      model, parameters, algorithm_parameters, number_of_particles, mcmc_termination_method, mcmc_weights_method,
+      smc_sequencer_method, adaptive_target_method, smc_termination_method, smc_iterations_to_store,
+      write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed,
+      [&](const std::string &kind) { return ilike::list_to_parameters(Rcpp::as<Rcpp::List>(Rcpp::as<Rcpp::List>(model_R[kind])["start"])); },
+      [&]() { return ilike::make_initial_points(Rcpp::List(model_R["continue_particles"])); }, adaptation_record);
+  std::map<std::string, Rcpp::RObject> made;
+  if (adaptation_record)
+    made["adaptation_record"] = Rcpp::XPtr<ilike::AdaptationRecord>(adaptation_record.release(), true);
+  if (result.contains("restored_shifts")) // (numbers with names)
+  {
+    const RecipeValue &shifts = result["restored_shifts"];
+    Rcpp::NumericVector numbers(shifts.size());
+    for (size_t i = 0; i < shifts.size(); ++i)
+      numbers[i] = shifts[i].as_double();
+    numbers.attr("names") = Rcpp::wrap(shifts.names());
+    made["restored_shifts"] = numbers;
+  }
+  return result_to_R(result, {"components", "models"}, made);
+}
+
+// [[Rcpp::export]]
+Rcpp::NumericVector do_smc_marginal(
+    const Rcpp::List &model_R, const Rcpp::List &parameters_R,
+    const Rcpp::List &algorithm_parameter_list_R, size_t number_of_particles,
+    const Rcpp::List &smc_sequencer_method_R, const Rcpp::List &adaptive_target_method_R,
+    const Rcpp::List &smc_termination_method_R, size_t smc_iterations_to_store,
+    bool write_to_file_at_each_iteration, const std::string &results_name_in, size_t seed,
+    const std::string &weighting,
+    const Rcpp::List &mcmc_termination_method_R, const Rcpp::List &mcmc_weights_method_R)
+{
+  const RecipeValue model = recipe_from_R(model_R);
+  const RecipeValue parameters = recipe_from_R(parameters_R);
+  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
+  const RecipeValue smc_sequencer_method = recipe_from_R(smc_sequencer_method_R);
+  const RecipeValue adaptive_target_method = recipe_from_R(adaptive_target_method_R);
+  const RecipeValue smc_termination_method = recipe_from_R(smc_termination_method_R);
+  const RecipeValue mcmc_termination_method = recipe_from_R(mcmc_termination_method_R);
+  const RecipeValue mcmc_weights_method = recipe_from_R(mcmc_weights_method_R);
+  return result_to_R(ilike::do_smc_marginal(
+      model, parameters, algorithm_parameters, number_of_particles, smc_sequencer_method, adaptive_target_method,
+      smc_termination_method, smc_iterations_to_store, write_to_file_at_each_iteration, results_name_in, seed,
+      weighting, mcmc_termination_method, mcmc_weights_method), {"components"});
+}
+
+// [[Rcpp::export]]
+Rcpp::NumericVector do_dc_smc(
+    const Rcpp::List &model_R, const Rcpp::List &parameters_R,
+    const Rcpp::List &algorithm_parameter_list_R, size_t number_of_particles,
+    const Rcpp::List &mcmc_termination_method_R, const Rcpp::List &mcmc_weights_method_R,
+    const Rcpp::List &smc_sequencer_method_R, const Rcpp::List &adaptive_target_method_R,
+    size_t smc_iterations_to_store, bool parallel_in, size_t grain_size_in,
+    const std::string &results_name_in, size_t seed)
+{
+  const RecipeValue model = recipe_from_R(model_R);
+  const RecipeValue parameters = recipe_from_R(parameters_R);
+  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
+  const RecipeValue mcmc_termination_method = recipe_from_R(mcmc_termination_method_R);
+  const RecipeValue mcmc_weights_method = recipe_from_R(mcmc_weights_method_R);
+  const RecipeValue smc_sequencer_method = recipe_from_R(smc_sequencer_method_R);
+  const RecipeValue adaptive_target_method = recipe_from_R(adaptive_target_method_R);
+  return result_to_R(ilike::do_dc_smc(
+      model, parameters, algorithm_parameters, number_of_particles, mcmc_termination_method, mcmc_weights_method,
+      smc_sequencer_method, adaptive_target_method, smc_iterations_to_store, parallel_in, grain_size_in,
+      results_name_in, seed), {"nodes"});
+}
+
+// [[Rcpp::export]]
+Rcpp::DataFrame do_dc_tree(const Rcpp::List &model_R, const Rcpp::List &parameters_R, size_t seed)
+{
+  const RecipeValue model = recipe_from_R(model_R);
+  const RecipeValue parameters = recipe_from_R(parameters_R);
+  return table_to_R(ilike::do_dc_tree(model, parameters, seed));
+}
+
+// [[Rcpp::export]]
+Rcpp::DataFrame do_dc_tree_given(const Rcpp::List &model_R, const Rcpp::List &parameters_R, const Rcpp::List &given_R, size_t seed)
+{
+  const RecipeValue model = recipe_from_R(model_R);
+  const RecipeValue parameters = recipe_from_R(parameters_R);
+  const Parameters given = ilike::list_to_parameters(given_R);
+  return table_to_R(ilike::do_dc_tree_given(model, parameters, given, seed));
+}
+
+// [[Rcpp::export]]
+double
+do_enki(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
+        const Rcpp::List &algorithm_parameter_list_R, size_t number_of_ensemble_members,
+        const Rcpp::List &mcmc_termination_method_R, const Rcpp::List &mcmc_weights_method_R,
+        const Rcpp::List &enk_sequencer_method_R, const Rcpp::List &adaptive_target_method_R,
+        const Rcpp::List &enk_termination_method_R, size_t enk_iterations_to_store,
+        bool write_to_file_at_each_iteration, bool parallel_in,
+        size_t grain_size_in, const std::string &results_name_in, size_t seed)
+{
+  const RecipeValue model = recipe_from_R(model_R);
+  const RecipeValue parameters = recipe_from_R(parameters_R);
+  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
+  const RecipeValue mcmc_termination_method = recipe_from_R(mcmc_termination_method_R);
+  const RecipeValue mcmc_weights_method = recipe_from_R(mcmc_weights_method_R);
+  const RecipeValue enk_sequencer_method = recipe_from_R(enk_sequencer_method_R);
+  const RecipeValue adaptive_target_method = recipe_from_R(adaptive_target_method_R);
+  const RecipeValue enk_termination_method = recipe_from_R(enk_termination_method_R);
+  return ilike::do_enki(
+      model, parameters, algorithm_parameters, number_of_ensemble_members, mcmc_termination_method,
+      mcmc_weights_method, enk_sequencer_method, adaptive_target_method, enk_termination_method,
+      enk_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed);
+}
+
+// [[Rcpp::export]]
+void do_enkmfds(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
+                size_t number_of_ensemble_members, size_t number_of_iterations,
+                double delta_t, size_t iterations_to_store,
+                const std::string &results_name_in, size_t seed,
+                bool parallel_in, size_t grain_size_in,
+                const std::string &noise, double tolerance, bool tolerance_given)
+{
+  const RecipeValue model = recipe_from_R(model_R);
+  const RecipeValue parameters = recipe_from_R(parameters_R);
+  ilike::do_enkmfds(
+      model, parameters, number_of_ensemble_members, number_of_iterations, delta_t, iterations_to_store,
+      results_name_in, seed, parallel_in, grain_size_in, noise, tolerance, tolerance_given);
+}
+
+// [[Rcpp::export]]
+double do_kalman_filter(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
+                        const Rcpp::List &algorithm_parameter_list_R,
+                        size_t kf_iterations_to_store,
+                        bool write_to_file_at_each_iteration,
+                        const std::string &results_name_in,
+                        double steady_state)
+{
+  const RecipeValue model = recipe_from_R(model_R);
+  const RecipeValue parameters = recipe_from_R(parameters_R);
+  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
+  return ilike::do_kalman_filter(
+      model, parameters, algorithm_parameters, kf_iterations_to_store, write_to_file_at_each_iteration,
+      results_name_in, steady_state);
+}
+
+// The smoothed members are written straight into R's memory.
+// [[Rcpp::export]]
+Rcpp::NumericVector do_ensemble_kalman_filter(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
+                                 const Rcpp::List &algorithm_parameter_list_R,
+                                 size_t number_of_ensemble_members,
+                                 size_t enk_iterations_to_store,
+                                 bool write_to_file_at_each_iteration,
+                                 bool parallel_in, size_t grain_size_in,
+                                 const std::string &results_name_in, size_t seed)
+{
+  const RecipeValue model = recipe_from_R(model_R);
+  const RecipeValue parameters = recipe_from_R(parameters_R);
+  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
+  Rcpp::RObject smoothed;
+  Rcpp::NumericVector result = Rcpp::NumericVector::create(ilike::do_ensemble_kalman_filter(
+      model, parameters, algorithm_parameters, number_of_ensemble_members, enk_iterations_to_store,
+      write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed,
+      [&](const std::vector<size_t> &sizes, const std::vector<std::string> &names) {
+        Rcpp::NumericVector members(sizes[0]*sizes[1]*sizes[2]);
+        smoothed = members;
+        members.attr("dim") = Rcpp::IntegerVector::create(int(sizes[0]), int(sizes[1]), int(sizes[2]));
+        members.attr("dimnames") = Rcpp::List::create(R_NilValue, R_NilValue, Rcpp::wrap(names));
+        return members.begin();
+      }));
+  if (!smoothed.isNULL())
+    result.attr("smoothed") = smoothed;
+  return result;
+}
+
+// [[Rcpp::export]]
+Rcpp::NumericVector do_particle_filter(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
+                          const Rcpp::List &algorithm_parameter_list_R,
+                          size_t number_of_particles,
+                          size_t smc_iterations_to_store,
+                          bool write_to_file_at_each_iteration,
+                          bool parallel_in, size_t grain_size_in,
+                          const std::string &results_name_in, size_t seed)
+{
+  const RecipeValue model = recipe_from_R(model_R);
+  const RecipeValue parameters = recipe_from_R(parameters_R);
+  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
+  return result_to_R(ilike::do_particle_filter(
+      model, parameters, algorithm_parameters, number_of_particles, smc_iterations_to_store,
+      write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed));
+}
+
+// [[Rcpp::export]]
+double do_particle_filter_with_policy(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
+                                      const Rcpp::List &algorithm_parameter_list_R,
+                                      size_t number_of_particles,
+                                      const Rcpp::List &A_R, const Rcpp::List &b_R,
+                                      const Rcpp::NumericVector &c_R,
+                                      size_t seed)
+{
+  const RecipeValue model = recipe_from_R(model_R);
+  const RecipeValue parameters = recipe_from_R(parameters_R);
+  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
+  return ilike::do_particle_filter_with_policy(
+      model, parameters, algorithm_parameters, number_of_particles,
+      {size_t(A_R.size()), size_t(b_R.size()), size_t(c_R.size())},
+      [&](size_t k, arma::mat &A, arma::colvec &b, double &c) {
+        A = Rcpp::as<arma::mat>(A_R[k]);
+        b = Rcpp::as<arma::colvec>(b_R[k]);
+        c = c_R[k];
+      }, seed);
 }
 
 // ---- MFDS for a hierarchical model (mfds_groups.cpp)

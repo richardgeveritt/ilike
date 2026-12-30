@@ -77,6 +77,20 @@ RecipeValue::RecipeValue(const std::vector<int> &values)
   this->node->logicals = values;
 }
 
+RecipeValue::RecipeValue(std::vector<double> &&values)
+:node(std::make_shared<Node>())
+{
+  this->node->kind = Kind::Real;
+  this->node->reals = std::move(values);
+}
+
+RecipeValue::RecipeValue(std::vector<int> &&values)
+:node(std::make_shared<Node>())
+{
+  this->node->kind = Kind::Integer;
+  this->node->logicals = std::move(values);
+}
+
 RecipeValue::RecipeValue(const std::vector<bool> &values)
 :node(std::make_shared<Node>())
 {
@@ -141,6 +155,12 @@ const std::vector<double> &RecipeValue::reals() const
 {
   this->require(this->node->kind == Kind::Real, "a vector of reals");
   return this->node->reals;
+}
+
+const std::vector<int> &RecipeValue::ints() const
+{
+  this->require((this->node->kind == Kind::Integer) || (this->node->kind == Kind::Logical), "a vector of whole numbers");
+  return this->node->logicals;
 }
 
 void RecipeValue::set(const std::string &name, const RecipeValue &value)

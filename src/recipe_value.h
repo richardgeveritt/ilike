@@ -63,6 +63,8 @@ public:
   RecipeValue(const std::string &value);
   RecipeValue(const std::vector<double> &values);
   RecipeValue(const std::vector<int> &values);
+  RecipeValue(std::vector<double> &&values); // (these two take the vector over, without copying it)
+  RecipeValue(std::vector<int> &&values);
   RecipeValue(const std::vector<bool> &values);
   RecipeValue(const std::vector<std::string> &values);
   RecipeValue(const arma::mat &value);
@@ -132,9 +134,10 @@ public:
   std::vector<size_t> as_size_ts() const;
   std::vector<std::string> as_strings() const;
   const FunctionReference &as_function() const;
-  // what a matrix, or a vector of reals, holds, without copying it
+  // what a matrix, a vector of reals, or one of whole numbers or logicals holds, without copying it
   const arma::mat &matrix() const;
   const std::vector<double> &reals() const;
+  const std::vector<int> &ints() const;
 
   operator double() const { return this->as_double(); }
   operator bool() const { return this->as_bool(); }

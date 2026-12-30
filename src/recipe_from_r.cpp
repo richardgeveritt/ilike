@@ -3,6 +3,7 @@
 // run, into RecipeValue trees, which are all the core reads.
 
 #include "recipe_from_r.h"
+#include "recipe_internal.h"
 
 namespace ilike
 {
@@ -121,14 +122,14 @@ SEXP recipe_to_R(const RecipeValue &x)
       return R_NilValue;
     case RecipeValue::Kind::Logical:
     {
-      std::vector<int> values = x.as_ints();
+      const std::vector<int> &values = x.ints();
       Rcpp::LogicalVector output(values.size());
       for (size_t i = 0; i < values.size(); ++i)
         output[i] = values[i];
       return output;
     }
     case RecipeValue::Kind::Integer:
-      return Rcpp::wrap(x.as_ints());
+      return Rcpp::wrap(x.ints());
     case RecipeValue::Kind::Real:
       return Rcpp::wrap(x.reals());
     case RecipeValue::Kind::String:
@@ -164,7 +165,8 @@ Rcpp::DataFrame table_to_R(const RecipeValue &columns)
   return Rcpp::DataFrame(list);
 }
 
-Rcpp::NumericVector result_to_R(const RecipeValue &result, const std::set<std::string> &tables)
+Rcpp::NumericVector result_to_R(const RecipeValue &result, const std::set<std::string> &tables,
+                                const std::map<std::string, Rcpp::RObject> &made)
 {
   Rcpp::NumericVector output = Rcpp::wrap(result["value"].reals());
   const std::vector<std::string> names = result.names();
@@ -172,9 +174,58 @@ Rcpp::NumericVector result_to_R(const RecipeValue &result, const std::set<std::s
     if (names[i] != "value")
     {
       // (held before the attribute's name is made, which may make R free what nothing holds)
-      const Rcpp::RObject entry = tables.count(names[i]) ? SEXP(table_to_R(result[i])) : recipe_to_R(result[i]);
+      const auto given = made.find(names[i]);
+      const Rcpp::RObject entry = (given != made.end()) ? SEXP(given->second)
+                                : tables.count(names[i]) ? SEXP(table_to_R(result[i])) : recipe_to_R(result[i]);
       output.attr(names[i]) = entry;
     }
+  return output;
+}
+
+std::vector<Parameters> make_initial_points(const Rcpp::List &initial_values) {
+  std::vector<Parameters> output;
+  output.reserve(initial_values.size());
+
+  for (size_t i = 0; i < initial_values.size(); ++i) {
+    Parameters current_parameters;
+    if (Rf_isNewList(initial_values[i])) {
+      Rcpp::List list_params = initial_values[i];
+      if (list_params.size() > 0) {
+        Rcpp::CharacterVector names = list_params.names();
+
+        for (size_t i = 0; i < names.size(); ++i) {
+          // (a matrix first: the vector test is also true for a matrix,
+          // which then lost its shape)
+          if (Rf_isMatrix(list_params[Rcpp::as<std::string>(names[i])])) {
+            arma::mat param = list_params[Rcpp::as<std::string>(names[i])];
+            current_parameters[Rcpp::as<std::string>(names[i])] = param;
+          } else if (isDoubleInList(recipe_from_R(list_params), Rcpp::as<std::string>(names[i]))) {
+            double param = list_params[Rcpp::as<std::string>(names[i])];
+            current_parameters[Rcpp::as<std::string>(names[i])] = param;
+          } else if (isNumericVectorInList(recipe_from_R(list_params),
+                                           Rcpp::as<std::string>(names[i]))) {
+            Rcpp::NumericVector param = list_params[Rcpp::as<std::string>(names[i])];
+            current_parameters[Rcpp::as<std::string>(names[i])] =
+                Rcpp::as<arma::colvec>(param);
+          } else if (isNumericMatrixInList(recipe_from_R(list_params),
+                                           Rcpp::as<std::string>(names[i]))) {
+            arma::mat param = list_params[Rcpp::as<std::string>(names[i])];
+            current_parameters[Rcpp::as<std::string>(names[i])] = param;
+          } else {
+            ilike::stop("Initial value must be a float/double, vector or matrix.");
+          }
+        }
+      } else {
+        ilike::stop("List of initial values has empty entries.");
+      }
+
+      output.push_back(current_parameters);
+    } else {
+      ilike::stop("List of initial values must be a list (over chains) of "
+                 "lists, each of which contain the initial parameters.");
+    }
+  }
+
   return output;
 }
 

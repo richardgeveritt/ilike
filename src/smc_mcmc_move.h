@@ -443,6 +443,8 @@ public:
     // (NS-H) a record reads each particle's factor outputs: rich generations
     if (record_in != NULL) this->force_rich_generations = true; }
   const SMCEstimatorRecord* get_estimator_record() const { return this->estimator_record.get(); }
+  // (at the end of a run: the caller may move out what the record holds)
+  std::shared_ptr<SMCEstimatorRecord> take_estimator_record() { return std::move(this->estimator_record); }
   void record_schedule_history() { this->schedule_history.reset(new ScheduleHistory()); }
   const ScheduleHistory* get_schedule_history() const { return this->schedule_history.get(); }
   void record_adaptation() { this->adaptation_record.reset(new AdaptationRecord()); }
