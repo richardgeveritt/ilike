@@ -4,12 +4,11 @@
 #include "resampling_scheme.h"
 #include "linear_algebra.h"
 
-#include <condition_variable>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <vector>
 #include "annealed_path.h"
+#include "sampler_pool.h"
 
 namespace ilike
 {
@@ -120,7 +119,7 @@ public:
   // the data the inner estimators were made with (kept alive here)
   void keep_data(std::shared_ptr<void> kept_in) { this->kept.push_back(kept_in); }
 
-  bool has_path() const { return this->smc != NULL; }
+  bool has_path() const { return bool(this->smc); }
   // (C366) the runs' resampling scheme (the original and any copies made)
   void set_resampling_scheme(ResamplingScheme scheme);
   bool can_draw() const { return this->draw_mcmc != NULL; }
@@ -140,26 +139,8 @@ protected:
                   const std::vector<size_t> &redrawn = std::vector<size_t>(),
                   const Particle* jump_templates = NULL) const;
 
-  // (A2) A run writes to its SMC (its path, starting particles, generator
-  // and sequencer), so runs on several threads at once each take their own
-  // copy: a pool, the original first, with a copy made only when every
-  // copy is in use (one per thread at most). Each run sets everything a
-  // run reads, so which copy it gets does not change its result.
-  SMCMCMCMove* acquire() const;
-  void release(SMCMCMCMove* smc_in) const;
-  struct Lease
-  {
-    const SMCPath* path;
-    SMCMCMCMove* smc;
-    Lease(const SMCPath* path_in) : path(path_in), smc(path_in->acquire()) {}
-    ~Lease() { this->path->release(this->smc); }
-  };
-  mutable std::mutex pool_mutex;
-  mutable std::condition_variable pool_freed;
-  mutable std::vector<std::unique_ptr<SMCMCMCMove>> pool_copies; // (besides the original)
-  mutable std::vector<SMCMCMCMove*> pool_idle;
-
-  mutable std::unique_ptr<SMCMCMCMove> smc;
+  // (A2) the path's SMC, with a copy for each thread that runs it at once
+  SamplerPool<SMCMCMCMove> smc;
   mutable std::unique_ptr<Factors> draw_factors;
   std::unique_ptr<Index> draw_index;
   std::unique_ptr<MCMC> draw_mcmc;

@@ -26,11 +26,8 @@ SMCPath::SMCPath(SMCMCMCMove* smc_in,
   : smc(smc_in), draw_factors(draw_factors_in), draw_index(draw_index_in), draw_mcmc(draw_mcmc_in),
     variables(variables_in), normaliser(normaliser_in)
 {
-  if (this->smc != NULL)
-  {
-    this->smc->set_path_run(true);
-    this->pool_idle.push_back(this->smc.get());
-  }
+  if (this->smc)
+    this->smc.get()->set_path_run(true);
 }
 
 SMCPath::~SMCPath()
@@ -38,13 +35,8 @@ SMCPath::~SMCPath()
 }
 
 SMCPath::SMCPath(const SMCPath &another)
+  : AnnealedPath(another), smc(another.smc)
 {
-  // (the original only: a copy's pool starts with it)
-  if (another.smc != NULL)
-  {
-    this->smc.reset(static_cast<SMCMCMCMove*>(another.smc->smc_duplicate()));
-    this->pool_idle.push_back(this->smc.get());
-  }
   if (another.draw_factors != NULL)
     this->draw_factors.reset(another.draw_factors->duplicate());
   if (another.draw_index != NULL)
@@ -76,61 +68,24 @@ Parameters SMCPath::draw_base(RandomNumberGenerator &rng, const Parameters &give
   return output;
 }
 
-SMCMCMCMove* SMCPath::acquire() const
-{
-  std::unique_lock<std::mutex> lock(this->pool_mutex);
-  if (!this->pool_idle.empty())
-  {
-    SMCMCMCMove* idle = this->pool_idle.back();
-    this->pool_idle.pop_back();
-    return idle;
-  }
-  // every copy is in use: wait for one, and copy it for this run (the pool
-  // grows by one, so a thread waits only while the pool is growing)
-  this->pool_freed.wait(lock, [this] { return !this->pool_idle.empty(); });
-  SMCMCMCMove* idle = this->pool_idle.back();
-  this->pool_idle.pop_back();
-  lock.unlock();
-  SMCMCMCMove* copy = static_cast<SMCMCMCMove*>(idle->smc_duplicate());
-  lock.lock();
-  this->pool_copies.emplace_back(copy);
-  this->pool_idle.push_back(idle);
-  lock.unlock();
-  this->pool_freed.notify_one();
-  return copy;
-}
-
-void SMCPath::release(SMCMCMCMove* smc_in) const
-{
-  {
-    std::lock_guard<std::mutex> lock(this->pool_mutex);
-    this->pool_idle.push_back(smc_in);
-  }
-  this->pool_freed.notify_one();
-}
-
 void SMCPath::link_kernel(const std::vector<const MCMC*> &moves)
 {
-  std::lock_guard<std::mutex> lock(this->pool_mutex);
-  if (this->smc != NULL)
-    this->smc->link_kernel(moves);
-  for (auto &copy : this->pool_copies)
-    copy->link_kernel(moves);
+  this->smc.for_each([&](SMCMCMCMove &sampler) { sampler.link_kernel(moves); });
 }
 
 double SMCPath::log_evidence(RandomNumberGenerator &rng, const Parameters &at) const
 {
-  if (this->smc == NULL)
+  if (!this->smc)
     ilike::stop("normalise = …: this distribution's inner SMC was not built.");
-  Lease lease(this);
+  SamplerPool<SMCMCMCMove>::Lease lease(this->smc);
   RandomNumberGenerator local_rng(rng);
   size_t local_seed = size_t(rng());
   local_rng.seed(local_seed);
-  lease.smc->redirect_random_numbers(&local_rng, &local_seed);
+  lease->redirect_random_numbers(&local_rng, &local_seed);
   Parameters conditioned;
   for (const std::string &name : this->normaliser)
     conditioned[name] = at[name];
-  std::unique_ptr<SMCOutput> output(lease.smc->run(conditioned));
+  std::unique_ptr<SMCOutput> output(lease->run(conditioned));
   return output->log_likelihood;
 }
 
@@ -159,10 +114,10 @@ double SMCPath::run_from(RandomNumberGenerator &rng, std::vector<Parameters> &po
                          const Particle* chain, const std::vector<size_t> &estimated, Particle* end_particle,
                          const std::vector<size_t> &redrawn, const Particle* jump_templates) const
 {
-  if (this->smc == NULL)
+  if (!this->smc)
     ilike::stop("engine = smc(…): this distribution's inner SMC was not built.");
-  Lease lease(this);
-  SMCMCMCMove* run_smc = lease.smc;
+  SamplerPool<SMCMCMCMove>::Lease lease(this->smc);
+  SMCMCMCMove* run_smc = lease.get();
   run_smc->set_caller_tuning(tuning);
   // the run's random numbers: a stream of its own, seeded from rng (the SMC
   // seeds its generators from its seed counter)
@@ -279,10 +234,10 @@ arma::mat SMCPath::conditional_state(RandomNumberGenerator &rng, const Parameter
                                      const Particle* chain, const std::vector<size_t> &estimated, Particle* chosen_particle,
                                      CoupledCategoricalDraws* coupled) const
 {
-  if (this->smc == NULL)
+  if (!this->smc)
     ilike::stop("conditional_smc(" + variable + ", …): the move's sampler was not built.");
-  Lease lease(this);
-  SMCMCMCMove* run_smc = lease.smc;
+  SamplerPool<SMCMCMCMove>::Lease lease(this->smc);
+  SMCMCMCMove* run_smc = lease.get();
   run_smc->set_caller_tuning(tuning);
   // (the run's random numbers: a stream of its own, as run_from's)
   RandomNumberGenerator local_rng(rng);
@@ -351,11 +306,7 @@ void SMCPath::draw(RandomNumberGenerator &rng, Parameters &state, const Paramete
 
 void SMCPath::set_resampling_scheme(ResamplingScheme scheme)
 {
-  std::lock_guard<std::mutex> lock(this->pool_mutex);
-  if (this->smc != NULL)
-    this->smc->set_resampling_scheme(scheme);
-  for (auto &copy : this->pool_copies)
-    copy->set_resampling_scheme(scheme);
+  this->smc.for_each([&](SMCMCMCMove &sampler) { sampler.set_resampling_scheme(scheme); });
 }
 
 }

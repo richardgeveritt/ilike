@@ -188,10 +188,13 @@ protected:
 
   // false if the in-place path does not apply to this particle; with adapt,
   // each element's kernel adapts after its update
+  // reversed: the elements in reverse order (move_in_place_reversed); an
+  // argument, not a member, since threads share the scan (kernel = w; C5320)
   bool scan_in_place(RandomNumberGenerator &rng,
                      Particle &particle,
                      bool adapt = false,
-                     CoupledElementDraws* coupled = NULL) const;
+                     CoupledElementDraws* coupled = NULL,
+                     bool reversed = false) const;
   // element e's kernel (NULL for gibbs scans), and its current step
   ElementRandomWalkProposalKernel* element_kernel(size_t e) const;
   double step_scale(size_t e) const;
@@ -202,7 +205,6 @@ protected:
                       const std::vector<size_t> &offsets,
                       size_t number_of_rows);
   double smc_constant = 0.0; // > 0: smc_adapt = gaussian(c) on the elements
-  mutable bool reversed_order = false; // (U5a: move_in_place_reversed)
 
   std::string variable;
   std::vector<size_t> rows;

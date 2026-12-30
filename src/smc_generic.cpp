@@ -259,7 +259,7 @@ Particle SMCGeneric::run_given(RandomNumberGenerator &rng, const std::vector<Par
   arma::colvec weights(this->number_of_particles);
   for (size_t t = 1; t < schedule.size(); ++t)
   {
-    ilike::check_user_interrupt();
+    check_interrupt(); // (nothing on a worker thread, where R may not be called)
     set_step(schedule[t]);
     output->normalise_and_resample_weights();
     Particles* current = &output->back();

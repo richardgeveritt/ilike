@@ -53,10 +53,7 @@ void SplitMergeMCMC::make_copy(const SplitMergeMCMC &another)
   this->labels = another.labels;
   this->anchors = another.anchors;
   this->anneal = another.anneal;
-  if (another.sampler != NULL)
-    this->sampler.reset(static_cast<SMCGeneric*>(another.sampler->smc_duplicate()));
-  else
-    this->sampler.reset();
+  this->sampler = another.sampler;
 }
 
 Kernel* SplitMergeMCMC::duplicate() const
@@ -76,15 +73,14 @@ MetropolisHastingsMCMC* SplitMergeMCMC::metropolis_hastings_mcmc_duplicate() con
 
 void SplitMergeMCMC::set_resampling_scheme(ResamplingScheme scheme_in)
 {
-  if (this->sampler != NULL)
-    this->sampler->set_resampling_scheme(scheme_in, true);
+  this->sampler.for_each([&](SMCGeneric &one) { one.set_resampling_scheme(scheme_in, true); });
 }
 
 Particle SplitMergeMCMC::move(RandomNumberGenerator &rng,
                               const Particle &particle) const
 {
   const std::string who = "conditional_smc(" + this->variable + ", …, sequence = split_merge())";
-  if (this->sampler == NULL)
+  if (!this->sampler)
     ilike::stop(who + ": the move's sampler was not built.");
   const arma::mat* found = static_cast<const Parameters&>(particle.parameters).find_vector(this->variable);
   if (found == NULL)
@@ -179,7 +175,7 @@ Particle SplitMergeMCMC::move(RandomNumberGenerator &rng,
   point[SplitMergeMCMC::order_variable(this->variable)] = arma::mat(order);
   point[SplitMergeMCMC::labels_variable(this->variable)] = arma::mat(arma::rowvec(block_labels));
   std::vector<Parameters> points;
-  for (size_t i = 0; i < this->sampler->get_number_of_particles(); ++i)
+  for (size_t i = 0; i < this->sampler.get()->get_number_of_particles(); ++i)
     points.push_back(point.deep_copy());
   std::vector<Parameters> reference(m, point);
   // the schedule: the step t = 1, …, m; annealed (the paper's §3.4), also
@@ -203,9 +199,15 @@ Particle SplitMergeMCMC::move(RandomNumberGenerator &rng,
   RandomNumberGenerator local_rng(rng);
   size_t local_seed = size_t(rng());
   local_rng.seed(local_seed);
-  this->sampler->redirect_random_numbers(&local_rng, &local_seed);
-  Particle chosen = this->sampler->run_given(local_rng, points, schedule, reference);
-  arma::mat drawn = static_cast<const Parameters&>(chosen.parameters)[this->variable];
+  arma::mat drawn;
+  {
+    // (the chosen particle points at the leased sampler's factors: dropped
+    // before another thread may have the sampler)
+    SamplerPool<SMCGeneric>::Lease lease(this->sampler);
+    lease->redirect_random_numbers(&local_rng, &local_seed);
+    const Particle chosen = lease->run_given(local_rng, points, schedule, reference);
+    drawn = chosen.parameters[this->variable];
+  }
 
   // (T1b-Q4) the blocks' labels drawn uniformly among the free ones,
   // distinct: the blocks in the order of the anchors, each label the k-th of

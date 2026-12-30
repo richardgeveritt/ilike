@@ -15,6 +15,18 @@ mis_run = function(lines, particles, seed = 1, ...)
   list(z = z, o = ilike::load_smc_output("r", wide = TRUE))
 }
 
+# eight chains of MCMC from one starting point: every stored value
+mis_chains = function(lines, start, parallel)
+{
+  folder = tempfile()
+  dir.create(folder)
+  old = setwd(folder)
+  on.exit({ setwd(old); unlink(folder, recursive = TRUE) })
+  writeLines(lines, "m.ilike")
+  suppressMessages(ilike::MCMC("m.ilike", number_of_chains = 8, seed = 1, results_name = "r", parallel = parallel, initial_values = rep(list(start), 8)))
+  ilike::load_mcmc_output("r")$Value
+}
+
 # theta ~ N(0, 2^2), z_t ~ N(theta, 0.8^2), y_t ~ N(z_t, 1), t = 1, 2, 3
 mis_y = c(1.9, 0.4, -0.7)
 mis_model = function(move, sequence, data = "  for (t in 1:3) y[t] ~ norm(z[t], 1)", extra = NULL)
@@ -47,6 +59,49 @@ test_that("moves inside SMC leave an intermediate target of an annealing invaria
     expect_invariant(mis_run(mis_model(move, "annealing(p, [0, 0.3, 1])"), if (grepl("conditional_smc", move)) 15000 else 40000), mis_exact(0.3))
   # in parallel too (the paths' samplers are copied)
   expect_invariant(mis_run(mis_model(mis_moves[2], "annealing(p, [0, 0.3, 1])"), 40000, parallel = TRUE), mis_exact(0.3))
+})
+
+# (C5320) the bridges run the cycle's own w, which the threads share: its reverse pass must not turn round
+# another thread's scan. Closeness to the exact answer does not show this, so the runs are compared exactly
+test_that("moves with bridges and a kernel in a loop: a parallel run is the sequential one", {
+  loops = c("  for (t in 1:3) move w = metropolis(norm_rw(z[t], 0.9))", "  for (t in 1:3) move w = gibbs(z[t])")
+  for (move in mis_moves[c(2, 6)])
+    for (w in loops)
+    {
+      lines = mis_model(move, "annealing(p, [0, 0.3, 1])")
+      lines[grep("move w", lines)] = w
+      runs = lapply(c(FALSE, TRUE), function(parallel) mis_run(lines, 1000, parallel = parallel))
+      expect_identical(as.numeric(runs[[2]]$z), as.numeric(runs[[1]]$z))
+      columns = c("theta_1", "z_1", "z_2", "z_3", "LogWeight")
+      expect_identical(runs[[2]]$o[, columns], runs[[1]]$o[, columns])
+    }
+  # and the chains of MCMC
+  for (move in mis_moves[c(2, 6)])
+  {
+    lines = mis_model(move, "none")
+    lines[grep("sequence =", lines)] = "  termination = iterations(200)"
+    start = list(theta = 0, z = matrix(0, 3, 1))
+    expect_identical(mis_chains(lines, start, TRUE), mis_chains(lines, start, FALSE))
+  }
+})
+
+# (C5330) the move's inner sampler: each thread has a copy of its own (one shared by all crashed R)
+test_that("the split-merge sampler: a parallel run is the sequential one", {
+  for (anneal in c("", "anneal = true"))
+  {
+    lines = function(last)
+      c("data { y = [-1.2, -0.9, 0.3, 1.1, 1.4] }", "model {", "  p ~ dirichlet([1, 1, 1, 1, 1])", "  for (i in 1:5) z[i] ~ categorical(p)", "  for (k in 1:5) mu[k] ~ norm(0, 2)",
+        "  for (i in 1:5) y[i] ~ norm(mu[z[i]], 0.5)", "  integrate p with conjugate", "  integrate mu with conjugate", "}", "algorithm s {",
+        paste0("  move s = conditional_smc(z, particles = 3, sequence = split_merge(", anneal, "))"), last, "}")
+    runs = lapply(c(FALSE, TRUE), function(parallel) mis_run(lines("  sequence = annealing(q, [0, 0.3, 1])"), 1000, parallel = parallel))
+    expect_identical(as.numeric(runs[[2]]$z), as.numeric(runs[[1]]$z))
+    columns = c(paste0("z_", 1:5), "LogWeight")
+    expect_identical(runs[[2]]$o[, columns], runs[[1]]$o[, columns])
+    start = list(z = matrix(1, 5, 1))
+    sequential = mis_chains(lines("  termination = iterations(200)"), start, FALSE)
+    expect_identical(mis_chains(lines("  termination = iterations(200)"), start, TRUE), sequential)
+    expect_gt(length(unique(sequential)), 1)
+  }
 })
 
 test_that("moves inside SMC leave an intermediate target of other sequences invariant", {

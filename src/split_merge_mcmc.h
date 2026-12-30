@@ -6,6 +6,7 @@
 #include <memory>
 #include "metropolis_hastings_mcmc.h"
 #include "resampling_scheme.h"
+#include "sampler_pool.h"
 
 namespace ilike
 {
@@ -93,7 +94,8 @@ protected:
   size_t labels = 0;
   size_t anchors = 2;  // (T1 stage c) A
   bool anneal = false; // (T1 stage c) the paper's §3.4 sequence
-  mutable std::unique_ptr<SMCGeneric> sampler;
+  // (C5330) with a copy for each thread that runs the move at once
+  SamplerPool<SMCGeneric> sampler;
 };
 
 }

@@ -433,7 +433,8 @@ static double follow_by_mode(RandomNumberGenerator &rng, CoupledElementDraws &co
 bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
                                            Particle &particle,
                                            bool adapt,
-                                           CoupledElementDraws* coupled) const
+                                           CoupledElementDraws* coupled,
+                                           bool reversed) const
 {
   VectorFactorVariables* factor_variables = dynamic_cast<VectorFactorVariables*>(particle.factor_variables.get());
   if ((factor_variables == NULL) || (particle.ensemble_factor_variables != NULL) || (this->index == NULL))
@@ -626,7 +627,7 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
   for (size_t e_order = 0; e_order < (locally_balanced ? size_t(0) : this->rows.size()); ++e_order)
   {
     // (U5a) move_in_place_reversed: the elements in reverse order
-    const size_t e = this->reversed_order ? (this->rows.size() - 1 - e_order) : e_order;
+    const size_t e = reversed ? (this->rows.size() - 1 - e_order) : e_order;
     row = this->rows[e];
     column = this->columns[e];
     // (C468) an entry beyond the model indicator's value: not in the target
@@ -1093,9 +1094,7 @@ bool InPlaceElementScanMCMC::scan_in_place(RandomNumberGenerator &rng,
 
 void InPlaceElementScanMCMC::move_in_place_reversed(RandomNumberGenerator &rng, Particle &particle) const
 {
-  this->reversed_order = true;
-  bool done = this->scan_in_place(rng, particle);
-  this->reversed_order = false;
+  bool done = this->scan_in_place(rng, particle, false, NULL, true);
   if (!done)
   {
     if (this->is_gibbs())
