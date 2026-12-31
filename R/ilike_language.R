@@ -531,23 +531,6 @@ imported_files <- function(x)
   c(own, unlist(lapply(unname(x), imported_files), recursive = FALSE))
 }
 
-# The constants given for imported files (by the import's name) that were
-# compiled with another value, as "name = value" texts
-changed_import_constants <- function(x, given)
-{
-  if (!is.list(x) || length(given) == 0)
-    return(character(0))
-  if (!is.null(names(x)) && ("import_name" %in% names(x)) && is.list(x[["model"]]))
-  {
-    mine = given[[x[["import_name"]]]]
-    fixed = x[["model"]][["compiled_constants"]]
-    changed = Filter(function(key) !same_constant_value(fixed[[key]], mine[[key]]), intersect(names(mine), names(fixed)))
-    return(c(if (length(changed) > 0) paste0(x[["import_name"]], "'s ", changed, " = ", vapply(mine[changed], short_value, character(1))),
-             changed_import_constants(x[["model"]], mine[vapply(mine, is.list, logical(1))])))
-  }
-  unlist(lapply(unname(x), changed_import_constants, given = given))
-}
-
 # A constant's value in a message
 short_value <- function(value)
 {
@@ -647,265 +630,76 @@ prepare_recipe <- function(recipe, algorithm, given_values, transform_allowed = 
   if (!identical(recipe$language, "ilike"))
   {
     if (!is.null(algorithm))
-      stop("algorithm: only recipes in the ilike language have named algorithms.")
+      stop("algorithm: only recipes in the ilike language have named algorithms.", call. = FALSE)
     return(list(recipe = recipe, constants = given_values, settings = list()))
   }
-
-  available = names(recipe$algorithms)
-  if (is.null(algorithm))
-  {
-    if (length(available) > 1)
-      stop(paste("The recipe has several algorithms (", paste(available, collapse = ", "),
-                 "): choose one with algorithm = \"...\".", sep = ""))
-    algorithm = if (length(available) == 1) available else NULL
-  }
-  else if (!(algorithm %in% available))
-  {
-    stop(paste("The recipe has no algorithm called ", algorithm, " (algorithms: ",
-               if (length(available) == 0) "none" else paste(available, collapse = ", "), ").", sep = ""))
-  }
-
-  prepared = recipe
-  prepared$algorithms = NULL
-  prepared$source = NULL # (what compiling again needs: not the engine's)
   # (internal, for tests: options(ilike.mixture_gaussian = FALSE) evaluates
-  # the components of proposal = mixture(…) one by one, not together)
+  # the components of proposal = mixture(...) one by one, not together)
   if (!isTRUE(getOption("ilike.mixture_gaussian", TRUE)))
-    prepared$mixture_gaussian = FALSE
-  # (the engine expects this entry, empty when there are no moves)
-  prepared["order_of_mcmc"] = list(NULL)
-  settings = list()
+    recipe$mixture_gaussian = FALSE
   if (!is.null(algorithm))
-  {
-    chosen = recipe$algorithms[[algorithm]]
-    settings = chosen$settings
-    if (is.null(settings))
-      settings = list()
-    chosen$settings = NULL
-    # what the section set, for the check that the algorithm run reads every line of it
-    # (check_section_methods here, check_section_keys in the engine)
-    prepared$ilike_section_keys = setdiff(names(chosen), "method")
-    prepared$ilike_section_methods = unique(unlist(lapply(chosen$method, names)))
-    .ilike_env$methods_read = character(0)
-    for (key in names(chosen))
-    {
-      # the model's settings (the time index of a state-space model) and the
-      # algorithm's are both method entries
-      if (key == "method" && !is.null(prepared$method))
-        prepared$method = c(prepared$method, chosen$method)
-      else
-        prepared[key] = list(chosen[[key]]) # ([[<- with NULL would remove the entry)
-    }
-  }
+    algorithm = as.character(algorithm)
+  if (!is.list(given_values))
+    given_values = as.list(given_values)
+  prepare = function(can_compile_again)
+    prepare_recipe_in_core(recipe, algorithm, given_values, transform_allowed, enk_likelihood_allowed, imports_complete, sets_constants, can_compile_again)
+  prepared = from_core(prepare(TRUE))
 
-  # constants: the file's defaults, overridden by those given at run time
-  constants = recipe$constants
-  # (IF2) values given for an imported file, by the import's name
-  aliases = import_names(recipe)
-  import_given = list()
-  for (alias in intersect(names(given_values), aliases))
+  # (C2520) constants fixed when compiling, given other values: compiled again, here
+  if (!is.null(prepared$compile_again))
   {
-    if (!is.list(given_values[[alias]]))
-      stop(paste("The constants of the imported file ", alias, " are given as a list: ", alias,
-                 " = list(name = value, ...).", sep = ""), call. = FALSE)
-    import_given[[alias]] = given_values[[alias]]
-    given_values[[alias]] = NULL
-  }
-  if (length(given_values) > 0)
-  {
-    given = names(given_values)
-    if (is.null(given) || any(given == ""))
-    {
-      # a converted old file declares p1, p2, ...: an unnamed list is matched
-      # to them in order, as in the old format
-      declared = recipe$declared_constants
-      if ((is.null(given) || all(given == "")) && length(declared) > 0 && all(grepl("^p[0-9]+$", declared)))
-      {
-        given = paste("p", seq_along(given_values), sep = "")
-        names(given_values) = given
-      }
-      else
-        stop("For a recipe in the ilike language, the run-time constants are given by name (constants = list(name = value, ...)).")
-    }
-    changed = Filter(function(name) {
-      fixed = recipe$compiled_constants[[name]]
-      !is.null(fixed) && !same_constant_value(fixed, given_values[[name]])
-    }, given)
-  }
-  else
-  {
-    given = character(0)
-    changed = character(0)
-  }
-  # (C2580) a name that nothing uses may be a misspelling, or one list shared by
-  # several files: a warning. (p1, p2, ... are the old format's, given by position)
-  unknown = setdiff(given, c(recipe$declared_constants, recipe$cpp_constants$names, names(recipe$constants)))
-  unknown = unknown[!grepl("^p[0-9]+$", unknown)]
-  if (length(unknown) > 0)
-    unknown = unknown[!mentioned_in(unknown, recipe[setdiff(names(recipe), "source")])]
-  if (length(unknown) > 0)
-    warning("constants: ", paste(unknown, collapse = ", "), if (length(unknown) == 1) " is" else " are", " not used: not declared in the ",
-            "file's constants section, nor read by its C++ functions", if (length(recipe$declared_constants) > 0)
-              paste0(" (declared: ", paste(recipe$declared_constants, collapse = ", "), ")") else "", ".", call. = FALSE)
-  # (C2520) constants fixed when compiling, given other values: compiled again
-  changed_imports = unique(changed_import_constants(recipe, import_given))
-  if (length(changed) + length(changed_imports) > 0)
-  {
-    again = recompile_with_constants(recipe, c(given_values, import_given),
-                                     c(if (length(changed) > 0) paste0(changed, " = ", vapply(given_values[changed], short_value, character(1))),
-                                       changed_imports))
+    given_values = prepared$given
+    again = recompile_with_constants(recipe, given_values, vapply(prepared$compile_again, constant_text, character(1), given = given_values))
     if (!is.null(again))
-      return(prepare_recipe(again, algorithm, c(given_values, import_given), transform_allowed = transform_allowed,
+      return(prepare_recipe(again, algorithm, given_values, transform_allowed = transform_allowed,
                             imports_complete = imports_complete, enk_likelihood_allowed = enk_likelihood_allowed))
-    if (length(changed) > 0)
-      stop(paste("The constant ", changed[1], " was fixed when the recipe was compiled (it is used in model statements, ",
-                 "moves on elements or calls to other languages), so it cannot be given another value when running: ",
-                 "compile again with compile(..., constants = list(", changed[1], " = ...)).", sep = ""),
-           call. = FALSE)
+    prepared = from_core(prepare(FALSE), warn = FALSE)
   }
-  for (name in given)
-    constants[[name]] = given_values[[name]]
-  if (is.null(constants))
-    constants = list()
-  check_constant_types(constants, recipe$constant_types)
-  if (length(aliases) > 0)
-    prepared = import_constants(prepared, import_given, imports_complete)
-  # (sets_constants = FALSE: an inner recipe prepared while compiling)
+
+  # what is kept in R: the entries of the section that R's code reads, for the check that
+  # every line of it is read (section_entries_read_in_r), and the models' compiled setters
+  if (prepared$has_section)
+    .ilike_env$methods_read = character(0)
   if (sets_constants && imports_complete)
-    set_run_constants(prepared, constants)
+    set_run_constants(prepared$constant_setters, prepared$read_constants)
   if (sets_constants)
-    set_ode_solvers(prepared, constants)
-  # transform = auto (or a list) in an algorithm section: for IENKI (and MFDS,
-  # which says why it cannot use one); MCMC and SMC moves take their own (C209)
-  # (IF5 (c), C422) likelihood = [obs1, ...] in an algorithm section: for EnKF and IENKI
-  if (!enk_likelihood_allowed && !is.null(algorithm) &&
-      any(sapply(recipe$algorithms[[algorithm]]$method, function(m) "enk_likelihood_index" %in% names(m))))
-    stop("likelihood = [...] in an algorithm section (the factors the ensemble Kalman update uses) is for EnKF and IENKI.",
-         call. = FALSE)
-  if (!transform_allowed && !is.null(prepared[["algorithm_transform"]])) # ([[ ]]: not algorithm_transform_none, C552)
-    stop("transform = ... in an algorithm section is for IENKI; for MCMC and SMC, give it to each move ",
-         "(e.g. move m = metropolis(norm_rw(sigma, 0.5), transform = auto)).", call. = FALSE)
-  list(recipe = prepared, constants = constants, settings = settings)
-}
-
-# (IF2, C419) the names of the files a recipe imports (as pf(inner), kf(inner), ...)
-import_names <- function(x)
-{
-  if (!is.list(x))
-    return(character(0))
-  if (!is.null(names(x)) && ("import_name" %in% names(x)))
-    return(x[["import_name"]])
-  unique(unlist(lapply(x, import_names)))
-}
-
-# (IF2, C419) each imported file runs with its own constants: its defaults,
-# overridden by those given for it from the outer run by the import's name
-# (constants = list(inner = list(c = 2)); a list within it gives the
-# constants of a file the imported file imports). Nothing else passes between
-# the files, so a name in both no longer clashes. complete: refuse a constant
-# the imported file declares with no default that is not given (FALSE while
-# compiling a file that is itself imported: its importer may give it)
-import_constants <- function(x, given, complete = TRUE)
-{
-  if (!is.list(x))
-    return(x)
-  if (!is.null(names(x)) && ("import_name" %in% names(x)) && is.list(x[["model"]]))
   {
-    alias = x[["import_name"]]
-    inner = x[["model"]]
-    constants = x[["constants"]]
-    if (is.null(constants))
-      constants = list()
-    mine = given[[alias]]
-    nested = list()
-    declared = inner[["declared_constants"]]
-    for (key in names(mine))
-    {
-      value = mine[[key]]
-      if (key %in% import_names(inner))
-      {
-        nested[[key]] = value
-        next
-      }
-      if (!(key %in% c(declared, inner[["cpp_constants"]][["names"]])))
-        stop(paste("constants: ", alias, " = list(", key, " = ...): the imported file ", alias, " has no constant ", key,
-                   " (its constants: ", if (length(declared) == 0) "none" else paste(declared, collapse = ", "), ").", sep = ""),
-             call. = FALSE)
-      fixed = inner[["compiled_constants"]][[key]]
-      if (!is.null(fixed) && !same_constant_value(fixed, value))
-        stop(paste("The constant ", key, " of the imported file ", alias, " was fixed when that file was compiled (it is used in ",
-                   "model statements, moves on elements or calls to other languages), so it cannot be given another value.", sep = ""),
-             call. = FALSE)
-      constants[[key]] = value
-    }
-    check_constant_types(constants, inner[["constant_types"]], alias)
-    missing = setdiff(declared, c(names(constants), inner[["outer_constants"]]))
-    if (complete && length(missing) > 0)
-      stop(paste("The imported file ", alias, " has constants with no default that are not given: ", paste(missing, collapse = ", "),
-                 ". Give them from the run as constants = list(", alias, " = list(", missing[1], " = ...)).", sep = ""),
-           call. = FALSE)
-    x["constants"] = list(constants)
-    # the settings taken from the imported file's algorithm section
-    # (particles = n) read its constants (the call's own arguments read the
-    # importer's, in the engine); a constant still missing is reported there
-    for (a in x[["inner_settings"]])
-    {
-      value = x[["parameters"]][[a]]
-      if (is.character(value) && length(value) == 1 && !is.null(constants[[value]]))
-        x[["parameters"]][[a]] = constants[[value]]
-    }
-    x[["model"]] = import_constants(inner, nested, complete)
-    return(x)
+    for (s in prepared$ode_solvers)
+      do.call(.ilike_env$ode_setters[[s[[1]]]], s[-1])
+    note_section_entry_read("ode_solver")
   }
-  for (k in seq_along(x))
-    if (is.list(x[[k]]))
-      x[k] = list(import_constants(x[[k]], given, complete))
-  x
+  prepared[c("recipe", "constants", "settings")]
 }
 
-# (C2520) The constants that the C++ functions of a recipe, and of the files it
-# imports, read as parameters["name"]: put in the table that Parameters'
-# read-only lookup uses for a name the parameters do not have. There is one
-# table for the whole run, so a name read in two files needs one value; what
-# an earlier run left in it is replaced, so a run never reads another's.
-set_run_constants <- function(recipe, constants)
+# "n = 3", or "inner's n = 3" for a constant of an imported file, in a message. path: the
+# constant's name, after those of the imported files that lead to it
+constant_text <- function(path, given)
 {
-  read = c(list(list(file = NULL, reads = recipe$cpp_constants, constants = constants)), import_cpp_constants(recipe))
-  table = list()
-  setters = character(0)
-  for (r in read)
-  {
-    if (is.null(r$reads))
-      next
-    setters = c(setters, r$reads$setter)
-    for (name in r$reads$names)
-    {
-      value = r$constants[[name]]
-      if (is.null(value) && (!(name %in% r$reads$declared) || (name %in% r$outer)))
-        next # (a variable, or data)
-      if (is.null(value))
-        stop("The constant ", name, if (!is.null(r$file)) paste0(" of the imported file ", r$file), " is read by the file's C++ functions ",
-             "and has no value: give it a default in the constants section, or a value for the run.", call. = FALSE)
-      if (!is.numeric(value) && !is.logical(value))
-        next # (a string: Parameters holds numbers)
-      storage.mode(value) = "double"
-      if (!is.null(table[[name]]) && !same_constant_value(table[[name]], value))
-        stop("The constant ", name, " is read by the C++ functions of two files of this run (the file and one it imports), with ",
-             "different values: rename one of them.", call. = FALSE)
-      table[[name]] = value
-    }
-  }
-  setters = unique(setters)
+  value = given
+  for (name in path)
+    value = value[[name]]
+  k = length(path)
+  paste0(if (k > 1) paste0(path[k - 1], "'s "), path[k], " = ", short_value(value))
+}
+
+# (C2520) The constants that the models' C++ functions read as parameters["name"], put in the
+# table that Parameters' read-only lookup uses for a name the parameters do not have: one table
+# for the whole run, given to the setter of each model. What an earlier run left in it is
+# replaced, so a run never reads another's.
+set_run_constants <- function(setters, constants)
+{
+  constants = lapply(constants, function(value) { storage.mode(value) = "double"; value })
   for (key in setdiff(.ilike_env$constants_set_by, setters))
     .ilike_env$constant_setters[[key]](list())
   for (key in setters)
-    .ilike_env$constant_setters[[key]](table)
+    .ilike_env$constant_setters[[key]](constants)
   .ilike_env$constants_set_by = setters
   invisible(NULL)
 }
 
 # How the differential equations of a recipe, and of the files it imports, are
-# solved: the solver = ... of the algorithm chosen, or the default
+# solved: the solver = ... of the algorithm chosen, or the default (for write_algorithm(); the core
+# finds the same for a run)
 ode_solver_settings <- function(node, constants)
 {
   if (is.null(node))
@@ -913,24 +707,6 @@ ode_solver_settings <- function(node, constants)
   a = bound_arguments(node$builtin, "solver", constants)
   utils::modifyList(ode_solver_settings(NULL, NULL), c(list(name = a$name), a$values))
 }
-set_ode_solvers <- function(x, constants)
-{
-  note_section_entry_read("ode_solver") # (the section's solver = ... is read here, for check_section_keys)
-  if (!is.list(x))
-    return(invisible(NULL))
-  if (!is.null(names(x)) && !is.null(x[["ode_setter"]]))
-  {
-    s = ode_solver_settings(x[["ode_solver"]], if (is.null(constants)) list() else constants)
-    .ilike_env$ode_setters[[x[["ode_setter"]]]](match(s$name, c("rk45", "rk4", "implicit")), s$tolerance, s$absolute_tolerance, s$max_steps, as.integer(s$steps))
-  }
-  if (!is.null(names(x)) && ("import_name" %in% names(x)))
-    constants = x[["constants"]]
-  for (part in x)
-    if (is.list(part))
-      set_ode_solvers(part, constants)
-  invisible(NULL)
-}
-
 # The models with differential equations in a recipe (and in the files it imports)
 ode_models <- function(x)
 {
@@ -971,14 +747,6 @@ quoted_names <- function(code)
   unique(gsub("\"", "", regmatches(code, gregexpr("\"[A-Za-z][A-Za-z0-9_.]*\"", code))[[1]], fixed = TRUE))
 }
 
-# Whether each name is a word of some text in a recipe (e.g. an argument of a
-# built-in function, kept as text until the run)
-mentioned_in <- function(names, recipe)
-{
-  texts = unlist(rapply(recipe, function(x) x, classes = "character", how = "unlist"), use.names = FALSE)
-  vapply(names, function(name) any(grepl(paste0("(^|[^A-Za-z0-9_.])", gsub(".", "[.]", name, fixed = TRUE), "($|[^A-Za-z0-9_.])"), texts)), logical(1))
-}
-
 # (C2580) The proposal parameters of the user's C++ proposals: the numeric
 # constants its C++ mentions (an adapted one starts at its value here; the
 # target reads the value given, which adaptation does not change)
@@ -1001,93 +769,14 @@ refuse_old_parameter_lists <- function(given)
          " A variable of the model with a distribution is held at a value by giving it in the data section.", call. = FALSE)
 }
 
-# What the C++ of the files a recipe imports reads, with their constants
-import_cpp_constants <- function(x)
-{
-  if (!is.list(x))
-    return(list())
-  own = if (!is.null(names(x)) && ("import_name" %in% names(x)) && is.list(x[["model"]]) && !is.null(x[["model"]][["cpp_constants"]]))
-    list(list(file = x[["import_name"]], reads = x[["model"]][["cpp_constants"]], outer = x[["model"]][["outer_constants"]], constants = x[["constants"]])) else list()
-  c(own, unlist(lapply(unname(x), import_cpp_constants), recursive = FALSE))
-}
-
-# (IF1 (e)) the constants (the file's defaults and those given at run time)
-# against the types declared in the constants section
-check_constant_types <- function(constants, types, import = NULL)
-{
-  for (name in intersect(names(types), names(constants)))
-  {
-    value = constants[[name]]
-    type = types[[name]]
-    ok = switch(type,
-                real = is.numeric(value) && length(value) == 1,
-                int = is.numeric(value) && length(value) == 1 && !is.na(value) && value == round(value),
-                logical = is.logical(value) && length(value) == 1,
-                string = is.character(value) && length(value) == 1,
-                vector = is.numeric(value) && (is.null(dim(value)) || (length(dim(value)) == 2 && min(dim(value)) == 1)),
-                matrix = is.numeric(value) && (is.null(dim(value)) || length(dim(value)) == 2),
-                TRUE)
-    if (!ok)
-      stop(paste("The constant ", name, if (!is.null(import)) paste(" of the imported file", import), " is declared ", type, ", but its value is ",
-                 if (is.character(value)) "a string" else if (is.logical(value)) "logical" else if (!is.numeric(value)) class(value)[1]
-                 else if (length(value) == 1) value else if (is.null(dim(value))) paste(length(value), "numbers")
-                 else paste("a", paste(dim(value), collapse = " x "), "matrix"),
-                 ".", sep = ""), call. = FALSE)
-  }
-  invisible(NULL)
-}
-
 # (IF1 (d)) initial values against the declarations of the parameters section
 # (kind, sizes, range), the sizes named by constants taken from the run's
 # constants. Variables not declared, or not given, are not checked.
 check_initial_values <- function(initial_values, declarations, constants)
 {
-  if (length(declarations) == 0)
-    return(invisible(NULL))
-  for (chain in seq_along(initial_values))
-  {
-    point = initial_values[[chain]]
-    for (name in intersect(names(declarations), names(point)))
-    {
-      d = declarations[[name]]
-      if (identical(d$type, "any"))
-        next
-      value = point[[name]]
-      where = paste("initial_values (chain ", chain, "): ", name, sep = "")
-      sizes = lapply(d$sizes, function(s) if (is.character(s)) constants[[s]] else s)
-      dims = if (is.null(dim(value))) c(length(value), 1) else dim(value)
-      if (!is.numeric(value))
-        stop(paste(where, " is not numeric.", sep = ""), call. = FALSE)
-      if (d$type %in% c("real", "int") && length(value) != 1)
-        stop(paste(where, " is declared ", d$type, ", but has ", length(value), " values.", sep = ""), call. = FALSE)
-      if (identical(d$type, "int") && any(value != round(value), na.rm = TRUE))
-        stop(paste(where, " is declared int, but is not a whole number.", sep = ""), call. = FALSE)
-      if (identical(d$type, "vector"))
-      {
-        if (min(dims) != 1)
-          stop(paste(where, " is declared a vector, but is a ", paste(dims, collapse = " x "), " matrix.", sep = ""), call. = FALSE)
-        if (length(sizes) >= 1 && is.numeric(sizes[[1]]) && length(value) != sizes[[1]])
-          stop(paste(where, " is declared vector[", sizes[[1]], "], but has ", length(value), " values.", sep = ""), call. = FALSE)
-      }
-      if (identical(d$type, "matrix"))
-        for (k in seq_along(sizes))
-          if (is.numeric(sizes[[k]]) && dims[k] != sizes[[k]])
-            stop(paste(where, " is declared matrix[", paste(sapply(sizes, function(s) if (is.null(s)) "" else s), collapse = ", "),
-                       "], but is ", paste(dims, collapse = " x "), ".", sep = ""), call. = FALSE)
-      if (any(value < d$lower | value > d$upper, na.rm = TRUE))
-        stop(paste(where, " is declared on [", d$lower, ", ", d$upper, "], but has a value outside it.", sep = ""), call. = FALSE)
-    }
-  }
+  if (length(declarations) > 0)
+    from_core(check_initial_values_in_core(initial_values, declarations, constants))
   invisible(NULL)
-}
-
-# Whether a constant's value given when running is the value it was compiled with
-same_constant_value <- function(compiled, given)
-{
-  if (is.numeric(compiled) && is.numeric(given))
-    return(length(compiled) == length(given) && NROW(compiled) == NROW(given) &&
-           all(as.numeric(compiled) == as.numeric(given)))
-  identical(compiled, given)
 }
 
 is_module_placeholder <- function(x)

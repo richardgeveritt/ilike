@@ -217,6 +217,31 @@ int main(int argc, char **argv)
               described["IS"]["options"]["number_of_importance_points"]["needed"].as_bool(),
           "the entry points are described, with " + std::to_string(described.size()) + " of them");
 
+    // a parsed model file made ready for a run of its section: the section's lines
+    // among the recipe's, its settings apart, and the constants with the values given
+    const RecipeValue parsed = ilike_language_lower(
+        {"constants { real s = 3 }\ndata { y = 1 }\nmodel {\n  mu ~ norm(0, 2)\n  y ~ norm(mu, 1)\n}\n"
+         "algorithm a {\n  move = metropolis(norm_rw(mu, s))\n  particles = 100\n}\n"}, {"model.ilike"}, RecipeValue());
+    RecipeValue compiled = parsed["recipe"];
+    for (const char *entry : {"algorithms", "constants", "declared_constants", "constant_types"})
+      compiled.set(entry, parsed[entry]);
+    std::vector<std::string> told;
+    const PreparedRecipe prepared = prepare_recipe(compiled, {}, named("s", 0.5), PreparationOptions(), told);
+    check(prepared.recipe.contains("m_proposal") && !prepared.recipe.contains("algorithms") && told.empty() &&
+              (prepared.constants["s"].as_double() == 0.5) && (prepared.settings["particles"].as_double() == 100.0) &&
+              compiled.contains("algorithms"),
+          "a section and its constants are prepared for a run");
+    message.clear();
+    try
+    {
+      prepare_recipe(compiled, {"b"}, named("s", "a text"), PreparationOptions(), told);
+    }
+    catch (const Error &error)
+    {
+      message = error.what();
+    }
+    check(message.find("The recipe has no algorithm called b (algorithms: a).") == 0, "a section that is not there is refused: " + message);
+
     // the seed of a run given none
     const size_t seed = default_seed();
     check((seed < (size_t(1) << 53)) && (seed != default_seed()), "the default seed is below 2^53, and another at each call");

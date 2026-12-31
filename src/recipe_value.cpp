@@ -185,6 +185,25 @@ void RecipeValue::set(const std::string &name, const RecipeValue &value)
   n.keys.push_back(name);
 }
 
+void RecipeValue::replace(size_t index, const RecipeValue &value)
+{
+  this->require((this->node->kind == Kind::List) && (index < this->node->items.size()), "a list with that entry");
+  this->writable().items[index] = value;
+}
+
+void RecipeValue::erase(const std::string &name)
+{
+  this->require(this->node->kind == Kind::List, "a list");
+  for (size_t i = 0; i < this->node->keys.size(); ++i)
+    if (this->node->keys[i] == name)
+    {
+      Node &n = this->writable();
+      n.items.erase(n.items.begin() + i);
+      n.keys.erase(n.keys.begin() + i);
+      return;
+    }
+}
+
 RecipeValue RecipeValue::list()
 {
   auto n = std::make_shared<Node>();

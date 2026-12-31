@@ -2,11 +2,13 @@
 # the options of each, which test-entry-points.R holds against the arguments here.
 
 # What a function of the core returned, or the error that it refused with, raised
-# as R's own (or_refusal() in src/r_interface.cpp)
-from_core <- function(value)
+# as R's own (or_refusal() in src/r_interface.cpp), after the warnings it gave
+from_core <- function(value, warn = TRUE)
 {
+  for (w in if (warn) attr(value, "warnings"))
+    warning(w, call. = FALSE)
   if (inherits(value, "ilike_refusal"))
-    stop(unclass(value), call. = FALSE)
+    stop(value[1], call. = FALSE)
   value
 }
 

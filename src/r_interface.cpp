@@ -19,6 +19,8 @@
 #include "utils.h"
 #include <map>
 #include <memory>
+#include <unordered_map>
+#include <utility>
 
 using ilike::recipe_from_R;
 using ilike::recipe_to_R;
@@ -57,6 +59,141 @@ static SEXP or_refusal(const Function &function)
     text.attr("class") = "ilike_refusal";
     return text;
   }
+}
+
+// R's values as the core's, and back, for a change of a few entries of a large list (a recipe). What
+// the core leaves as it was comes back as the very R object that was given: nothing is copied or
+// lost (functions, data of any size, attributes). Long numbers are not copied on the way in either:
+// the core is given their sizes.
+class KeptObjects
+{
+public:
+
+  // longest: the length above which numbers are not copied
+  explicit KeptObjects(R_xlen_t longest = 1000) : longest(longest) {}
+
+  RecipeValue take(SEXP x)
+  {
+    const RecipeValue value = this->convert(x);
+    // (holding the value, this map keeps its identity from being used again, and makes
+    // the core copy what it changes)
+    this->objects.emplace(value.identity(), std::make_pair(value, x));
+    return value;
+  }
+
+  SEXP give(const RecipeValue &value) const
+  {
+    const auto found = this->objects.find(value.identity());
+    if (found != this->objects.end())
+      return found->second.second;
+    if (!value.is_list())
+      return recipe_to_R(value);
+    const Rcpp::Shield<SEXP> output(Rf_allocVector(VECSXP, value.size())), names(Rf_allocVector(STRSXP, value.size()));
+    bool named = false;
+    for (size_t i = 0; i < value.size(); ++i)
+    {
+      SET_VECTOR_ELT(output, i, this->give(value[i]));
+      SET_STRING_ELT(names, i, Rf_mkCharCE(value.name_of(i).c_str(), CE_UTF8));
+      named = named || !value.name_of(i).empty();
+    }
+    if (named)
+      Rf_setAttrib(output, R_NamesSymbol, names);
+    return output;
+  }
+
+  // whether two values are the same numbers, read where R has them
+  bool same_numbers(const RecipeValue &a, const RecipeValue &b) const
+  {
+    const auto x = this->objects.find(a.identity()), y = this->objects.find(b.identity());
+    if ((x == this->objects.end()) || (y == this->objects.end()))
+      return false;
+    if (x->second.second == y->second.second)
+      return true;
+    const Rcpp::NumericVector u(x->second.second), v(y->second.second); // (no copy of doubles)
+    return (u.size() == v.size()) && std::equal(u.begin(), u.end(), v.begin());
+  }
+
+private:
+
+  const R_xlen_t longest;
+  std::unordered_map<const void *, std::pair<RecipeValue, SEXP>> objects;
+
+  RecipeValue convert(SEXP x)
+  {
+    if ((TYPEOF(x) == VECSXP) && !Rf_inherits(x, "data.frame"))
+    {
+      RecipeValue output = RecipeValue::list();
+      const SEXP names = Rf_getAttrib(x, R_NamesSymbol);
+      for (R_xlen_t i = 0; i < Rf_xlength(x); ++i)
+        output.push_back(this->take(VECTOR_ELT(x, i)),
+                         (Rf_isNull(names) || (STRING_ELT(names, i) == NA_STRING)) ? "" : Rf_translateCharUTF8(STRING_ELT(names, i)));
+      return output;
+    }
+    const SEXP kind = Rf_getAttrib(x, R_ClassSymbol);
+    if ((TYPEOF(x) == VECSXP) || ((TYPEOF(x) != EXTPTRSXP) && !Rf_isNull(kind) && !Rf_isMatrix(x) && Rf_isObject(x)))
+      return RecipeValue::other(Rf_isNull(kind) ? "list" : CHAR(STRING_ELT(kind, 0)));
+    if ((TYPEOF(x) == REALSXP) || (TYPEOF(x) == INTSXP))
+    {
+      const SEXP sizes = Rf_getAttrib(x, R_DimSymbol);
+      if ((Rf_xlength(x) > this->longest) || (!Rf_isNull(sizes) && (Rf_xlength(sizes) != 2)))
+        return ilike::kept_numbers(size_t(Rf_xlength(x)), Rf_isNull(sizes) ? std::vector<size_t>() : Rcpp::as<std::vector<size_t>>(sizes));
+      return value_from_R(x);
+    }
+    switch (TYPEOF(x))
+    {
+      case NILSXP: case LGLSXP: case STRSXP: case EXTPTRSXP: return value_from_R(x);
+      case CLOSXP: case BUILTINSXP: case SPECIALSXP: return RecipeValue::other("function");
+      case ENVSXP: return RecipeValue::other("environment");
+      default: return RecipeValue::other(Rf_type2char(TYPEOF(x)));
+    }
+  }
+};
+
+// The recipe for a run of one of its sections, with its constants (run_preparation.h).
+// section: its name, or NULL.
+// [[Rcpp::export]]
+SEXP prepare_recipe_in_core(const Rcpp::List &recipe, SEXP section, SEXP constants_given, bool transform_allowed,
+                            bool likelihood_allowed, bool imports_complete, bool sets_constants, bool can_compile_again)
+{
+  std::vector<std::string> warnings;
+  const Rcpp::RObject output = or_refusal([&]() -> SEXP {
+    KeptObjects objects;
+    ilike::PreparationOptions options;
+    options.transform_allowed = transform_allowed;
+    options.likelihood_allowed = likelihood_allowed;
+    options.imports_complete = imports_complete;
+    options.sets_constants = sets_constants;
+    options.can_compile_again = can_compile_again;
+    options.same_kept_numbers = [&](const RecipeValue &a, const RecipeValue &b) { return objects.same_numbers(a, b); };
+    const ilike::PreparedRecipe prepared = ilike::prepare_recipe(
+        objects.take(recipe), Rf_isNull(section) ? std::vector<std::string>() : Rcpp::as<std::vector<std::string>>(section),
+        objects.take(constants_given), options, warnings);
+    if (!prepared.compile_again.empty())
+      return Rcpp::List::create(Rcpp::Named("compile_again") = prepared.compile_again,
+                                Rcpp::Named("given") = Rcpp::RObject(objects.give(prepared.given)));
+    Rcpp::List solvers;
+    for (const ilike::OdeSolverChoice &s : prepared.ode_solvers)
+      solvers.push_back(Rcpp::List::create(s.setter, s.method, s.tolerance, s.absolute_tolerance, s.max_steps, s.steps));
+    return Rcpp::List::create(
+        Rcpp::Named("recipe") = Rcpp::RObject(objects.give(prepared.recipe)), Rcpp::Named("constants") = Rcpp::RObject(objects.give(prepared.constants)),
+        Rcpp::Named("settings") = Rcpp::RObject(objects.give(prepared.settings)), Rcpp::Named("has_section") = prepared.has_section,
+        Rcpp::Named("constant_setters") = prepared.constant_setters,
+        Rcpp::Named("read_constants") = Rcpp::RObject(prepared.read_constants.is_null() ? R_NilValue : objects.give(prepared.read_constants)),
+        Rcpp::Named("ode_solvers") = solvers);
+  });
+  if (!warnings.empty())
+    Rf_setAttrib(output, Rf_install("warnings"), Rcpp::wrap(warnings));
+  return output;
+}
+
+// [[Rcpp::export]]
+SEXP check_initial_values_in_core(const Rcpp::List &initial_values, SEXP declarations, SEXP constants)
+{
+  return or_refusal([&]() -> SEXP {
+    KeptObjects objects(R_XLEN_T_MAX); // (their ranges are checked)
+    ilike::check_initial_values(objects.take(initial_values), value_from_R(declarations), objects.take(constants));
+    return R_NilValue;
+  });
 }
 
 // The entry points and their options (entry_points.h).

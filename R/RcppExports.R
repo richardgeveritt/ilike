@@ -9,6 +9,14 @@ default_seed <- function() {
     .Call(`_ilike_default_seed`)
 }
 
+prepare_recipe_in_core <- function(recipe, section, constants_given, transform_allowed, likelihood_allowed, imports_complete, sets_constants, can_compile_again) {
+    .Call(`_ilike_prepare_recipe_in_core`, recipe, section, constants_given, transform_allowed, likelihood_allowed, imports_complete, sets_constants, can_compile_again)
+}
+
+check_initial_values_in_core <- function(initial_values, declarations, constants) {
+    .Call(`_ilike_check_initial_values_in_core`, initial_values, declarations, constants)
+}
+
 entry_points_table <- function() {
     .Call(`_ilike_entry_points_table`)
 }

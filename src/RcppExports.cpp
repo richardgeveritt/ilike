@@ -32,6 +32,37 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// prepare_recipe_in_core
+SEXP prepare_recipe_in_core(const Rcpp::List& recipe, SEXP section, SEXP constants_given, bool transform_allowed, bool likelihood_allowed, bool imports_complete, bool sets_constants, bool can_compile_again);
+RcppExport SEXP _ilike_prepare_recipe_in_core(SEXP recipeSEXP, SEXP sectionSEXP, SEXP constants_givenSEXP, SEXP transform_allowedSEXP, SEXP likelihood_allowedSEXP, SEXP imports_completeSEXP, SEXP sets_constantsSEXP, SEXP can_compile_againSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type recipe(recipeSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type section(sectionSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type constants_given(constants_givenSEXP);
+    Rcpp::traits::input_parameter< bool >::type transform_allowed(transform_allowedSEXP);
+    Rcpp::traits::input_parameter< bool >::type likelihood_allowed(likelihood_allowedSEXP);
+    Rcpp::traits::input_parameter< bool >::type imports_complete(imports_completeSEXP);
+    Rcpp::traits::input_parameter< bool >::type sets_constants(sets_constantsSEXP);
+    Rcpp::traits::input_parameter< bool >::type can_compile_again(can_compile_againSEXP);
+    rcpp_result_gen = Rcpp::wrap(prepare_recipe_in_core(recipe, section, constants_given, transform_allowed, likelihood_allowed, imports_complete, sets_constants, can_compile_again));
+    return rcpp_result_gen;
+END_RCPP
+}
+// check_initial_values_in_core
+SEXP check_initial_values_in_core(const Rcpp::List& initial_values, SEXP declarations, SEXP constants);
+RcppExport SEXP _ilike_check_initial_values_in_core(SEXP initial_valuesSEXP, SEXP declarationsSEXP, SEXP constantsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type initial_values(initial_valuesSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type declarations(declarationsSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type constants(constantsSEXP);
+    rcpp_result_gen = Rcpp::wrap(check_initial_values_in_core(initial_values, declarations, constants));
+    return rcpp_result_gen;
+END_RCPP
+}
 // entry_points_table
 SEXP entry_points_table();
 RcppExport SEXP _ilike_entry_points_table() {
@@ -1069,6 +1100,8 @@ END_RCPP
 static const R_CallMethodDef CallEntries[] = {
     {"_ilike_reset_informs", (DL_FUNC) &_ilike_reset_informs, 0},
     {"_ilike_default_seed", (DL_FUNC) &_ilike_default_seed, 0},
+    {"_ilike_prepare_recipe_in_core", (DL_FUNC) &_ilike_prepare_recipe_in_core, 8},
+    {"_ilike_check_initial_values_in_core", (DL_FUNC) &_ilike_check_initial_values_in_core, 3},
     {"_ilike_entry_points_table", (DL_FUNC) &_ilike_entry_points_table, 0},
     {"_ilike_setting_aliases", (DL_FUNC) &_ilike_setting_aliases, 1},
     {"_ilike_options_set_by_section", (DL_FUNC) &_ilike_options_set_by_section, 4},

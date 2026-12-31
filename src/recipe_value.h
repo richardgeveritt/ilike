@@ -111,6 +111,12 @@ public:
 
   // replace the element with this name, or append it
   void set(const std::string &name, const RecipeValue &value);
+  // replace the element at this place; remove the first with this name, if there is one
+  void replace(size_t index, const RecipeValue &value);
+  void erase(const std::string &name);
+  // Two values with the same identity share what they hold, so the same is in both. (A value
+  // that is changed while another shares what it holds gets a new identity.)
+  const void *identity() const { return this->node.get(); }
   // From now on, note the names looked up in this list (by contains and by
   // name; copies share the note). For the check that every line of an
   // algorithm section is read by the algorithm that runs: nothing is noted,
