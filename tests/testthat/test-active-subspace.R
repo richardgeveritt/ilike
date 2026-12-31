@@ -1182,6 +1182,23 @@ test_that("a subspace in MCMC: refusals, and AS-MwG runs", {
   expect_true(all(is.finite(theta)))
 })
 
+test_that("a subspace from prior draws is the same for every seed, and not from the stream of seed 1", {
+  # only the inactive part moves, so the active direction is the one that the chain never moves in
+  direction = function(seed)
+  {
+    moves = c("move mi = metropolis_hastings(prior(theta, subspace = s.inactive))", "sweep = deterministic(mi)")
+    x = as_lg_mcmc_run(as_lg_mcmc_file("k = 1, estimate = prior, draws = 200", moves, 50), seed)
+    v = svd(diff(x), nv = 6)$v[, 6]
+    v * sign(v[1])
+  }
+  one = direction(1)
+  expect_equal(direction(2), one, tolerance = 1e-10)
+  # the direction from 200 draws of a generator with seed 1, as a run with seed = 1 has
+  shared = c(0.408417871158192, 0.407908897728830, 0.408290627800851, 0.408163384443511, 0.408672357872872, 0.408036141086170)
+  expect_gt(max(abs(one - shared)), 1e-5)
+  expect_equal(one, shared, tolerance = 0.01)
+})
+
 test_that("AS-MwG in MCMC with a prior subspace has the exact posterior", {
   skip_on_cran()
   exact = as_lg_exact()

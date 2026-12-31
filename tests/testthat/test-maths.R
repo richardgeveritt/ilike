@@ -48,9 +48,13 @@ test_that("the special functions agree with R's, and the generator with dqrng's"
   expect_lt(apart(value(m$digamma, k), suppressWarnings(digamma(k))), 1e-14)
   expect_equal(value(m$digamma, 0.5), -0.57721566490153286 - 2*log(2), tolerance = 1e-15)
   expect_equal(value(m$digamma, c(1.46, -0.5)), c(-0.0015805619870834521, 0.036489973978576520), tolerance = 1e-12)
-  b = c(-1, 0, 1e-5, 0.3, 2, 11, 49.99, 50, 51, 300, 709, 720, 5000, 1e5, 2e5, Inf, NaN)
+  b = c(-1, 0, 1e-5, 0.3, 2, 11, 49.99, 50, 51, 300, 709, 720, 5000, 1e5, Inf, NaN)
   for (order in 0:1)
     expect_lt(apart(as.vector(m$bessel(order, b)), suppressWarnings(besselI(b, order, expon.scaled = TRUE))), 1e-14)
+  # (above 1e5 R's are 0: against the asymptotic series summed with 60 digits)
+  large = c(100001, 2e5, 1e7, 1e15, 1e300)
+  expect_lt(apart(as.vector(m$bessel(0, large)), c(1.26156153016912576e-3, 8.92062615616739941e-4, 1.26156627677965918e-4, 1.26156626101008018e-8, 3.98942280401432678e-151)), 1e-14)
+  expect_lt(apart(as.vector(m$bessel(1, large)), c(1.26155522240878300e-3, 8.92060385457413190e-4, 1.26156621370134376e-4, 1.26156626101007955e-8, 3.98942280401432678e-151)), 1e-14)
 
   # log(Phi(b) - Phi(a)): both limits far in a tail, one or both infinite
   expect_equal(m$mass(30, 31), pnorm(-30, log.p = TRUE) + log1p(-exp(pnorm(-31, log.p = TRUE) - pnorm(-30, log.p = TRUE))), tolerance = 1e-14)

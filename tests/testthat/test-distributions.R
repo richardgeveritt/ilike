@@ -401,3 +401,17 @@ test_that("the posterior and the integral of the likelihood under flat priors", 
     expect_error(suppressWarnings(is_with(ilike::fit_proposal(chain))), "use fit_proposal(..., prior_weight = 0)", fixed = TRUE)
   })
 })
+
+test_that("vonmises with a very large concentration: the density and its gradient", {
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("data { y = 0.7 }", "model {", "  k ~ unif(0, 1e9)", "  y ~ vonmises(0.701, k)", "}"), f)
+  recipe = ilike::compile(f)
+  # log I0(k) - k = -log(2 pi k)/2 + log(1 + 1/(8k) + ...), I1/I0 = 1 - 1/(2k) - ...
+  for (k in c(5e4, 99999, 100001, 1e6, 1e8))
+  {
+    exact = k*(cos(0.001) - 1) + 0.5*log(k/(2*pi)) - log1p(1/(8*k) + 9/(128*k^2)) - log(1e9)
+    expect_equal(ilike::evaluate_log(recipe, parameters = list(k = k), seed = 1), exact, tolerance = 1e-9)
+    gradient = ilike:::evaluate_gradient_log(recipe, parameters = list(k = k), variable = "k", seed = 1)
+    expect_lt(abs(as.numeric(unlist(gradient)) - (cos(0.001) - 1 + 1/(2*k) + 1/(8*k^2))), 1e-14)
+  }
+})

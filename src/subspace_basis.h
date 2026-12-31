@@ -17,6 +17,16 @@ class SMCOutput;
 class Factors;
 class Index;
 
+// The generator of the prior draws that a subspace is found from (estimate = prior,
+// draws = n): the same in every run, whatever the run's seed, so that runs that differ
+// in their seed have the same subspace. Its own seed is odd and above 2^53, so it is not
+// a number that R can give as a run's seed. (Seed 1, or a jump from it, would be the
+// stream of a run with seed = 1, or of one of its chunks: chunk_streams.)
+inline RandomNumberGenerator subspace_draws_generator()
+{
+  return RandomNumberGenerator(0xA0761D6478BD642FULL);
+}
+
 // (dev/algorithms/active-subspaces.md R2a) The basis of an active subspace of
 // a vector variable theta, declared in an SMC algorithm section
 // (subspace s = active_subspace(theta, k = …, estimate = …)) and shared by

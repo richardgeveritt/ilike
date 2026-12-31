@@ -1001,7 +1001,7 @@ static void add_prior_draw_gradients(const Parameters &template_parameters, Subs
   Parameters at = at_power_one(template_parameters, annealing_variable);
   const arma::colvec &mean = basis.prior_mean_vector();
   const arma::mat root = arma::chol(arma::symmatu(basis.prior_covariance_matrix()), "lower");
-  RandomNumberGenerator draws_rng(1); // (its own, so that the basis is the same for every seed)
+  RandomNumberGenerator draws_rng = subspace_draws_generator();
   arma::mat draws(basis.prior_draws(), mean.n_elem);
   for (arma::uword m = 0; m < draws.n_rows; ++m)
   {

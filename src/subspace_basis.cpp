@@ -239,9 +239,9 @@ void SubspaceBasis::estimate(SMCOutput* current_state,
 
 // C = sum_m w_m g_m g_m', g_m the likelihood's gradient at point m (the
 // annealing variable, if any, set to 1); with draws > 0, point m is point_of(m)
-// with the variable replaced by the m-th draw from its Gaussian prior (one
-// generator, seed 1) and w_m = 1/draws, else point_of(m) itself with weight
-// weight_of(m). (AS8) the rows sqrt(w_m) g_m', and C = G'G in one product
+// with the variable replaced by the m-th draw from its Gaussian prior
+// (subspace_draws_generator) and w_m = 1/draws, else point_of(m) itself with
+// weight weight_of(m). (AS8) the rows sqrt(w_m) g_m', and C = G'G in one product
 // (not a d x d outer product per point)
 arma::mat SubspaceBasis::gradient_outer_products(size_t m_points,
                                                  const std::function<Parameters(size_t)> &point_of,
@@ -250,7 +250,7 @@ arma::mat SubspaceBasis::gradient_outer_products(size_t m_points,
                                                  Index* likelihood_index,
                                                  const std::string &annealing_variable)
 {
-  RandomNumberGenerator draws_rng(1); // (its own, so that the basis is the same for every seed)
+  RandomNumberGenerator draws_rng = subspace_draws_generator();
   arma::mat prior_root;
   if (this->draws > 0)
     prior_root = arma::chol(arma::symmatu(this->prior_covariance), "lower");

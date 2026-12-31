@@ -102,12 +102,10 @@ inline double digamma(double x) {
   return boost::math::digamma(x, Quiet());
 }
 
-// exp(-x) I_order(x) for order 0 or 1 and x >= 0; 0 for x above 1e5 (as in R)
+// exp(-x) I_order(x) for order 0 or 1 and x >= 0 (R's besselI gives 0 above 1e5)
 inline double bessel_i_scaled(int order, double x) {
   if (!(x >= 0.0))
     return std::numeric_limits<double>::quiet_NaN();
-  if (x > 1e5)
-    return 0.0;
   if (x < 50.0)
     return boost::math::cyl_bessel_i(order, x, Quiet()) * std::exp(-x);
   // 1/sqrt(2 pi x) (1 - (m - 1)/(8x) + (m - 1)(m - 9)/(2! (8x)^2) - ...), m = 4 order^2
