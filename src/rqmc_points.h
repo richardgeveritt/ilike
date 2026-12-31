@@ -1,6 +1,7 @@
 #ifndef RQMCPOINTS_H
 #define RQMCPOINTS_H
 
+#include "ilike_maths.h"
 #include "linear_algebra.h"
 #include <boost/random/detail/sobol_table.hpp>
 #include <cstdint>
@@ -50,7 +51,7 @@ public:
 
   double normal(uint64_t step, uint32_t coordinate, uint32_t index) const
   {
-    return R::qnorm5(this->uniform(step, coordinate, index), 0.0, 1.0, 1, 0);
+    return maths::normal_quantile(this->uniform(step, coordinate, index));
   }
 
   // Which point each member takes at a step: a uniformly random permutation

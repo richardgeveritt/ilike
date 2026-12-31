@@ -8,6 +8,8 @@
 #define SIMULATION
 
 #include "ilike_base.h"
+#include "ilike_maths.h"
+#include "ilike_random.h"
 
 #include <boost/math/special_functions/gamma.hpp>
 #include <boost/random/discrete_distribution.hpp>
@@ -18,15 +20,6 @@
 #include <boost/random/poisson_distribution.hpp>
 #include <boost/random/uniform_real_distribution.hpp>
 #include <chrono>
-// Windows.h defines IN and OUT as empty SAL-annotation macros, which corrupts
-// the template parameter names in dqrng's convert_seed.h. Undef them first.
-#ifdef IN
-#undef IN
-#endif
-#ifdef OUT
-#undef OUT
-#endif
-#include <dqrng_generator.h>
 #include <math.h>
 
 #pragma GCC diagnostic push
@@ -39,12 +32,6 @@
 using namespace std;
 
 namespace ilike {
-
-/*!
-A typedef for a random number generator, using objects from dqrng.
-*/
-typedef dqrng::random_64bit_wrapper<dqrng::xoshiro256plus>
-    RandomNumberGenerator;
 
 /*!
 A function to read the time stamp counter that works across platforms.
@@ -666,14 +653,14 @@ inline arma::mat rtnorm(RandomNumberGenerator &rng, size_t n, double mean,
 
 /*!
 Evaluates log(Phi(b) - Phi(a)) for a < b, the log of the probability that a
-standard normal lies in [a, b], accurately far in either tail (from R's
-log-scale pnorm; limits above the mean are reflected, so that two small
+standard normal lies in [a, b], accurately far in either tail (from the
+log of the cdf; limits above the mean are reflected, so that two small
 upper-tail probabilities are subtracted rather than two numbers close to 1).
 */
 inline double log_normal_mass(double a, double b) {
   if (a > 0.0)
     return log_normal_mass(-b, -a);
-  double lb = R::pnorm(b, 0.0, 1.0, 1, 1), la = R::pnorm(a, 0.0, 1.0, 1, 1);
+  double lb = maths::log_normal_cdf(b), la = maths::log_normal_cdf(a);
   return lb + std::log1p(-std::exp(la - lb));
 }
 

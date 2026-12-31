@@ -9413,7 +9413,7 @@ private:
       {"std::exp(", "exp("}, {"std::log(", "log("}, {"std::sqrt(", "sqrt("}, {"std::pow(", "pow("},
       {"std::fabs(", "ilike_model_abs_d("}, {"std::abs(", "ilike_model_abs_d("}, {"std::lgamma(", "lgamma("}, {"std::log1p(", "log1p("},
       {"std::expm1(", "expm1("}, {"std::sin(", "sin("}, {"std::cos(", "cos("}, {"std::tanh(", "tanh("},
-      {"std::tan(", "tan("}, {"std::atan(", "atan("}, {"R::digamma(", "digamma("},
+      {"std::tan(", "tan("}, {"std::atan(", "atan("}, {"ilike::maths::digamma(", "digamma("}, {"R::digamma(", "digamma("},
       {"std::lround(", "ilike_model_lround_d("}, // (a sum's bounds, read from data through ilike_model_at_d)
       {"ilike_model_at(", "ilike_model_at_d(ilike_S, "}, {"ilike_model_one(", "ilike_model_one_d(ilike_S, "},
       {"arma::mat *const", "ilike_model_dual_target *const"}, {"if (arma::mat *ilike_gv", "if (ilike_model_dual_target *ilike_gv"}};
@@ -11904,7 +11904,7 @@ private:
       std::string argument = "  const double " + u + " = " + this->scalar_code(arguments[0], context) + ";\n";
       static const std::map<std::string, std::string> derivative = {
         {"exp", "std::exp(U)"}, {"log", "(1.0/(U))"}, {"sqrt", "(0.5/std::sqrt(U))"},
-        {"abs", "(double)(((U) > 0.0) - ((U) < 0.0))"}, {"lgamma", "R::digamma(U)"}, {"log1p", "(1.0/(1.0 + (U)))"},
+        {"abs", "(double)(((U) > 0.0) - ((U) < 0.0))"}, {"lgamma", "ilike::maths::digamma(U)"}, {"log1p", "(1.0/(1.0 + (U)))"},
         {"expm1", "std::exp(U)"}, {"sin", "std::cos(U)"}, {"cos", "(-std::sin(U))"},
         {"tanh", "(1.0 - std::pow(std::tanh(U), 2))"},
         {"inv_logit", "(1.0/(1.0 + std::exp(-(U))))*(1.0 - 1.0/(1.0 + std::exp(-(U))))"},
@@ -12509,8 +12509,8 @@ private:
         if (!st.observed)
           code += this->target_gradient_add(st, "arma::colvec((ilike_a - 1.0)/ilike_x)", context);
         std::string alpha = parameter_name(arguments[0]);
-        const std::string d_alpha = "    arma::colvec ilike_d(ilike_a.n_elem);\n    const double ilike_s = R::digamma(arma::accu(ilike_a));\n"
-                                    "    for (arma::uword k = 0; k < ilike_a.n_elem; ++k) ilike_d[k] = ilike_s - R::digamma(ilike_a[k]) + std::log(ilike_x[k]);\n" +
+        const std::string d_alpha = "    arma::colvec ilike_d(ilike_a.n_elem);\n    const double ilike_s = ilike::maths::digamma(arma::accu(ilike_a));\n"
+                                    "    for (arma::uword k = 0; k < ilike_a.n_elem; ++k) ilike_d[k] = ilike_s - ilike::maths::digamma(ilike_a[k]) + std::log(ilike_x[k]);\n" +
                                     (this->term_weight.empty() ? std::string() : "    ilike_d *= " + this->term_weight + ";\n");
         if (!alpha.empty())
           code += "  {\n" + d_alpha + "  " + add_to(alpha, "ilike_d") + "  }\n";
@@ -12614,7 +12614,7 @@ private:
     else if (f == "gamma")
     {
       dx = "((" + v[0] + " - 1.0)/" + x + " - " + v[1] + ")";
-      d[0] = "(std::log(" + v[1] + ") - R::digamma(" + v[0] + ") + std::log(" + x + "))";
+      d[0] = "(std::log(" + v[1] + ") - ilike::maths::digamma(" + v[0] + ") + std::log(" + x + "))";
       d[1] = "(" + v[0] + "/" + v[1] + " - " + x + ")";
     }
     else if (f == "exp")
@@ -12638,14 +12638,14 @@ private:
     else if (f == "beta")
     {
       dx = "((" + v[0] + " - 1.0)/" + x + " - (" + v[1] + " - 1.0)/(1.0 - " + x + "))";
-      d[0] = "(std::log(" + x + ") - R::digamma(" + v[0] + ") + R::digamma(" + v[0] + " + " + v[1] + "))";
-      d[1] = "(std::log(1.0 - " + x + ") - R::digamma(" + v[1] + ") + R::digamma(" + v[0] + " + " + v[1] + "))";
+      d[0] = "(std::log(" + x + ") - ilike::maths::digamma(" + v[0] + ") + ilike::maths::digamma(" + v[0] + " + " + v[1] + "))";
+      d[1] = "(std::log(1.0 - " + x + ") - ilike::maths::digamma(" + v[1] + ") + ilike::maths::digamma(" + v[0] + " + " + v[1] + "))";
     }
     else if (f == "invgamma")
     {
       // log f = a log b - lgamma(a) - (a + 1) log x - b/x
       dx = "(-(" + v[0] + " + 1.0)/" + x + " + " + v[1] + "/(" + x + "*" + x + "))";
-      d[0] = "(std::log(" + v[1] + ") - R::digamma(" + v[0] + ") - std::log(" + x + "))";
+      d[0] = "(std::log(" + v[1] + ") - ilike::maths::digamma(" + v[0] + ") - std::log(" + x + "))";
       d[1] = "(" + v[0] + "/" + v[1] + " - 1.0/" + x + ")";
     }
     else if ((f == "t") || (f == "halft"))
@@ -12656,7 +12656,7 @@ private:
       prelude = "  const double ilike_z = (" + x + " - " + m + ")/" + sd + ";\n";
       std::string q = "(" + v[0] + " + ilike_z*ilike_z)";
       dx = "(-(" + v[0] + " + 1.0)*ilike_z/(" + sd + "*" + q + "))";
-      d[0] = "(0.5*(R::digamma((" + v[0] + " + 1.0)/2.0) - R::digamma(" + v[0] + "/2.0) - 1.0/" + v[0] +
+      d[0] = "(0.5*(ilike::maths::digamma((" + v[0] + " + 1.0)/2.0) - ilike::maths::digamma(" + v[0] + "/2.0) - 1.0/" + v[0] +
              " - std::log1p(ilike_z*ilike_z/" + v[0] + ") + (" + v[0] + " + 1.0)*ilike_z*ilike_z/(" + v[0] + "*" + q + ")))";
       std::string dsd = "(-1.0/" + sd + " + (" + v[0] + " + 1.0)*ilike_z*ilike_z/(" + sd + "*" + q + "))";
       if (f == "t")
@@ -12690,7 +12690,7 @@ private:
     else if (f == "negbinom")
     {
       // (the target is discrete) log f = lgamma(x + n) - lgamma(n) - lgamma(x + 1) + n log p + x log(1 - p)
-      d[0] = "(R::digamma(" + x + " + " + v[0] + ") - R::digamma(" + v[0] + ") + std::log(" + v[1] + "))";
+      d[0] = "(ilike::maths::digamma(" + x + " + " + v[0] + ") - ilike::maths::digamma(" + v[0] + ") + std::log(" + v[1] + "))";
       d[1] = "(" + v[0] + "/" + v[1] + " - " + x + "/(1.0 - " + v[1] + "))";
     }
     else if (f == "geom")
@@ -12701,13 +12701,13 @@ private:
       // log f = kappa cos(x - mu) - log(2 pi I0(kappa))
       dx = "(-" + v[1] + "*std::sin(" + x + " - " + v[0] + "))";
       d[0] = "(" + v[1] + "*std::sin(" + x + " - " + v[0] + "))";
-      d[1] = "(std::cos(" + x + " - " + v[0] + ") - R::bessel_i(" + v[1] + ", 1.0, 2.0)/R::bessel_i(" + v[1] + ", 0.0, 2.0))";
+      d[1] = "(std::cos(" + x + " - " + v[0] + ") - ilike::maths::bessel_i_scaled(1, " + v[1] + ")/ilike::maths::bessel_i_scaled(0, " + v[1] + "))";
     }
     else if (f == "chisq")
     {
       // (C229) log f = (k/2 - 1) log x - x/2 - (k/2) log 2 - lgamma(k/2)
       dx = "((" + v[0] + "/2.0 - 1.0)/" + x + " - 0.5)";
-      d[0] = "(0.5*(std::log(" + x + ") - std::log(2.0) - R::digamma(" + v[0] + "/2.0)))";
+      d[0] = "(0.5*(std::log(" + x + ") - std::log(2.0) - ilike::maths::digamma(" + v[0] + "/2.0)))";
     }
     else if (f == "weibull")
     {
@@ -15366,8 +15366,8 @@ inline arma::colvec ilike_model_dtnorm_partials(double x, double m, double s, do
   // Z itself would underflow or cancel there)
   double alpha = (l - m)/s, beta = (u - m)/s;
   double log_Z = log_normal_mass(alpha, beta);
-  double ra = std::isfinite(alpha) ? std::exp(R::dnorm(alpha, 0.0, 1.0, 1) - log_Z) : 0.0;
-  double rb = std::isfinite(beta) ? std::exp(R::dnorm(beta, 0.0, 1.0, 1) - log_Z) : 0.0;
+  double ra = std::isfinite(alpha) ? std::exp(ilike::maths::log_normal_density(alpha) - log_Z) : 0.0;
+  double rb = std::isfinite(beta) ? std::exp(ilike::maths::log_normal_density(beta) - log_Z) : 0.0;
   double a_ra = std::isfinite(alpha) ? alpha*ra : 0.0, b_rb = std::isfinite(beta) ? beta*rb : 0.0;
   arma::colvec d(5);
   d[0] = -(x - m)/(s*s);
@@ -15631,7 +15631,7 @@ inline double ilike_model_dvonmises(double x, double mu, double kappa)
 {
   if (!(kappa >= 0.0)) return -std::numeric_limits<double>::infinity();
   // log I0(kappa) from the exponentially scaled Bessel function
-  return kappa*(std::cos(x - mu) - 1.0) - std::log(2.0*3.14159265358979323846*R::bessel_i(kappa, 0.0, 2.0));
+  return kappa*(std::cos(x - mu) - 1.0) - std::log(2.0*3.14159265358979323846*ilike::maths::bessel_i_scaled(0, kappa));
 }
 inline double ilike_model_rvonmises(RandomNumberGenerator &rng, double mu, double kappa)
 {

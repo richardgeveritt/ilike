@@ -50,7 +50,7 @@ void inform_from_run(const std::string &note);
 
 // chunk_streams: the random-number generator of each chunk k = 0, ..., K-1:
 // first (seeded as the sequential code seeds its generator) jumped k times
-// (one dqrng long jump each, 2^192 steps), prepared serially, so that each
+// (one long jump each, 2^192 steps), prepared serially, so that each
 // chunk's stream depends only on the seed and k, and no two overlap.
 inline std::vector<RandomNumberGenerator> chunk_streams(const RandomNumberGenerator &first,
                                                         size_t number_of_chunks)
@@ -62,8 +62,9 @@ inline std::vector<RandomNumberGenerator> chunk_streams(const RandomNumberGenera
   streams.push_back(first);
   for (size_t k = 1; k < number_of_chunks; ++k)
   {
-    std::unique_ptr<dqrng::random_64bit_generator> next = streams.back().clone(1);
-    streams.push_back(*dynamic_cast<RandomNumberGenerator*>(next.get()));
+    RandomNumberGenerator next = streams.back();
+    next.long_jump(1);
+    streams.push_back(next);
   }
   return streams;
 }

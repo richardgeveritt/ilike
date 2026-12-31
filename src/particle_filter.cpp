@@ -1666,7 +1666,7 @@ void ParticleFilter::correlated_resample(SMCOutput* current_state)
     std::vector<double> &resampling = current_state->cn_resampling;
     while (resampling.size() <= step)
       resampling.push_back(rnorm(*this->rng));
-    const double u = R::pnorm(resampling[step], 0.0, 1.0, 1, 0);
+    const double u = maths::normal_cdf(resampling[step]);
     for (size_t i = 0; i < N; ++i)
       uniforms[i] = (double(i) + u) / double(N);
   }

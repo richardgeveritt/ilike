@@ -5,7 +5,6 @@
 #include "model_jump_transformation.h"
 #include "importance_sampler.h"
 #include <numeric>
-#include <random>
 #include <algorithm>
 #include "smc_mcmc_move.h"
 #include "path_cache_transformation.h"
@@ -1002,14 +1001,13 @@ static void add_prior_draw_gradients(const Parameters &template_parameters, Subs
   Parameters at = at_power_one(template_parameters, annealing_variable);
   const arma::colvec &mean = basis.prior_mean_vector();
   const arma::mat root = arma::chol(arma::symmatu(basis.prior_covariance_matrix()), "lower");
-  std::mt19937_64 engine(1);
-  std::normal_distribution<double> normal(0.0, 1.0);
+  RandomNumberGenerator draws_rng(1); // (its own, so that the basis is the same for every seed)
   arma::mat draws(basis.prior_draws(), mean.n_elem);
   for (arma::uword m = 0; m < draws.n_rows; ++m)
   {
     arma::colvec z(mean.n_elem);
     for (arma::uword j = 0; j < z.n_elem; ++j)
-      z[j] = normal(engine);
+      z[j] = rnorm(draws_rng);
     draws.row(m) = (mean + root*z).t();
   }
   at.erase_variable(T_name);

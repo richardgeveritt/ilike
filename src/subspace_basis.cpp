@@ -9,7 +9,6 @@
 #include "index.h"
 #include "covariance_tools.h"
 #include "move_output.h"
-#include <random>
 #include <functional>
 #include <map>
 
@@ -251,8 +250,7 @@ arma::mat SubspaceBasis::gradient_outer_products(size_t m_points,
                                                  Index* likelihood_index,
                                                  const std::string &annealing_variable)
 {
-  std::mt19937_64 engine(1);
-  std::normal_distribution<double> normal(0.0, 1.0);
+  RandomNumberGenerator draws_rng(1); // (its own, so that the basis is the same for every seed)
   arma::mat prior_root;
   if (this->draws > 0)
     prior_root = arma::chol(arma::symmatu(this->prior_covariance), "lower");
@@ -274,7 +272,7 @@ arma::mat SubspaceBasis::gradient_outer_products(size_t m_points,
     {
       arma::colvec z(theta.n_elem);
       for (arma::uword j = 0; j < z.n_elem; ++j)
-        z[j] = normal(engine);
+        z[j] = rnorm(draws_rng);
       point.erase_variable(this->variable);
       point.overwrite_variable(this->variable, arma::reshape(arma::mat(this->prior_mean + prior_root*z), this->rows, this->cols));
     }

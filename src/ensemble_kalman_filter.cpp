@@ -1406,7 +1406,7 @@ double EnsembleKalmanFilter::latent_assimilate(EnsembleKalmanOutput* current_sta
   auto next_uniform = [&]() -> double {
     if (!stored)
       return runif(step_rng);
-    return std::min(std::max(R::pnorm(next_normal(), 0.0, 1.0, 1, 0), 1e-300), 1.0 - 1e-16);
+    return std::min(std::max(maths::normal_cdf(next_normal()), 1e-300), 1.0 - 1e-16);
   };
   Parameters at = this->latent_given;
   at.merge_with_fixed(this->sequencer.schedule_parameters);
