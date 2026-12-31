@@ -203,6 +203,10 @@ path_sampling <- function(recipe, method = "unbiased", pairs = 1000, powers = "u
     if (!is.numeric(grid) || (base::length(grid) < 2) || any(grid < 0) || any(grid > 1) || is.unsorted(grid, strictly = TRUE))
       stop("path_sampling: grid is increasing powers in [0, 1], at least two.", call. = FALSE)
     H = run(rep(grid, each = pilot_pairs), seed + 1)
+    # (the draws of the main run follow from the pilot's seed, whether or not the
+    # pilot, whose model may draw in R, has set R's generator itself)
+    if (!draws_in_r(recipe))
+      set.seed(r_seed(seed + 1))
     second = as.numeric(tapply(H^2, rep(seq_along(grid), each = pilot_pairs), mean))
     height = sqrt(second)
     if ((grid[1] > 0) || (grid[base::length(grid)] < 1))
@@ -525,6 +529,10 @@ path_sampling_parameter_unbiased <- function(recipe, prepared, sequences, pairs,
            upper, "), at least two values.", call. = FALSE)
     grid = sort(grid)
     H = run(rep(grid, each = pilot_pairs), seed + 1)
+    # (the draws of the main run follow from the pilot's seed, whether or not the
+    # pilot, whose model may draw in R, has set R's generator itself)
+    if (!draws_in_r(recipe))
+      set.seed(r_seed(seed + 1))
     height = sqrt(as.numeric(tapply(H^2, rep(seq_along(grid), each = pilot_pairs), mean)))
     tuned = path_density(grid, height)
     density = tuned$density

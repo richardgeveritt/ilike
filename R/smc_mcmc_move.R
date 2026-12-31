@@ -179,12 +179,7 @@ SMC_with_MCMC = function(recipe,
     results_directory = ""
 
   seed_given = !is.null(seed)
-  if (is.null(seed))
-  {
-    seed = ilike_rdtsc()
-  }
-
-  set.seed(r_seed(seed))
+  seed = seed_run(recipe, seed)
 
   # Sort MCMC termination method.
   mcmc_termination_method = get_method(recipe,"mcmc_termination")

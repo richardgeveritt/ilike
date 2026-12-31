@@ -325,9 +325,7 @@ unbiased_MCMC = function(recipe,
     results_directory = make_results_directory(results_name, results_path)
   else
     results_directory = ""
-  if (is.null(seed))
-    seed = ilike_rdtsc()
-  set.seed(r_seed(seed))
+  seed = seed_run(recipe, seed)
 
   mcmc_weights_method = get_method(recipe, "mcmc_weights")
   if (is.null(mcmc_weights_method))

@@ -73,12 +73,7 @@ evaluate_log = function(recipe,
   else
     results_directory = ""
 
-  if (is.null(seed))
-  {
-    seed = ilike_rdtsc()
-  }
-
-  set.seed(r_seed(seed))
+  seed = seed_run(recipe, seed)
 
   return(do_evaluate_log(recipe,
                           constants,

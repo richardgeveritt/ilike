@@ -2,13 +2,13 @@
 % Please edit documentation in R/utils.R
 \name{rdtsc_seed}
 \alias{rdtsc_seed}
-\title{Gets a seed for random number generation by using the processor time stamp (calling rdtsc in C).}
+\title{Gets a seed for random number generation.}
 \usage{
 rdtsc_seed()
 }
 \value{
-An integer.
+A whole number below 2^53, which R holds exactly.
 }
 \description{
-Gets a seed for random number generation by using the processor time stamp (calling rdtsc in C).
+The seed that a run takes when it is given none, made from the time: another at each call.
 }

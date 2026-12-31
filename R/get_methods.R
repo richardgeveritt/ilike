@@ -213,14 +213,14 @@ ignore_smc_adapt = function(recipe, who)
 
 # TRUE if the recipe, or a recipe nested in it (an algorithmic likelihood's
 # model), contains functions that call R (R expressions; R, Python or Julia
-# functions).
-recipe_uses_r_functions = function(recipe)
+# functions). (note: another entry of the same kind, looked for in the same way)
+recipe_uses_r_functions = function(recipe, note = "uses_r_functions")
 {
   if (!is.list(recipe))
     return(FALSE)
-  if (isTRUE(recipe[["uses_r_functions"]]))
+  if (isTRUE(recipe[[note]]))
     return(TRUE)
-  any(vapply(recipe, recipe_uses_r_functions, logical(1)))
+  any(vapply(recipe, recipe_uses_r_functions, logical(1), note = note))
 }
 
 # For parallel = TRUE in IS, SMC_with_MCMC and MCMC (dev/plan.md 2.6a, G4):
@@ -238,6 +238,10 @@ prepare_parallel = function(recipe, parallel)
   recipe$number_of_threads = threads
   if (isTRUE(parallel) && recipe_uses_r_functions(recipe))
     stop("parallel = TRUE needs a model written in C++ (or with ilike:: built-in functions): this model has functions written in R, Python or Julia, or R expressions, which cannot be called from parallel threads.")
+  if (isTRUE(parallel) && isTRUE(recipe[["cpp_draws_in_r"]]))
+    warning("parallel = TRUE: this model's C++ draws from R's random number generator (such as R::rnorm, or arma::randn), which is not safe ",
+            "to use from several threads, and the results may differ between runs with the same seed. Draw from the generator that ilike ",
+            "gives the function instead, as in rnorm(rng, 0.0, 1.0).", call. = FALSE)
   recipe
 }
 

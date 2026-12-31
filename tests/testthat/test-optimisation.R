@@ -899,6 +899,7 @@ test_that("INLA(latent = \"simplified\"): skew-normal marginals closer to the ex
   expect_equal(E$latent$mean[c(2, 5)], S$latent$mean[c(2, 5)], tolerance = 1e-10)
   expect_equal(E$latent$mean[1], G$latent$mean[1], tolerance = 1e-10)
   # Gaussian data: T = 0, so the two agree
+  set.seed(1)
   writeLines(c(paste0("constants { int n = ", n, " }"), paste0("data { y = [", paste(round(rnorm(n), 3), collapse = ", "), "] }"), "model {",
                "  s ~ gamma(2, 2)", "  x ~ rw1(s, n)", "  for (i in 1:n) y[i] ~ norm(x[i], 0.5)", "  integrate x with laplace()", "}"), f)
   r = ilike::compile(f)
@@ -1384,6 +1385,7 @@ test_that("bym2: the scaled Besag density; exact for Gaussian data; the gradient
   # bym2 with Gaussian data on a 4 x 4 grid: the integral over (x, u*) in closed form (constraint = none: x ties u* down)
   n = 16
   G = rbind(do.call(rbind, lapply(1:4, function(i) cbind((i - 1)*4 + 1:3, (i - 1)*4 + 2:4))), do.call(rbind, lapply(1:3, function(i) cbind((i - 1)*4 + 1:4, i*4 + 1:4))))
+  set.seed(2)
   y = round(rnorm(n, 0.5, 1), 2)
   model = function(constraint, sparse) c("data {", edges_text(G), paste0("  y = [", paste(y, collapse = ", "), "]"), "}", "model {",
     "  s ~ gamma(2, 2)", "  phi ~ beta(2, 2)", "  mu ~ norm(0, 1)", paste0("  x ~ bym2(E, s, phi, ", n, ", constraint = ", constraint, ")"),

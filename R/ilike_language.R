@@ -414,6 +414,12 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
                                     active_subspace_given = TRUE)
     recipe$active_subspace = estimate[c("values", "vectors", "k", "A", "B", "C")]
   }
+  # whether a run draws in R, there or in a file imported (seed_run); its C++ alone is
+  # noted apart, for prepare_parallel()
+  # (the notes of imported files are inside the recipe: looked for only if there are any)
+  imports = any(grepl("import", texts, fixed = TRUE))
+  recipe$cpp_draws_in_r = cpp_draws_in_r(lowered$user_code) || (imports && recipe_uses_r_functions(recipe, "cpp_draws_in_r"))
+  recipe$draws_in_r = recipe$cpp_draws_in_r || recipe$uses_r_functions || (imports && recipe_uses_r_functions(recipe))
   source$algorithms = names(recipe$algorithms)
   recipe$source = source
   recipe

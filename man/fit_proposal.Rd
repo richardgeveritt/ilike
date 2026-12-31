@@ -23,7 +23,7 @@ Use 0 for an improper prior, which cannot be simulated.}
 \value{
 An object for the argument \code{proposal}, with \code{variables}, \code{df}, \code{prior_weight}, \code{mean} and
 \code{covariance} (of the sample on the model's scale, e.g. for \code{mvnorm_rw}), and \code{initial_values}, a function:
-\code{initial_values(n)} gives n starting points for \code{\link{MCMC}} (from the run's sample; for Laplace, the mode).
+\code{initial_values(n)} gives n starting points for \code{\link{MCMC}} (from the run's sample, chosen at random: written in a call of \code{MCMC} with a seed, the same each time; for Laplace, the mode).
 }
 \description{
 Fits an importance proposal to the output of a cheaper or earlier run (\code{\link{MFDS}}, \code{\link{IENKI}},

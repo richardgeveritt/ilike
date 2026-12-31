@@ -5,8 +5,8 @@ reset_informs <- function() {
     invisible(.Call(`_ilike_reset_informs`))
 }
 
-ilike_rdtsc <- function() {
-    .Call(`_ilike_ilike_rdtsc`)
+default_seed <- function() {
+    .Call(`_ilike_default_seed`)
 }
 
 entry_points_table <- function() {

@@ -86,12 +86,7 @@ EnKF = function(recipe,
     results_directory = ""
 
   seed_given = !is.null(seed)
-  if (is.null(seed))
-  {
-    seed = ilike_rdtsc()
-  }
-
-  set.seed(r_seed(seed))
+  seed = seed_run(recipe, seed)
 
   # Sort filter method.
   # (dev/algorithms/kalman.md QM-5) each observation's density

@@ -114,12 +114,7 @@ IS = function(recipe,
     results_directory = ""
 
   seed_given = !is.null(seed)
-  if (is.null(seed))
-  {
-    seed = ilike_rdtsc()
-  }
-
-  set.seed(r_seed(seed))
+  seed = seed_run(recipe, seed)
 
   # (write_algorithm() stops here, and describes the run from these)
   prepared_run("IS", algorithm = algorithm, settings = prepared$settings, recipe = recipe, constants = constants,

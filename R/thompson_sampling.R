@@ -92,7 +92,7 @@ simulate_forecast = function(recipe, parameters, t, data = NULL, n = 1, factor =
   if (!is.null(data))
     recipe$data_override = data
   if (is.null(seed))
-    seed = ilike_rdtsc()
+    seed = default_seed()
   out = do_simulate_forecast(recipe, as.integer(factor), points, as.integer(t), as.integer(n), seed)
   if (one) out[[1]] else out
 }

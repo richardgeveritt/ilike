@@ -22,13 +22,13 @@ BEGIN_RCPP
     return R_NilValue;
 END_RCPP
 }
-// ilike_rdtsc
-size_t ilike_rdtsc();
-RcppExport SEXP _ilike_ilike_rdtsc() {
+// default_seed
+double default_seed();
+RcppExport SEXP _ilike_default_seed() {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
-    rcpp_result_gen = Rcpp::wrap(ilike_rdtsc());
+    rcpp_result_gen = Rcpp::wrap(default_seed());
     return rcpp_result_gen;
 END_RCPP
 }
@@ -1068,7 +1068,7 @@ END_RCPP
 
 static const R_CallMethodDef CallEntries[] = {
     {"_ilike_reset_informs", (DL_FUNC) &_ilike_reset_informs, 0},
-    {"_ilike_ilike_rdtsc", (DL_FUNC) &_ilike_ilike_rdtsc, 0},
+    {"_ilike_default_seed", (DL_FUNC) &_ilike_default_seed, 0},
     {"_ilike_entry_points_table", (DL_FUNC) &_ilike_entry_points_table, 0},
     {"_ilike_setting_aliases", (DL_FUNC) &_ilike_setting_aliases, 1},
     {"_ilike_options_set_by_section", (DL_FUNC) &_ilike_options_set_by_section, 4},

@@ -27,7 +27,7 @@
 #' @param scale (optional) "auto" (default: each parameter's unbounded scale) or "none" (the model's own scale).
 #' @return An object for the argument \code{proposal}, with \code{variables}, \code{df}, \code{prior_weight}, \code{mean} and
 #'   \code{covariance} (of the sample on the model's scale, e.g. for \code{mvnorm_rw}), and \code{initial_values}, a function:
-#'   \code{initial_values(n)} gives n starting points for \code{\link{MCMC}} (from the run's sample; for Laplace, the mode).
+#'   \code{initial_values(n)} gives n starting points for \code{\link{MCMC}} (from the run's sample, chosen at random: written in a call of \code{MCMC} with a seed, the same each time; for Laplace, the mode).
 #' @examples
 #' \dontrun{
 #' MCMC("model.ilike", results_name = "fit", seed = 1)

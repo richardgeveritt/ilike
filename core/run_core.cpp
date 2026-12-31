@@ -16,6 +16,7 @@
 #include "distributions.h"
 #include "entry_points.h"
 #include "ilike_hdf5_utils.h"
+#include "run_preparation.h"
 
 #include <cmath>
 #include <cstdio>
@@ -215,6 +216,10 @@ int main(int argc, char **argv)
     check((described["MCMC"]["options"]["thin"]["default"].as_double() == 1.0) &&
               described["IS"]["options"]["number_of_importance_points"]["needed"].as_bool(),
           "the entry points are described, with " + std::to_string(described.size()) + " of them");
+
+    // the seed of a run given none
+    const size_t seed = default_seed();
+    check((seed < (size_t(1) << 53)) && (seed != default_seed()), "the default seed is below 2^53, and another at each call");
 
     // Tolerances: about five standard errors, of the kind given for the same
     // model in tests/testthat/checks/importance_sampling

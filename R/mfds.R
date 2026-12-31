@@ -147,9 +147,7 @@ MFDS = function(recipe,
                  delta_t = delta_t, tolerance = tolerance, tolerance_given = tolerance_given, noise = noise, draws = if (draws_given) draws else 1000,
                  draws_given = draws_given, df = df, prior_weight = prior_weight, working_prior = working_prior, number_of_chains = number_of_chains,
                  initial_values = initial_values, shifter = get_method(recipe, "enk_shifter"), seed = seed)
-    if (is.null(seed))
-      seed = ilike_rdtsc()
-    set.seed(r_seed(seed))
+    seed = seed_run(recipe, seed)
     return(mfds_hierarchical(original, algorithm, recipe, constants, results_name, results_path, number_of_ensemble_members, number_of_iterations,
                              delta_t, tolerance, tolerance_given, noise, if (draws_given) draws else 1000, df, prior_weight, working_prior, number_of_chains,
                              initial_values, parallel, seed))
@@ -180,9 +178,7 @@ MFDS = function(recipe,
 
   results_directory = make_results_directory(results_name, results_path)
 
-  if (is.null(seed))
-    seed = ilike_rdtsc()
-  set.seed(r_seed(seed))
+  seed = seed_run(recipe, seed)
 
   do_enkmfds(recipe,
              constants,

@@ -38,7 +38,7 @@ estimate_variability = function(recipe,
   if (is.character(recipe))
     recipe = compile(filenames = recipe, constants = constants)
   if (is.null(seed))
-    seed = ilike_rdtsc()
+    seed = default_seed()
   estimate = function(k) as.numeric(evaluate_log(recipe, parameters = parameters, index = index,
                                                  constants = constants,
                                                  algorithm = algorithm, seed = seed + k))

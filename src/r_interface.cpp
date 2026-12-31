@@ -13,6 +13,7 @@
 #include "ilike_spectral.h"
 #include "pareto_smoothing.h"
 #include "recipe_from_r.h"
+#include "run_preparation.h"
 #include "smc_mcmc_move.h"
 #include "transport_plan.h"
 #include "utils.h"
@@ -35,9 +36,9 @@ void reset_informs()
 }
 
 // [[Rcpp::export]]
-size_t ilike_rdtsc()
+double default_seed()
 {
-  return ilike::rdtsc();
+  return double(ilike::default_seed()); // (below 2^53: exact)
 }
 
 // An error that the core raises while a run is prepared, as a text that R's side

@@ -104,12 +104,7 @@ MCMC = function(recipe,
     results_directory = ""
 
   seed_given = !is.null(seed)
-  if (is.null(seed))
-  {
-    seed = ilike_rdtsc()
-  }
-
-  set.seed(r_seed(seed))
+  seed = seed_run(recipe, seed)
 
   # Sort MCMC termination method.
   mcmc_termination_method = get_method(recipe,"mcmc_termination")
@@ -120,6 +115,8 @@ MCMC = function(recipe,
     mcmc_termination_method = list(method="iterations",values=list(as.character(100000)))
   }
 
+  if (!missing(initial_values))
+    initial_values = evaluate_with_seed(recipe, seed, initial_values)
   if (length(initial_values)==0)
   {
     # the chains start at independent draws from the recipe's is_proposal,

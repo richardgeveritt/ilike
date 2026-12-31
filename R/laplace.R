@@ -138,7 +138,7 @@ Laplace = function(recipe,
     stop(paste0("Laplace: initial_values has no value for ", paste(missing, collapse = ", "), "."))
 
   results_directory = if (results_name == "") "" else make_results_directory(results_name, results_path)
-  set.seed(r_seed(seed))
+  seed = seed_run(prepared$recipe, seed)
   out = do_laplace(prepared$recipe, prepared$constants, proposal_constants(prepared$recipe, prepared$constants), initial_values, variables,
                    transform_source, tolerance, as.integer(max_iterations), as.integer(draws), isTRUE(correct),
                    isTRUE(parallel), as.integer(grain_size), results_directory, seed, as.character(derivatives))

@@ -102,9 +102,7 @@ SMC_marginal = function(recipe,
     results_directory = ""
 
   seed_given = !is.null(seed)
-  if (is.null(seed))
-    seed = ilike_rdtsc()
-  set.seed(r_seed(seed))
+  seed = seed_run(recipe, seed)
 
   adaptive_target_method = get_method(recipe,"adaptive_target")
   if (is.null(adaptive_target_method))

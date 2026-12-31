@@ -49,7 +49,7 @@ active_subspace = function(recipe,
   # default factors leave it out
   prepared$recipe$ilike_surrogates_allowed = TRUE
   if (is.null(seed))
-    seed = ilike_rdtsc()
+    seed = default_seed()
 
   if (is.null(points))
   {
