@@ -77,7 +77,7 @@ SMC_marginal = function(recipe,
   warn_flat_evidence(prepared$recipe, "SMC")
   recipe = prepared$recipe
   constants = prepared$constants
-  apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())))
+  apply_algorithm_settings("SMC_marginal", prepared$settings, names(match.call())[-1], environment())
 
   # (TW-S1) the kernel sampler's two weightings
   if (is.null(weighting))

@@ -6,6 +6,7 @@
 #include <RcppArmadillo.h>
 #include "builtin_registry.h"
 #include "core_functions.h"
+#include "entry_points.h"
 #include "finite_state_recursions.h"
 #include "gaussian_mcmc_adaptor.h"
 #include "ilike_language.h"
@@ -37,6 +38,46 @@ void reset_informs()
 size_t ilike_rdtsc()
 {
   return ilike::rdtsc();
+}
+
+// An error that the core raises while a run is prepared, as a text that R's side
+// raises (from_core() in R/entry_points.R): thrown through Rcpp it would have the
+// class of a C++ exception, and name the function below as the one called.
+template <class Function>
+static SEXP or_refusal(const Function &function)
+{
+  try
+  {
+    return function();
+  }
+  catch (const std::exception &error)
+  {
+    Rcpp::CharacterVector text = Rcpp::CharacterVector::create(error.what());
+    text.attr("class") = "ilike_refusal";
+    return text;
+  }
+}
+
+// The entry points and their options (entry_points.h).
+// [[Rcpp::export]]
+SEXP entry_points_table()
+{
+  return recipe_to_R(ilike::describe_entry_points());
+}
+
+// [[Rcpp::export]]
+std::vector<std::string> setting_aliases(const std::string &option)
+{
+  return ilike::setting_aliases(option);
+}
+
+// [[Rcpp::export]]
+SEXP options_set_by_section(const std::string &entry, const std::vector<std::string> &settings,
+                            const std::vector<std::string> &given, bool ignore_unknown)
+{
+  return or_refusal([&]() -> SEXP {
+    return Rcpp::wrap(ilike::options_set_by_section(entry, settings, given, ignore_unknown));
+  });
 }
 
 // ---- the language and the built-in functions

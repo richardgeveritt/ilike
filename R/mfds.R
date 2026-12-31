@@ -103,7 +103,7 @@ MFDS = function(recipe,
   prepared = prepare_recipe(recipe, algorithm, constants, transform_allowed = TRUE)
   recipe = prepared$recipe
   constants = prepared$constants
-  apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())))
+  apply_algorithm_settings("MFDS", prepared$settings, names(match.call())[-1], environment())
   draws_given = !missing(draws) || !is.null(prepared$settings$draws)
 
   if (missing(results_name) || (results_name == ""))

@@ -65,7 +65,7 @@ evaluate_log = function(recipe,
   # (C1661) the section's settings that evaluation has (seed, grain_size, ...)
   # are taken; the rest (particles, iterations, ...) are its algorithm's, not
   # evaluation's, and are left to it
-  apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())),
+  apply_algorithm_settings("evaluate_log", prepared$settings, names(match.call())[-1], environment(),
                            unknown = "ignore")
 
   if (!results_name == "")

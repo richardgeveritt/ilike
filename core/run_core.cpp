@@ -14,6 +14,7 @@
 #include "chunk_parallel.h" // (ilike_main_thread)
 #include "core_functions.h"
 #include "distributions.h"
+#include "entry_points.h"
 #include "ilike_hdf5_utils.h"
 
 #include <cmath>
@@ -193,6 +194,27 @@ int main(int argc, char **argv)
       message = error.what();
     }
     check(message.find("wrong.ilike") != std::string::npos, "a mistake in a model file is an ilike::Error: " + message);
+
+    // the settings of an algorithm section, matched with the options that the
+    // core knows for each entry point
+    check(options_set_by_section("IS", {"importance_points", "seed", "particles"}, {"seed"}, false) ==
+              std::vector<std::string>({"number_of_importance_points", "", ""}),
+          "a section's settings: one is taken, one was given in the call, one is another algorithm's");
+    message.clear();
+    try
+    {
+      options_set_by_section("IS", {"particls"}, {}, false);
+    }
+    catch (const Error &error)
+    {
+      message = error.what();
+    }
+    check(message.find("The setting particls in the algorithm section is not a setting of this algorithm, or of any other") == 0,
+          "a misspelt setting is refused: " + message);
+    const RecipeValue described = describe_entry_points();
+    check((described["MCMC"]["options"]["thin"]["default"].as_double() == 1.0) &&
+              described["IS"]["options"]["number_of_importance_points"]["needed"].as_bool(),
+          "the entry points are described, with " + std::to_string(described.size()) + " of them");
 
     // Tolerances: about five standard errors, of the kind given for the same
     // model in tests/testthat/checks/importance_sampling

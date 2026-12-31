@@ -9,6 +9,18 @@ ilike_rdtsc <- function() {
     .Call(`_ilike_ilike_rdtsc`)
 }
 
+entry_points_table <- function() {
+    .Call(`_ilike_entry_points_table`)
+}
+
+setting_aliases <- function(option) {
+    .Call(`_ilike_setting_aliases`, option)
+}
+
+options_set_by_section <- function(entry, settings, given, ignore_unknown) {
+    .Call(`_ilike_options_set_by_section`, entry, settings, given, ignore_unknown)
+}
+
 ilike_language_syntax_tree <- function(text, file_name, json) {
     .Call(`_ilike_ilike_language_syntax_tree`, text, file_name, json)
 }

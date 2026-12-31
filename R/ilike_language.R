@@ -1084,69 +1084,6 @@ same_constant_value <- function(compiled, given)
   identical(compiled, given)
 }
 
-# The names a run-time setting may have: the R argument's name, or its short
-# form (number_of_particles: particles; smc_iterations_to_store:
-# iterations_to_store) (dev/ilike-language.md 4.7)
-setting_aliases <- function(name)
-{
-  unique(c(name, sub("^number_of_", "", name), sub("^[a-z]+_iterations_to_store$", "iterations_to_store", name)))
-}
-
-# The arguments of an algorithm function that a file may set
-settable_arguments <- function(formal_names)
-{
-  setdiff(formal_names, c("recipe", "results_name", "results_path", "constants", "model_parameter_list", "algorithm_parameter_list", "fixed_parameter_list",
-                          "external_packages", "julia_bin_dir", "julia_required_libraries",
-                          "verify_cpp_function_types", "keep_temporary_recipe_code", "algorithm"))
-}
-
-# The names a section may give to a run-time setting of any algorithm function
-# (those that take their settings from a section). A new such function is added here.
-settings_of_some_algorithm <- function()
-{
-  runners = c("MCMC", "unbiased_MCMC", "IS", "SMC_with_MCMC", "SMC_marginal", "PF", "KF", "EnKF", "IENKI", "MFDS", "Laplace", "INLA", "evaluate_log")
-  namespace = asNamespace("ilike")
-  unique(unlist(lapply(runners, function(f) lapply(settable_arguments(names(formals(get(f, namespace)))), setting_aliases))))
-}
-
-# Run-time settings from the chosen algorithm section: each sets the
-# argument of the same name (or short name), unless it was given in the call
-# (dev/ilike-language.md 4.7). given: the names of the arguments in the call;
-# env: the calling function's environment; formal_names: its arguments.
-# unknown: "refuse" (an algorithm runner: a setting it does not have is a typo,
-# or a section written for another algorithm) or "ignore" (evaluate_log: it
-# borrows the section of whatever algorithm the file runs, so it takes the
-# settings it has, seed above all, and leaves the algorithm's own, particles
-# and so on, to that algorithm; C1661).
-apply_algorithm_settings <- function(settings, given, env, formal_names, unknown = c("refuse", "ignore"))
-{
-  unknown = match.arg(unknown)
-  if (length(settings) == 0)
-    return(invisible(NULL))
-  settable = settable_arguments(formal_names)
-  for (key in names(settings))
-  {
-    target = NULL
-    for (f in settable)
-      if (key %in% setting_aliases(f))
-        target = f
-    if (is.null(target) && (unknown == "ignore"))
-      next
-    # One section may hold what several algorithms need (owner, 2026-12-26):
-    # a setting that this function does not have, and another algorithm
-    # function does, is passed over. A name that no function has is a typo.
-    if (is.null(target) && (key %in% settings_of_some_algorithm()))
-      next
-    if (is.null(target))
-      stop(paste("The setting ", key, " in the algorithm section is not a setting of this algorithm, or of any other (settings of this one: ",
-                 paste(sapply(settable, function(f) setting_aliases(f)[length(setting_aliases(f))]), collapse = ", "),
-                 ").", sep = ""), call. = FALSE)
-    if (!(target %in% given))
-      assign(target, settings[[key]], envir = env)
-  }
-  invisible(NULL)
-}
-
 is_module_placeholder <- function(x)
 {
   is.list(x) && !is.null(names(x)) && ("ilike_module" %in% names(x))

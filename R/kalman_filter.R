@@ -52,7 +52,7 @@ KF = function(recipe,
   prepared = prepare_recipe(recipe, algorithm, constants)
   recipe = prepared$recipe
   constants = prepared$constants
-  apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())))
+  apply_algorithm_settings("KF", prepared$settings, names(match.call())[-1], environment())
   # bridges = B (steps of the state between observations) is the particle
   # filter's: the Kalman filter takes one step per observation interval and never read
   # it, so a section with it ran as if it were not there

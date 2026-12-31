@@ -77,7 +77,7 @@ IS = function(recipe,
   warn_flat_evidence(prepared$recipe, "IS")
   recipe = prepared$recipe
   constants = prepared$constants
-  apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())))
+  apply_algorithm_settings("IS", prepared$settings, names(match.call())[-1], environment())
 
   # (dev/algorithms/smc.md MIS-5) adaptive importance sampling: read in C++
   if (!is.numeric(iterations) || length(iterations) != 1 || iterations < 1 || iterations != round(iterations))

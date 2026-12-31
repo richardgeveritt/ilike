@@ -78,7 +78,7 @@ MCMC = function(recipe,
   for (kind in c("saem", "pgd"))
     if (!is.null(recipe[[kind]]))
       stop("MCMC: this algorithm has ", kind, "(...), which maximises over its variables using a population of particles: run it with maximise(..., initial_values = ...).", call. = FALSE)
-  apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())))
+  apply_algorithm_settings("MCMC", prepared$settings, names(match.call())[-1], environment())
 
   if (!isTRUE(check_chains) && !isFALSE(check_chains))
     stop("check_chains must be TRUE or FALSE.")

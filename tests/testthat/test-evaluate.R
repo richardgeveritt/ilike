@@ -65,7 +65,7 @@ test_that("evaluate_log leaves an algorithm section's own settings to its algori
   # a setting evaluation has is still taken from the section, unless given in the call
   apply_seed = function(seed = NULL, particles = NULL, given = character(0))
   {
-    ilike:::apply_algorithm_settings(list(seed = 5, particles = 100, other = 1), given, environment(), c("parameters", "seed"),
+    ilike:::apply_algorithm_settings("evaluate_log", list(seed = 5, particles = 100, other = 1), given, environment(),
                                      unknown = "ignore")
     seed
   }

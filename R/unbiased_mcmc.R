@@ -183,7 +183,7 @@ unbiased_MCMC = function(recipe,
       if (!is.null(estimator[[key]]) && !(key %in% given))
         assign(key, estimator[[key]])
   }
-  apply_algorithm_settings(settings, given, environment(), names(formals(sys.function())))
+  apply_algorithm_settings("unbiased_MCMC", settings, given, environment())
 
   whole = function(x, name, lowest)
   {

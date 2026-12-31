@@ -32,6 +32,41 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// entry_points_table
+SEXP entry_points_table();
+RcppExport SEXP _ilike_entry_points_table() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(entry_points_table());
+    return rcpp_result_gen;
+END_RCPP
+}
+// setting_aliases
+std::vector<std::string> setting_aliases(const std::string& option);
+RcppExport SEXP _ilike_setting_aliases(SEXP optionSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const std::string& >::type option(optionSEXP);
+    rcpp_result_gen = Rcpp::wrap(setting_aliases(option));
+    return rcpp_result_gen;
+END_RCPP
+}
+// options_set_by_section
+SEXP options_set_by_section(const std::string& entry, const std::vector<std::string>& settings, const std::vector<std::string>& given, bool ignore_unknown);
+RcppExport SEXP _ilike_options_set_by_section(SEXP entrySEXP, SEXP settingsSEXP, SEXP givenSEXP, SEXP ignore_unknownSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const std::string& >::type entry(entrySEXP);
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type settings(settingsSEXP);
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type given(givenSEXP);
+    Rcpp::traits::input_parameter< bool >::type ignore_unknown(ignore_unknownSEXP);
+    rcpp_result_gen = Rcpp::wrap(options_set_by_section(entry, settings, given, ignore_unknown));
+    return rcpp_result_gen;
+END_RCPP
+}
 // ilike_language_syntax_tree
 SEXP ilike_language_syntax_tree(const std::string& text, const std::string& file_name, bool json);
 RcppExport SEXP _ilike_ilike_language_syntax_tree(SEXP textSEXP, SEXP file_nameSEXP, SEXP jsonSEXP) {
@@ -1034,6 +1069,9 @@ END_RCPP
 static const R_CallMethodDef CallEntries[] = {
     {"_ilike_reset_informs", (DL_FUNC) &_ilike_reset_informs, 0},
     {"_ilike_ilike_rdtsc", (DL_FUNC) &_ilike_ilike_rdtsc, 0},
+    {"_ilike_entry_points_table", (DL_FUNC) &_ilike_entry_points_table, 0},
+    {"_ilike_setting_aliases", (DL_FUNC) &_ilike_setting_aliases, 1},
+    {"_ilike_options_set_by_section", (DL_FUNC) &_ilike_options_set_by_section, 4},
     {"_ilike_ilike_language_syntax_tree", (DL_FUNC) &_ilike_ilike_language_syntax_tree, 3},
     {"_ilike_is_ilike_language_text", (DL_FUNC) &_ilike_is_ilike_language_text, 1},
     {"_ilike_ilike_language_lower", (DL_FUNC) &_ilike_ilike_language_lower, 3},

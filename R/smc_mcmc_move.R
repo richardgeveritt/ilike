@@ -98,7 +98,7 @@ SMC_with_MCMC = function(recipe,
   warn_flat_evidence(prepared$recipe, "SMC_with_MCMC")
   recipe = prepared$recipe
   constants = prepared$constants
-  apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())))
+  apply_algorithm_settings("SMC_with_MCMC", prepared$settings, names(match.call())[-1], environment())
   # (TW-S1) SMC() runs the other weightings
   if (!is.null(weighting) && !identical(weighting, "invariant"))
     stop(paste("SMC_with_MCMC: weighting = ", weighting, " is not SMC with MCMC moves (weighting = invariant); run it with SMC().", sep = ""), call. = FALSE)

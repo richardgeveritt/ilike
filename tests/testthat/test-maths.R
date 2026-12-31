@@ -40,7 +40,9 @@ test_that("the special functions agree with R's, and the generator with dqrng's"
   x = c(-Inf, -1e200, -1e5, seq(-37, 9, by = 0.37), 12, 30, 1e5, Inf, NaN)
   expect_lt(apart(value(m$normal_cdf, x), pnorm(x)), 2e-15)
   expect_lt(apart(value(m$log_normal_cdf, x), pnorm(x, log.p = TRUE)), 2e-15)
-  expect_identical(value(m$log_normal_density, x), dnorm(x, log = TRUE))
+  # (the last bit depends on the compiler: whether c + 0.5*x*x is rounded once, by a
+  # fused multiply-add, or twice)
+  expect_lt(apart(value(m$log_normal_density, x), dnorm(x, log = TRUE)), 5e-16)
   p = c(-1, 0, 5e-324, 1e-300, 2^-85, 1e-10, seq(0.01, 0.99, by = 0.07), 1 - 1e-10, 1 - 2^-53, 1, 2, NaN)
   expect_lt(apart(value(m$normal_quantile, p), suppressWarnings(qnorm(p))), 2e-15)
   # (near 1.46, where digamma is zero, and below zero, R's is the less accurate)

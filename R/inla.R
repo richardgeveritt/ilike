@@ -107,7 +107,7 @@ INLA = function(recipe,
   warn_flat_evidence(recipe, "INLA")
   prepared = if (length(recipe$algorithms) > 0) prepare_recipe(recipe, algorithm, constants, transform_allowed = TRUE) else
     list(recipe = recipe, constants = constants, settings = list())
-  apply_algorithm_settings(prepared$settings, names(match.call())[-1], environment(), names(formals(sys.function())))
+  apply_algorithm_settings("INLA", prepared$settings, names(match.call())[-1], environment())
   # (checked after the section's settings are read, so that either may be given there)
   # (C557, C560) theta's Hessian is made by differences (of the exact gradient
   # through the inner mode), which are asked for explicitly (owner: "Keep it required")
