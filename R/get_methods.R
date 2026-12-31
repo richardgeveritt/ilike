@@ -232,10 +232,7 @@ prepare_parallel = function(recipe, parallel)
   reset_informs()
   # the number of threads is passed even when parallel = FALSE: an inner
   # particle filter may be asked to run in parallel (ilike::pf(..., TRUE))
-  threads = suppressWarnings(as.integer(Sys.getenv("RCPP_PARALLEL_NUM_THREADS", "")))
-  if (is.na(threads) || (threads < 1))
-    threads = RcppParallel::defaultNumThreads()
-  recipe$number_of_threads = threads
+  recipe$number_of_threads = number_of_threads()
   if (isTRUE(parallel) && recipe_uses_r_functions(recipe))
     stop("parallel = TRUE needs a model written in C++ (or with ilike:: built-in functions): this model has functions written in R, Python or Julia, or R expressions, which cannot be called from parallel threads.")
   if (isTRUE(parallel) && isTRUE(recipe[["cpp_draws_in_r"]]))

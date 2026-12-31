@@ -60,91 +60,13 @@ IS = function(recipe,
                                                             julia_required_libraries = julia_required_libraries,
                                                             verify_cpp_function_types = verify_cpp_function_types,
                                                             keep_temporary_recipe_code = keep_temporary_recipe_code))
-  if (is.character(recipe))
-    recipe = compile(filenames = recipe,
-                     constants = constants,
-                     external_packages = external_packages,
-                     julia_bin_dir = julia_bin_dir,
-                     julia_required_libraries = julia_required_libraries,
-                     verify_cpp_function_types = verify_cpp_function_types,
-                     keep_temporary_recipe_code = keep_temporary_recipe_code)
-  else if (!is.list(recipe))
-    stop('"Receipe" argument must be either a compiled ilike recipe, the filename of an ilike file, or a vector of filenames of ilike files.')
-
-  # a recipe in the ilike language: the algorithm to run, and the constants
-  # with the file's defaults (dev/ilike-language.md)
-  prepared = prepare_recipe(recipe, algorithm, constants)
-  warn_flat_evidence(prepared$recipe, "IS")
-  recipe = prepared$recipe
-  constants = prepared$constants
-  apply_algorithm_settings("IS", prepared$settings, names(match.call())[-1], environment())
-
-  # (dev/algorithms/smc.md MIS-5) adaptive importance sampling: read in C++
-  if (!is.numeric(iterations) || length(iterations) != 1 || iterations < 1 || iterations != round(iterations))
-    stop("iterations is a whole number of at least 1.", call. = FALSE)
-  if (iterations > 1)
-  {
-    if (!(adapt %in% c("means", "amis")))
-      stop("iterations > 1 needs adapt = \"means\" (the components' means move) or \"amis\" (adaptive multiple importance sampling).", call. = FALSE)
-    if (length(recipe$held_values) > 0)
-      stop("iterations > 1 is not written yet with held values.", call. = FALSE)
-    recipe$is_iterations = iterations
-    recipe$is_adapt = adapt
-  }
-  else if (!identical(adapt, "none"))
-    stop("adapt needs iterations > 1 (the number of runs).", call. = FALSE)
-
-  # parallel = TRUE: refuse models that call R; pass the number of threads
-  recipe = prepare_parallel(recipe, parallel)
-  # progress bar for this run (read in C++, apply_output_options)
-  recipe$show_progress = isTRUE(progress)
-
-  # Read in C++ (apply_output_options).
-  recipe$write_factor_output = write_factor_output
-  # (IF4, C421) the variables written (all when NULL)
-  recipe = set_stored_variables(recipe, store)
-
-  if (!results_name == "")
-  {
-    results_directory = make_results_directory(results_name,results_path)
-    # (AS2a) a reparameterised model's theta, added when loading
-    on.exit(write_reparameterisation(recipe, results_directory), add = TRUE)
-  }
-  else
-    results_directory = ""
-
-  seed_given = !is.null(seed)
-  seed = seed_run(recipe, seed)
-
-  # (write_algorithm() stops here, and describes the run from these)
-  prepared_run("IS", algorithm = algorithm, settings = prepared$settings, recipe = recipe, constants = constants,
-               algorithm_parameters = list(), fixed = recipe$held_values, number_of_particles = number_of_importance_points,
-               iterations = iterations, adapt = adapt, seed = if (seed_given) seed else NULL)
-
-  if (length(recipe$held_values)==0)
-  {
-    return(do_importance_sampler(recipe,
-                                 constants,
-                                 proposal_constants(recipe, constants),
-                                 number_of_importance_points,
-                                 parallel,
-                                 grain_size,
-                                 results_directory,
-                                 seed))
-  }
-  else
-  {
-    return(do_importance_sampler_with_fixed_params(recipe,
-                                 constants,
-                                 proposal_constants(recipe, constants),
-                                 recipe$held_values,
-                                 number_of_importance_points,
-                                 parallel,
-                                 grain_size,
-                                 results_directory,
-                                 seed))
-  }
-
+  recipe = compiled_recipe(recipe, constants, external_packages = external_packages, julia_bin_dir = julia_bin_dir,
+                           julia_required_libraries = julia_required_libraries, verify_cpp_function_types = verify_cpp_function_types,
+                           keep_temporary_recipe_code = keep_temporary_recipe_code)
+  run = prepare_run("IS", recipe, algorithm, options_given(match.call(), environment(), but = "proposal"))
+  if (run$results_directory != "")
+    on.exit(write_reparameterisation(run$recipe, run$results_directory), add = TRUE) # (a reparameterised model's own variable, added when loading)
+  run_prepared(run$run)
 }
 
 # (dev/algorithms/smc.md MIS-1) IS(…, proposal = "…"): the recipe's files

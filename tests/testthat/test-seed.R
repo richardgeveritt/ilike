@@ -94,7 +94,8 @@ test_that("a model with functions in R, and one that imports it, set R's generat
   expect_identical(value(1), value(2))
   # an imported file's functions count as the file's own
   linear = readLines(system.file("extdata", "lang_ssm_one_line.ilike", package = "ilike"))
-  outer = function(inside) ilike::compile(model_file(paste0("import \"", inside, "\" as inner"), "data { y = [0.1, 0.4] }", "model {", "  a ~ unif(-1, 1)",
+  # (forward slashes, on Windows too: in a quoted string of the language a backslash starts an escape)
+  outer = function(inside) ilike::compile(model_file(paste0("import \"", gsub("\\", "/", inside, fixed = TRUE), "\" as inner"), "data { y = [0.1, 0.4] }", "model {", "  a ~ unif(-1, 1)",
                                                      "  factor f = kf(inner)", "}", env = sys.frame(sys.nframe())))
   plain = model_file(linear)
   drawing = model_file(linear, "cpp {", "double unused_draw() { return R::rnorm(0.0, 1.0); }", "}")

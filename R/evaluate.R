@@ -38,50 +38,11 @@ evaluate_log = function(recipe,
                          fixed_parameter_list)
 {
   refuse_old_parameter_lists(names(match.call()))
-  # a new run: its start-of-run notes are printed once each (dev/plan.md 3.11)
-  reset_informs()
-  # grain_size was never passed to the engine (one point is evaluated, on one
-  # thread): say so when it is given in the call. In an algorithm section it
-  # is the algorithm's, and is left to it without a message.
-  if (!missing(grain_size))
-    warning("evaluate_log: grain_size has no effect (one point is evaluated, on one thread).", call. = FALSE)
-
-  if (is.character(recipe))
-    recipe = compile(filenames = recipe,
-                     constants = constants,
-                     external_packages = external_packages,
-                     julia_bin_dir = julia_bin_dir,
-                     julia_required_libraries = julia_required_libraries,
-                     verify_cpp_function_types = verify_cpp_function_types,
-                     keep_temporary_recipe_code = keep_temporary_recipe_code)
-  else if (!is.list(recipe))
-    stop('"Receipe" argument must be either a compiled ilike recipe, the filename of an ilike file, or a vector of filenames of ilike files.')
-
-  # a recipe in the ilike language: the algorithm to run, and the constants
-  # with the file's defaults (dev/ilike-language.md)
-  prepared = prepare_recipe(recipe, algorithm, constants)
-  recipe = prepared$recipe
-  constants = prepared$constants
-  # (C1661) the section's settings that evaluation has (seed, grain_size, ...)
-  # are taken; the rest (particles, iterations, ...) are its algorithm's, not
-  # evaluation's, and are left to it
-  apply_algorithm_settings("evaluate_log", prepared$settings, names(match.call())[-1], environment(),
-                           unknown = "ignore")
-
-  if (!results_name == "")
-    results_directory = make_results_directory(results_name,results_path)
-  else
-    results_directory = ""
-
-  seed = seed_run(recipe, seed)
-
-  return(do_evaluate_log(recipe,
-                          constants,
-                          proposal_constants(recipe, constants),
-                          parameters,
-                          index,
-                          results_directory,
-                          seed))
+  recipe = compiled_recipe(recipe, constants, external_packages = external_packages, julia_bin_dir = julia_bin_dir,
+                           julia_required_libraries = julia_required_libraries, verify_cpp_function_types = verify_cpp_function_types,
+                           keep_temporary_recipe_code = keep_temporary_recipe_code)
+  run = prepare_run("evaluate_log", recipe, algorithm, options_given(match.call(), environment(), but = "parameters"), values = parameters)
+  run_prepared(run$run)
 }
 
 # The gradient of the log target with respect to one variable at a point (the

@@ -13,11 +13,14 @@
 # unless write_algorithm() is listening, in which case the function goes no further.
 # (And the place where what every run needs just before it starts is done: the
 # counts of the points where a differential equation has no solution, watch_odes.)
-prepared_run <- function(name, ...)
+# (frame: given by prepare_run(), which watches the equations itself, and gives the options of the
+# run as one list)
+prepared_run <- function(name, ..., options = list(), frame = NULL)
 {
-  run = list(name = name, ...)
+  run = c(list(name = name, ...), options[!(names(options) %in% c("constants", "initial_values", "results_name", "results_path"))])
   signalCondition(structure(class = c("ilike_prepared_run", "condition"), list(message = name, call = NULL, run = run)))
-  watch_odes(run$recipe, parent.frame())
+  if (is.null(frame))
+    watch_odes(ode_models(run$recipe), parent.frame())
 }
 
 # --- pieces -----------------------------------------------------------------------
@@ -1814,11 +1817,16 @@ write_algorithm <- function(call, format = c("latex", "markdown"), file = NULL, 
   # one point: only the run of the function called, or of the one it runs, counts)
   runs = switch(name, SMC = c("SMC_with_MCMC", "SMC_marginal"), maximise = c("MCMC", "SMC_with_MCMC"), find_root = "MCMC", name)
   captured = function(prepared_call)
+  {
+    before = .ilike_env$describing
+    .ilike_env$describing = TRUE # (prepare_run() gives back what is described)
+    on.exit(.ilike_env$describing <- before)
     withRestarts({
       withCallingHandlers(suppressMessages(eval(prepared_call, caller)),
                           ilike_prepared_run = function(condition) if (condition$run$name %in% runs) invokeRestart("ilike_described", condition$run))
       NULL
     }, ilike_described = function(run) run)
+  }
   run = captured(prepared_call)
   if (is.null(run))
     stop("write_algorithm: ", name, "() finished without preparing a run.", call. = FALSE)

@@ -639,33 +639,18 @@ prepare_recipe <- function(recipe, algorithm, given_values, transform_allowed = 
     recipe$mixture_gaussian = FALSE
   if (!is.null(algorithm))
     algorithm = as.character(algorithm)
-  if (!is.list(given_values))
-    given_values = as.list(given_values)
-  prepare = function(can_compile_again)
-    prepare_recipe_in_core(recipe, algorithm, given_values, transform_allowed, enk_likelihood_allowed, imports_complete, sets_constants, can_compile_again)
-  prepared = from_core(prepare(TRUE))
-
-  # (C2520) constants fixed when compiling, given other values: compiled again, here
-  if (!is.null(prepared$compile_again))
-  {
-    given_values = prepared$given
-    again = recompile_with_constants(recipe, given_values, vapply(prepared$compile_again, constant_text, character(1), given = given_values))
-    if (!is.null(again))
-      return(prepare_recipe(again, algorithm, given_values, transform_allowed = transform_allowed,
-                            imports_complete = imports_complete, enk_likelihood_allowed = enk_likelihood_allowed))
-    prepared = from_core(prepare(FALSE), warn = FALSE)
-  }
+  # (C2520) (compiled again, if constants that are fixed when compiling are given other values)
+  prepared = compiled_as_needed(recipe, given_values, function(recipe, constants, can_compile_again)
+    prepare_recipe_in_core(recipe, algorithm, constants, transform_allowed, enk_likelihood_allowed, imports_complete, sets_constants, can_compile_again))
 
   # what is kept in R: the entries of the section that R's code reads, for the check that
   # every line of it is read (section_entries_read_in_r), and the models' compiled setters
   if (prepared$has_section)
     .ilike_env$methods_read = character(0)
-  if (sets_constants && imports_complete)
-    set_run_constants(prepared$constant_setters, prepared$read_constants)
   if (sets_constants)
   {
-    for (s in prepared$ode_solvers)
-      do.call(.ilike_env$ode_setters[[s[[1]]]], s[-1])
+    if (imports_complete)
+      set_model_state(prepared)
     note_section_entry_read("ode_solver")
   }
   prepared[c("recipe", "constants", "settings")]
@@ -716,9 +701,9 @@ ode_models <- function(x)
 }
 # Called just before a run: the counts are set to 0 and, when the function that
 # runs it (frame) ends, reported if an equation had no solution at some points
-watch_odes <- function(recipe, frame)
+# models: those of the recipe (ode_models())
+watch_odes <- function(models, frame)
 {
-  models = ode_models(recipe)
   if (length(models) == 0)
     return(invisible(NULL))
   for (key in models)

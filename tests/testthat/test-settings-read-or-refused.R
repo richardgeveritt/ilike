@@ -315,7 +315,9 @@ test_that("every argument of an exported function is used in its body", {
     f = get(name, namespace)
     if (!is.function(f))
       next
-    never = setdiff(names(formals(f)), c("...", replaced, all.names(body(f))))
+    # (options_given() passes on those that the core knows, by the function's own name)
+    passed_on = if ("options_given" %in% all.names(body(f))) names(ilike:::entry_points_table()[[name]]$options)
+    never = setdiff(names(formals(f)), c("...", replaced, all.names(body(f)), passed_on))
     if (length(never) > 0)
       unused = c(unused, paste0(name, "(", paste(never, collapse = ", "), ")"))
     if (any(replaced %in% names(formals(f))))

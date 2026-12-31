@@ -55,148 +55,29 @@ MCMC = function(recipe,
 {
   refuse_old_parameter_lists(names(match.call()))
 
-  if (is.character(recipe))
-    recipe = compile(filenames = recipe,
-                     constants = constants,
-                     external_packages = external_packages,
-                     julia_bin_dir = julia_bin_dir,
-                     julia_required_libraries = julia_required_libraries,
-                     verify_cpp_function_types = verify_cpp_function_types,
-                     keep_temporary_recipe_code = keep_temporary_recipe_code)
-  else if (!is.list(recipe))
-    stop('"Receipe" argument must be either a compiled ilike recipe, the filename of an ilike file, or a vector of filenames of ilike files.')
-
-  # a recipe in the ilike language: the algorithm to run, and the constants
-  # with the file's defaults (dev/ilike-language.md)
-  prepared = prepare_recipe(recipe, algorithm, constants)
-  recipe = prepared$recipe
-  constants = prepared$constants
-  # (unbiased MCMC) estimator = unbiased(…): pairs of coupled chains, run by unbiased_MCMC()
-  if (is.list(prepared$settings$estimator) && identical(prepared$settings$estimator$type, "unbiased"))
-    stop("MCMC: this algorithm has estimator = unbiased(...), for pairs of coupled chains: run it with unbiased_MCMC().", call. = FALSE)
-  # (ML) saem(...) and pgd(...) update parameters from a population of chains: maximise() runs them
-  for (kind in c("saem", "pgd"))
-    if (!is.null(recipe[[kind]]))
-      stop("MCMC: this algorithm has ", kind, "(...), which maximises over its variables using a population of particles: run it with maximise(..., initial_values = ...).", call. = FALSE)
-  apply_algorithm_settings("MCMC", prepared$settings, names(match.call())[-1], environment())
-
-  if (!isTRUE(check_chains) && !isFALSE(check_chains))
-    stop("check_chains must be TRUE or FALSE.")
-  if (check_chains && (results_name == ""))
-    stop("MCMC: check_chains = TRUE reads the results back, so it needs a results_name.", call. = FALSE)
-
-  recipe = ignore_smc_adapt(recipe, "MCMC")
-
-  # parallel = TRUE: refuse models that call R; pass the number of threads
-  recipe = prepare_parallel(recipe, parallel)
-  # progress bar for this run, counting iterations (apply_output_options)
-  recipe$show_progress = isTRUE(progress)
-  recipe$progress_counts_iterations = TRUE
-
-  # Read in C++ (apply_output_options).
-  recipe$write_factor_output = write_factor_output
-  # (IF4, C421) the variables written (all when NULL)
-  recipe = set_stored_variables(recipe, store)
-
-  if (!results_name == "")
-    results_directory = make_results_directory(results_name,results_path)
-  else
-    results_directory = ""
-
-  seed_given = !is.null(seed)
-  seed = seed_run(recipe, seed)
-
-  # Sort MCMC termination method.
-  mcmc_termination_method = get_method(recipe,"mcmc_termination")
-
-  if (is.null(mcmc_termination_method))
-  {
-    message("No MCMC termination method provided: using default of 10^5 iterations.")
-    mcmc_termination_method = list(method="iterations",values=list(as.character(100000)))
-  }
-
-  if (!missing(initial_values))
-    initial_values = evaluate_with_seed(recipe, seed, initial_values)
-  if (length(initial_values)==0)
-  {
-    # the chains start at independent draws from the recipe's is_proposal,
-    # or from the prior if it has none (dev/plan.md 3.3)
-    if (number_of_chains < 1)
-      stop("number_of_chains must be at least 1.")
-  }
-  else
-  {
-    if (length(initial_values)!=number_of_chains)
-    {
-      message("Initial values provided: number of chains determined by the number of initial values.")
-      number_of_chains = length(initial_values)
-    }
-    check_initial_values(initial_values, recipe$declarations, constants)
-  }
-
-  # MCMC weights method.
-  mcmc_weights_method = get_method(recipe,"mcmc_weights")
-
-  if (is.null(mcmc_weights_method))
-  {
-    mcmc_weights_method = list()
-  }
-
-  # Read by make_mcmc in C++.
-  recipe$check_factor_index = check_factor_index
-  # (BA-2) bernoulli_factory factors (likelihoods known only as coin flips)
-  # are used by MCMC's moves alone; other algorithms refuse them
-  recipe$ilike_bernoulli_factory_allowed = TRUE
-  # (DA1) surrogate factors (outside the target) are read only by the moves'
-  # screens (delayed acceptance); other algorithms refuse them for now
-  recipe$ilike_surrogates_allowed = TRUE
-  # (DA5b) surrogates fitted(lik, variables) are refit along each chain (at
-  # iterations 2^k; only during burn-in when there is one): not with parallel
-  # chains, which would share one fit
-  recipe$ilike_fit_along_chain = TRUE
-  # (Q-DA6) a screened move refreshes its estimated surrogates unless
-  # refresh = FALSE is given: an estimate that can be 0 otherwise makes the
-  # chain target a reweighted posterior
-  recipe$ilike_refresh_by_default = TRUE
-  if (isTRUE(parallel) && any(vapply(recipe$factor, function(x) is.list(x) && !is.null(x$fitted_surrogate), logical(1))))
-    stop("MCMC: a surrogate fitted along the chains (fitted(...)) is not available with parallel = TRUE.", call. = FALSE)
-  if ((length(thin) != 1) || !is.numeric(thin) || (thin < 1) || (thin != round(thin)))
-    stop("thin must be a positive whole number.")
-  recipe$mcmc_thin = as.integer(thin)
-  # (IF3, C420) iterations 1..burn_in are run but not stored
-  if ((length(burn_in) != 1) || !is.numeric(burn_in) || (burn_in < 0) || (burn_in != round(burn_in)))
-    stop("burn_in must be a whole number, 0 or more.")
-  recipe$mcmc_burn_in = as.integer(burn_in)
-  on.exit(write_mcmc_settings(results_directory, burn_in, thin), add = TRUE)
-
-  # (dev/plan.md 3.22 U6, C314) the padded variables recorded in the results
-  on.exit(write_padded_variables(recipe, results_directory), add = TRUE)
-  on.exit(write_reparameterisation(recipe, results_directory), add = TRUE)
-
-  # (write_algorithm() stops here, and describes the run from these)
-  prepared_run("MCMC", algorithm = algorithm, settings = prepared$settings, recipe = recipe, constants = constants, algorithm_parameters = list(),
-               fixed = list(), initial_values = initial_values, termination = mcmc_termination_method,
-               weights = mcmc_weights_method, number_of_chains = number_of_chains, seed = if (seed_given) seed else NULL)
-
-  do_mcmc(recipe,
-          constants,
-          proposal_constants(recipe, constants),
-          initial_values,
-          mcmc_termination_method,
-          mcmc_weights_method,
-          number_of_chains,
-          parallel,
-          grain_size,
-          results_directory,
-          seed)
-
-  if (check_chains)
+  recipe = compiled_recipe(recipe, constants, external_packages = external_packages, julia_bin_dir = julia_bin_dir,
+                           julia_required_libraries = julia_required_libraries, verify_cpp_function_types = verify_cpp_function_types,
+                           keep_temporary_recipe_code = keep_temporary_recipe_code)
+  # (the starting values are asked for once the seed is settled: drawn in the call, they follow it)
+  run = prepare_run("MCMC", recipe, algorithm, options_given(match.call(), environment(), but = "initial_values"),
+                    starting_values = if (!missing(initial_values)) function(seed) evaluate_with_seed(recipe, seed, initial_values))
+  if (run$results_directory != "")
+    on.exit(write_chain_settings(run), add = TRUE)
+  run_prepared(run$run)
+  if (run$check_chains)
   {
     # (written on exit too: the loader reads them)
-    write_mcmc_settings(results_directory, burn_in, thin)
-    write_padded_variables(recipe, results_directory)
-    write_reparameterisation(recipe, results_directory)
-    return(invisible(check_mcmc_chains(file.path(results_path, results_name))))
+    write_chain_settings(run)
+    return(invisible(check_mcmc_chains(dirname(run$results_directory))))
   }
   invisible(NULL)
+}
+
+# What the loaders of chains need to know, added to the results: the burn-in and thinning, the
+# variables padded to a model indicator, and a reparameterised model's own variable
+write_chain_settings = function(run)
+{
+  write_mcmc_settings(run$results_directory, run$burn_in, run$thin)
+  write_padded_variables(run$recipe, run$results_directory)
+  write_reparameterisation(run$recipe, run$results_directory)
 }

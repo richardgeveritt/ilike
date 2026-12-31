@@ -14,6 +14,7 @@
 #include "pareto_smoothing.h"
 #include "recipe_from_r.h"
 #include "run_preparation.h"
+#include "runs.h"
 #include "smc_mcmc_move.h"
 #include "transport_plan.h"
 #include "utils.h"
@@ -61,6 +62,23 @@ static SEXP or_refusal(const Function &function)
   }
 }
 
+// What the user is told while something is prepared: R says it (from_core()).
+static SEXP with_told(const Rcpp::RObject &value, const std::vector<ilike::Told> &told)
+{
+  if (!told.empty())
+  {
+    Rcpp::CharacterVector texts(told.size()), kinds(told.size());
+    for (size_t i = 0; i < told.size(); ++i)
+    {
+      texts[i] = told[i].text;
+      kinds[i] = told[i].warning ? "warning" : "message";
+    }
+    texts.attr("names") = kinds;
+    Rf_setAttrib(value, Rf_install("told"), texts);
+  }
+  return value;
+}
+
 // R's values as the core's, and back, for a change of a few entries of a large list (a recipe). What
 // the core leaves as it was comes back as the very R object that was given: nothing is copied or
 // lost (functions, data of any size, attributes). Long numbers are not copied on the way in either:
@@ -69,15 +87,17 @@ class KeptObjects
 {
 public:
 
-  // longest: the length above which numbers are not copied
-  explicit KeptObjects(R_xlen_t longest = 1000) : longest(longest) {}
+  // longest: the length above which numbers are not copied. all: whether every object is
+  // remembered, or (faster) only the long ones, the others being made again when they are given
+  explicit KeptObjects(R_xlen_t longest = 1000, bool all = true) : longest(longest), all(all) {}
 
-  RecipeValue take(SEXP x)
+  RecipeValue take(SEXP x, const std::string &name = "")
   {
-    const RecipeValue value = this->convert(x);
+    const RecipeValue value = this->convert(x, name);
     // (holding the value, this map keeps its identity from being used again, and makes
     // the core copy what it changes)
-    this->objects.emplace(value.identity(), std::make_pair(value, x));
+    if (this->all || (Rf_xlength(x) > 1000))
+      this->objects.emplace(value.identity(), std::make_pair(value, x));
     return value;
   }
 
@@ -116,17 +136,20 @@ public:
 private:
 
   const R_xlen_t longest;
+  const bool all;
   std::unordered_map<const void *, std::pair<RecipeValue, SEXP>> objects;
 
-  RecipeValue convert(SEXP x)
+  RecipeValue convert(SEXP x, const std::string &name)
   {
     if ((TYPEOF(x) == VECSXP) && !Rf_inherits(x, "data.frame"))
     {
       RecipeValue output = RecipeValue::list();
       const SEXP names = Rf_getAttrib(x, R_NamesSymbol);
       for (R_xlen_t i = 0; i < Rf_xlength(x); ++i)
-        output.push_back(this->take(VECTOR_ELT(x, i)),
-                         (Rf_isNull(names) || (STRING_ELT(names, i) == NA_STRING)) ? "" : Rf_translateCharUTF8(STRING_ELT(names, i)));
+      {
+        const std::string key = (Rf_isNull(names) || (STRING_ELT(names, i) == NA_STRING)) ? "" : Rf_translateCharUTF8(STRING_ELT(names, i));
+        output.push_back(this->take(VECTOR_ELT(x, i), key), key);
+      }
       return output;
     }
     const SEXP kind = Rf_getAttrib(x, R_ClassSymbol);
@@ -141,13 +164,23 @@ private:
     }
     switch (TYPEOF(x))
     {
-      case NILSXP: case LGLSXP: case STRSXP: case EXTPTRSXP: return value_from_R(x);
+      case NILSXP: case LGLSXP: case STRSXP: return value_from_R(x);
+      case EXTPTRSXP: return RecipeValue(ilike::FunctionReference{"cpp", name, R_ExternalPtrAddr(x)}); // (as value_from_R)
       case CLOSXP: case BUILTINSXP: case SPECIALSXP: return RecipeValue::other("function");
       case ENVSXP: return RecipeValue::other("environment");
       default: return RecipeValue::other(Rf_type2char(TYPEOF(x)));
     }
   }
 };
+
+static Rcpp::List ode_solvers_to_R(const std::vector<ilike::OdeSolverChoice> &solvers)
+{
+  Rcpp::List output(solvers.size());
+  for (size_t i = 0; i < solvers.size(); ++i)
+    output[i] = Rcpp::List::create(solvers[i].setter, solvers[i].method, solvers[i].tolerance, solvers[i].absolute_tolerance,
+                                   solvers[i].max_steps, solvers[i].steps);
+  return output;
+}
 
 // The recipe for a run of one of its sections, with its constants (run_preparation.h).
 // section: its name, or NULL.
@@ -171,19 +204,17 @@ SEXP prepare_recipe_in_core(const Rcpp::List &recipe, SEXP section, SEXP constan
     if (!prepared.compile_again.empty())
       return Rcpp::List::create(Rcpp::Named("compile_again") = prepared.compile_again,
                                 Rcpp::Named("given") = Rcpp::RObject(objects.give(prepared.given)));
-    Rcpp::List solvers;
-    for (const ilike::OdeSolverChoice &s : prepared.ode_solvers)
-      solvers.push_back(Rcpp::List::create(s.setter, s.method, s.tolerance, s.absolute_tolerance, s.max_steps, s.steps));
     return Rcpp::List::create(
         Rcpp::Named("recipe") = Rcpp::RObject(objects.give(prepared.recipe)), Rcpp::Named("constants") = Rcpp::RObject(objects.give(prepared.constants)),
         Rcpp::Named("settings") = Rcpp::RObject(objects.give(prepared.settings)), Rcpp::Named("has_section") = prepared.has_section,
         Rcpp::Named("constant_setters") = prepared.constant_setters,
         Rcpp::Named("read_constants") = Rcpp::RObject(prepared.read_constants.is_null() ? R_NilValue : objects.give(prepared.read_constants)),
-        Rcpp::Named("ode_solvers") = solvers);
+        Rcpp::Named("ode_solvers") = ode_solvers_to_R(prepared.ode_solvers));
   });
-  if (!warnings.empty())
-    Rf_setAttrib(output, Rf_install("warnings"), Rcpp::wrap(warnings));
-  return output;
+  std::vector<ilike::Told> told;
+  for (const std::string &w : warnings)
+    told.push_back({true, w});
+  return with_told(output, told);
 }
 
 // [[Rcpp::export]]
@@ -216,6 +247,104 @@ SEXP options_set_by_section(const std::string &entry, const std::vector<std::str
   return or_refusal([&]() -> SEXP {
     return Rcpp::wrap(ilike::options_set_by_section(entry, settings, given, ignore_unknown));
   });
+}
+
+// ---- one operation to prepare a run and one to run it (runs.h)
+
+// A prepared run, which R holds until it is run. The recipe is held too: the models' compiled
+// functions in it are R's.
+struct HeldRun
+{
+  std::unique_ptr<ilike::PreparedRun> run;
+  Rcpp::List recipe;
+};
+
+// options: those given in the call, by name; defaults: R's own for the others. calls: functions
+// that R is asked for, or NULL: seed_chosen(seed), starting_values(seed), may_replace(folder).
+// values: those of the variables at which a model is evaluated. describe: what write_algorithm()
+// needs is given back too. (rng = false: R's random state is left to the functions called, which
+// set it and put it back. Rcpp would write its own copy over it at the end.)
+// [[Rcpp::export(rng = false)]]
+SEXP prepare_run_in_core(const std::string &entry, const Rcpp::List &recipe, SEXP section, SEXP constants, const Rcpp::List &options,
+                         const Rcpp::List &defaults, const Rcpp::List &calls, SEXP values, int number_of_threads,
+                         bool can_compile_again, bool describe)
+{
+  std::vector<ilike::Told> told;
+  const Rcpp::RObject output = or_refusal([&]() -> SEXP {
+    // (what the core did not change is given back to write_algorithm() as R has it; otherwise
+    // only long constants are, which the models' setters are given)
+    KeptObjects objects(R_XLEN_T_MAX, describe);
+    auto take = [&](SEXP x) { return objects.take(x); };
+    ilike::RunRequest request;
+    request.entry = entry;
+    request.recipe = take(recipe);
+    if (!Rf_isNull(section))
+      request.section = Rcpp::as<std::vector<std::string>>(section);
+    request.constants = take(constants);
+    request.options = take(options);
+    request.defaults = take(defaults);
+    request.number_of_threads = size_t(number_of_threads);
+    request.can_compile_again = can_compile_again;
+
+    ilike::FrontEnd front_end;
+    Rcpp::RObject start; // (the starting values, once R has been asked)
+    if (!Rf_isNull(calls["seed_chosen"]))
+      front_end.seed_chosen = [&](double seed) { Rcpp::Function f = calls["seed_chosen"]; f(seed); };
+    if (!Rf_isNull(calls["may_replace"]))
+      front_end.may_replace = [&](const std::string &folder) { Rcpp::Function f = calls["may_replace"]; return Rcpp::as<bool>(f(folder)); };
+    if (!Rf_isNull(calls["starting_values"]))
+      front_end.starting_values = [&](double seed) {
+        Rcpp::Function f = calls["starting_values"];
+        start = f(seed);
+        ilike::StartingValues output;
+        if (Rf_xlength(start) == 0)
+          return output;
+        const Rcpp::List points(start); // (held by the function below)
+        output.values = value_from_R(points);
+        output.points = [points]() { return ilike::make_initial_points(points); };
+        return output;
+      };
+    if (!Rf_isNull(values))
+      front_end.parameters = [given = Rcpp::List(values)]() { return ilike::list_to_parameters(given); };
+    if (recipe.containsElementNamed("held_values") && (TYPEOF(recipe["held_values"]) == VECSXP))
+      front_end.held_values = [held = Rcpp::List(recipe["held_values"])]() { return ilike::list_to_parameters(held); };
+
+    std::unique_ptr<ilike::PreparedRun> run = ilike::prepare_run(request, front_end, told);
+    const ilike::PreparedRecipe &prepared = run->prepared;
+    if (!prepared.compile_again.empty())
+      return Rcpp::List::create(Rcpp::Named("compile_again") = prepared.compile_again,
+                                Rcpp::Named("given") = Rcpp::RObject(objects.give(prepared.given)));
+    Rcpp::List to_describe;
+    if (describe)
+      to_describe = Rcpp::List::create(
+          Rcpp::Named("settings") = Rcpp::RObject(objects.give(prepared.settings)), Rcpp::Named("recipe") = Rcpp::RObject(objects.give(prepared.recipe)),
+          Rcpp::Named("constants") = Rcpp::RObject(objects.give(prepared.constants)), Rcpp::Named("options") = Rcpp::RObject(objects.give(run->options)),
+          Rcpp::Named("initial_values") = start);
+    // (what R needs before and after the run)
+    const std::string folder = run->folder ? run->folder->prefix() : "";
+    auto whole = [&](const char *name) { return run->options.contains(name) ? run->options[name].as_int() : NA_INTEGER; };
+    Rcpp::List result = Rcpp::List::create(
+        Rcpp::Named("run") = R_NilValue, Rcpp::Named("results_directory") = folder, Rcpp::Named("burn_in") = whole("burn_in"),
+        Rcpp::Named("thin") = whole("thin"), Rcpp::Named("check_chains") = run->options.contains("check_chains") && run->options["check_chains"].as_bool(),
+        Rcpp::Named("constant_setters") = prepared.constant_setters,
+        Rcpp::Named("read_constants") = Rcpp::RObject(prepared.read_constants.is_null() ? R_NilValue : objects.give(prepared.read_constants)),
+        Rcpp::Named("ode_solvers") = ode_solvers_to_R(prepared.ode_solvers), Rcpp::Named("description") = to_describe);
+    result["run"] = Rcpp::XPtr<HeldRun>(new HeldRun{std::move(run), recipe}, true);
+    return result;
+  });
+  return with_told(output, told);
+}
+
+// Runs it, once: what it held is let go when it ends.
+// [[Rcpp::export]]
+SEXP run_prepared(SEXP prepared)
+{
+  Rcpp::XPtr<HeldRun> held(prepared);
+  if (!held->run)
+    ilike::stop("This run has been made already.");
+  const std::unique_ptr<ilike::PreparedRun> run = std::move(held->run);
+  const RecipeValue result = run->run();
+  return result.is_null() ? R_NilValue : SEXP(result_to_R(result, {"components"}));
 }
 
 // ---- the language and the built-in functions
@@ -309,55 +438,6 @@ double mirror_default_target(int d)
 
 // ---- the runs (algorithm_interface.cpp). Each argument is converted here, in the
 // order of the function's arguments, but for those that only some runs read.
-
-// [[Rcpp::export]]
-Rcpp::NumericVector do_importance_sampler(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
-                             const Rcpp::List &algorithm_parameter_list_R,
-                             size_t number_of_importance_points,
-                             bool parallel_in, size_t grain_size_in,
-                             const std::string &results_name_in, size_t seed)
-{
-  const RecipeValue model = recipe_from_R(model_R);
-  const RecipeValue parameters = recipe_from_R(parameters_R);
-  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
-  return result_to_R(ilike::do_importance_sampler(
-      model, parameters, algorithm_parameters, number_of_importance_points, parallel_in, grain_size_in,
-      results_name_in, seed), {"components"});
-}
-
-// [[Rcpp::export]]
-Rcpp::NumericVector do_importance_sampler_with_fixed_params(
-    const Rcpp::List &model_R, const Rcpp::List &parameters_R,
-    const Rcpp::List &algorithm_parameter_list_R, const Rcpp::List &fixed_parameter_list,
-    size_t number_of_importance_points, bool parallel_in, size_t grain_size_in,
-    const std::string &results_name_in, size_t seed)
-{
-  const RecipeValue model = recipe_from_R(model_R);
-  const RecipeValue parameters = recipe_from_R(parameters_R);
-  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
-  return result_to_R(ilike::do_importance_sampler_with_fixed_params(
-      model, parameters, algorithm_parameters, [&]() { return ilike::list_to_parameters(fixed_parameter_list); },
-      number_of_importance_points, parallel_in, grain_size_in, results_name_in, seed), {"components"});
-}
-
-// [[Rcpp::export]]
-void do_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
-             const Rcpp::List &algorithm_parameter_list_R, const Rcpp::List &initial_values,
-             const Rcpp::List &mcmc_termination_method_R,
-             const Rcpp::List &mcmc_weights_method_R, size_t number_of_chains,
-             bool parallel_in, size_t grain_size_in,
-             const std::string &results_name_in, size_t seed)
-{
-  const RecipeValue model = recipe_from_R(model_R);
-  const RecipeValue parameters = recipe_from_R(parameters_R);
-  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
-  const RecipeValue mcmc_termination_method = recipe_from_R(mcmc_termination_method_R);
-  const RecipeValue mcmc_weights_method = recipe_from_R(mcmc_weights_method_R);
-  ilike::do_mcmc(
-      model, parameters, algorithm_parameters, initial_values.size() > 0,
-      [&]() { return ilike::make_initial_points(initial_values); }, mcmc_termination_method, mcmc_weights_method,
-      number_of_chains, parallel_in, grain_size_in, results_name_in, seed);
-}
 
 // [[Rcpp::export]]
 Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,

@@ -16,7 +16,7 @@
 #include "distributions.h"
 #include "entry_points.h"
 #include "ilike_hdf5_utils.h"
-#include "run_preparation.h"
+#include "runs.h"
 
 #include <cmath>
 #include <cstdio>
@@ -152,6 +152,27 @@ static double annealed_smc(bool parallel)
                           []() { return std::vector<Parameters>(); }, record)["value"];
 }
 
+// The model above as compile() gives it: with a section, whose settings a run takes
+static RunRequest request_for(const std::string &entry, const RecipeValue &settings, const RecipeValue &options)
+{
+  RecipeValue section = make_recipe(true), recipe = make_recipe(false);
+  for (const char *part : {"data", "factor", "number_of_threads", "write_factor_output"})
+    section.erase(part); // (its move is left)
+  RecipeValue iterations = RecipeValue::list();
+  iterations.push_back("iterations", "type");
+  iterations.push_back(RecipeValue::list({5000.0}), "parameters");
+  section.push_back(RecipeValue::list({named("mcmc_termination", iterations)}), "method");
+  section.push_back(settings, "settings");
+  recipe.push_back(named("a", section), "algorithms");
+  recipe.push_back("ilike", "language");
+  RunRequest request;
+  request.entry = entry;
+  request.recipe = recipe;
+  request.options = options;
+  request.number_of_threads = 4;
+  return request;
+}
+
 int main(int argc, char **argv)
 {
   if (argc != 2)
@@ -251,6 +272,32 @@ int main(int argc, char **argv)
     const double is_value = importance_sampling(false);
     check_close(is_value, evidence, 0.07, "importance sampling, log evidence");
     check(importance_sampling(true) == is_value, "the same on 4 threads, exactly");
+    // the same algorithm by the operations of a front end: prepared with options from the call
+    // and the section, and run. And chains, which write their results
+    std::vector<Told> said;
+    check(prepare_run(request_for("IS", named("importance_points", 20000.0), named("seed", 1.0)), FrontEnd(), said)->run()["value"].as_double() == is_value,
+          "importance sampling, prepared from a section, gives the same value");
+    RecipeValue in_folder = named("seed", 1.0);
+    in_folder.push_back("prepared", "results_name");
+    in_folder.push_back(folder.string(), "results_path");
+    std::filesystem::create_directories(folder);
+    std::filesystem::remove_all(folder / "prepared");
+    {
+      const auto run = prepare_run(request_for("MCMC", named("chains", 4.0), in_folder), FrontEnd(), said);
+      check((run->options["number_of_chains"].as_double() == 4.0) && std::filesystem::is_directory(folder / "prepared"), "chains are prepared, and their folder made");
+      check(run->run().is_null() && !std::filesystem::is_empty(folder / "prepared") && said.empty(), "they are run, and write their results");
+    }
+    message.clear();
+    try
+    {
+      prepare_run(request_for("MCMC", named("chains", 4.0), in_folder), FrontEnd(), said);
+    }
+    catch (const Error &error)
+    {
+      message = error.what();
+    }
+    check(message.find("already exists - cannot overwrite.") != std::string::npos, "a folder with results is not overwritten");
+
     const double smc_value = annealed_smc(false);
     check_close(smc_value, evidence, 0.2, "annealed SMC, log evidence");
     check(annealed_smc(true) == smc_value, "the same on 4 threads, exactly");

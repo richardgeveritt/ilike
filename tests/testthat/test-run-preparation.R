@@ -72,7 +72,8 @@ test_that("a constant fixed when compiling: the model is compiled again, here an
                "  factor obs = linear_gaussian(y, x, 1, 1)", "  time = ssm(i, 0, 1, t, 0, dt, 1, 1)", "}",
                "cpp { arma::mat A(const Parameters &parameters) { arma::mat m(1, 1); m(0, 0) = parameters[\"a\"][0]; return m; }",
                "arma::mat Q(const Parameters &parameters) { arma::mat m(1, 1); m(0, 0) = parameters[\"q\"][0]; return m; } }"), g)
-  writeLines(c(paste0("import \"", g, "\" as inner"), "data { y = [0.1, 0.4] }", "model {", "  b ~ norm(0, 1)", "  factor f = kf(inner)", "}"), f)
+  # (forward slashes, on Windows too: in a quoted string of the language a backslash starts an escape)
+  writeLines(c(paste0("import \"", gsub("\\", "/", g, fixed = TRUE), "\" as inner"), "data { y = [0.1, 0.4] }", "model {", "  b ~ norm(0, 1)", "  factor f = kf(inner)", "}"), f)
   r = ilike::compile(f)
   expect_error(prepared(r, NULL, list()), "The imported file inner has constants with no default that are not given: q. Give them from the run as constants = list(inner = list(q = ...)).", fixed = TRUE)
   expect_error(prepared(r, NULL, list(inner = 3)), "The constants of the imported file inner are given as a list", fixed = TRUE)
@@ -83,4 +84,41 @@ test_that("a constant fixed when compiling: the model is compiled again, here an
   exact = function(a) { V = matrix(c(1, a, a, a^2 + 1), 2) + diag(2); y = c(0.1, 0.4); -log(2*pi) - 0.5*log(det(V)) - 0.5*sum(y*solve(V, y)) }
   expect_equal(value(0.5), exact(0.5), tolerance = 1e-10)
   expect_equal(value(-0.8), exact(-0.8), tolerance = 1e-10)
+})
+
+test_that("options: given in the call, by the section, or by default; and refused where they are wrong", {
+  f = tempfile(fileext = ".ilike")
+  path = tempfile("runs_")
+  dir.create(path)
+  on.exit(unlink(c(f, path), recursive = TRUE), add = TRUE)
+  writeLines(c("data { y = 1 }", "model {", "  theta ~ norm(0, 1)", "  y ~ norm(theta, 1)", "}",
+               "algorithm a {", "  move = metropolis(norm_rw(theta, 1))", "  termination = iterations(12)", "  chains = 2", "  thin = 3", "  importance_points = 20", "}"), f)
+  r = ilike::compile(f)
+  stored = function(...)
+  {
+    unlink(file.path(path, "o"), recursive = TRUE)
+    ilike::MCMC(r, results_name = "o", results_path = path, seed = 1, ...)
+    o = ilike::load_mcmc_output(file.path(path, "o"))
+    c(length(unique(o$Chain)), max(o$Iteration))
+  }
+  expect_identical(as.numeric(stored()), c(2, 4))
+  expect_identical(as.numeric(stored(thin = 2)), c(2, 6))
+  # nothing given for an option asks for its default, not the section's
+  expect_identical(as.numeric(stored(thin = NULL, number_of_chains = NULL)), c(1, 12))
+  expect_identical(ilike::IS(r, seed = 1, grain_size = Inf), ilike::IS(r, seed = 1, grain_size = 1e6))
+
+  expect_error(ilike::MCMC(r, grain_size = "a"), "MCMC: grain_size is one number.", fixed = TRUE)
+  expect_error(ilike::MCMC(r, grain_size = -1), "MCMC: grain_size is a number, 0 or more.", fixed = TRUE)
+  expect_error(ilike::MCMC(r, parallel = NA), "MCMC: parallel is TRUE or FALSE.", fixed = TRUE)
+  expect_error(ilike::evaluate_log(r, parameters = list(theta = 0), index = "a"), "evaluate_log: index holds the numbers of factors", fixed = TRUE)
+  writeLines(sub("  importance_points = 20", "", readLines(f)), f)
+  expect_error(ilike::IS(f), "IS: number_of_importance_points is needed: give it in the call, or importance_points = ... in the algorithm section.", fixed = TRUE)
+
+  # a folder that exists is not touched, and one with nothing in it does not stay
+  expect_error(ilike::MCMC(r, results_name = "o", results_path = path), "already exists - cannot overwrite", fixed = TRUE)
+  expect_true(length(list.files(file.path(path, "o"))) > 0)
+  expect_error(ilike::MCMC(r, results_name = "p", results_path = path, thin = 0), "thin must be a positive whole number", fixed = TRUE)
+  expect_false(dir.exists(file.path(path, "p")))
+  expect_error(ilike::MCMC(r, results_name = "p", results_path = file.path(path, "none")), "does not exist.", fixed = TRUE)
+  expect_error(ilike::MCMC(r, results_name = file.path(path, "p")), "results_name is the name of a folder made in results_path, not a path", fixed = TRUE)
 })

@@ -29,6 +29,14 @@ options_set_by_section <- function(entry, settings, given, ignore_unknown) {
     .Call(`_ilike_options_set_by_section`, entry, settings, given, ignore_unknown)
 }
 
+prepare_run_in_core <- function(entry, recipe, section, constants, options, defaults, calls, values, number_of_threads, can_compile_again, describe) {
+    .Call(`_ilike_prepare_run_in_core`, entry, recipe, section, constants, options, defaults, calls, values, number_of_threads, can_compile_again, describe)
+}
+
+run_prepared <- function(prepared) {
+    .Call(`_ilike_run_prepared`, prepared)
+}
+
 ilike_language_syntax_tree <- function(text, file_name, json) {
     .Call(`_ilike_ilike_language_syntax_tree`, text, file_name, json)
 }
@@ -79,18 +87,6 @@ mfds_moments <- function(recipe, constants) {
 
 mirror_default_target <- function(d) {
     .Call(`_ilike_mirror_default_target`, d)
-}
-
-do_importance_sampler <- function(model_R, parameters_R, algorithm_parameter_list_R, number_of_importance_points, parallel_in, grain_size_in, results_name_in, seed) {
-    .Call(`_ilike_do_importance_sampler`, model_R, parameters_R, algorithm_parameter_list_R, number_of_importance_points, parallel_in, grain_size_in, results_name_in, seed)
-}
-
-do_importance_sampler_with_fixed_params <- function(model_R, parameters_R, algorithm_parameter_list_R, fixed_parameter_list, number_of_importance_points, parallel_in, grain_size_in, results_name_in, seed) {
-    .Call(`_ilike_do_importance_sampler_with_fixed_params`, model_R, parameters_R, algorithm_parameter_list_R, fixed_parameter_list, number_of_importance_points, parallel_in, grain_size_in, results_name_in, seed)
-}
-
-do_mcmc <- function(model_R, parameters_R, algorithm_parameter_list_R, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_chains, parallel_in, grain_size_in, results_name_in, seed) {
-    invisible(.Call(`_ilike_do_mcmc`, model_R, parameters_R, algorithm_parameter_list_R, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_chains, parallel_in, grain_size_in, results_name_in, seed))
 }
 
 do_unbiased_mcmc <- function(model_R, parameters_R, algorithm_parameter_list_R, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_pairs, length, lag, unmoved_variables, cap, parallel_in, grain_size_in, results_name_in, seed) {
