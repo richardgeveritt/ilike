@@ -15,7 +15,7 @@ was: a poor fit makes the estimates noisier, not wrong."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">ilike</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.284.37</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.0.284.38</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -88,7 +88,7 @@ Use 0 for an improper prior, which cannot be simulated.</p></dd>
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>An object for the argument <code>proposal</code>, with <code>variables</code>, <code>df</code>, <code>prior_weight</code>, <code>mean</code> and
 <code>covariance</code> (of the sample on the model's scale, e.g. for <code>mvnorm_rw</code>), and <code>initial_values</code>, a function:
-<code>initial_values(n)</code> gives n starting points for <code><a href="MCMC.html">MCMC</a></code> (from the run's sample; for Laplace, the mode).</p>
+<code>initial_values(n)</code> gives n starting points for <code><a href="MCMC.html">MCMC</a></code> (from the run's sample, chosen at random: written in a call of <code>MCMC</code> with a seed, the same each time; for Laplace, the mode).</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>

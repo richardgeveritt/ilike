@@ -1,7 +1,7 @@
-# Gets a seed for random number generation by using the processor time stamp (calling rdtsc in C).
+# Gets a seed for random number generation.
 
-Gets a seed for random number generation by using the processor time
-stamp (calling rdtsc in C).
+The seed that a run takes when it is given none, made from the time:
+another at each call.
 
 ## Usage
 
@@ -11,4 +11,4 @@ rdtsc_seed()
 
 ## Value
 
-An integer.
+A whole number below 2^53, which R holds exactly.

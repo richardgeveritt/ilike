@@ -61,7 +61,8 @@ An object for the argument `proposal`, with `variables`, `df`,
 scale, e.g. for `mvnorm_rw`), and `initial_values`, a function:
 `initial_values(n)` gives n starting points for
 [`MCMC`](https://richardgeveritt.github.io/ilike/reference/MCMC.md)
-(from the run's sample; for Laplace, the mode).
+(from the run's sample, chosen at random: written in a call of `MCMC`
+with a seed, the same each time; for Laplace, the mode).
 
 ## Details
 

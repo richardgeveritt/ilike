@@ -201,8 +201,7 @@
   : The periodogram of a series at the Fourier frequencies
 
 - [`rdtsc_seed()`](https://richardgeveritt.github.io/ilike/reference/rdtsc_seed.md)
-  : Gets a seed for random number generation by using the processor time
-  stamp (calling rdtsc in C).
+  : Gets a seed for random number generation.
 
 - [`recommend_ilike_version()`](https://richardgeveritt.github.io/ilike/reference/recommend_ilike_version.md)
   : Suggest the package version an .ilike file was written for
