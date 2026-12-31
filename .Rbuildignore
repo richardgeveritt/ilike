@@ -10,6 +10,7 @@
 ^src/.*\.gch$
 ^CLAUDE\.md$
 ^dev$
+^core$
 ^src/Makevars$
 ^arXiv-
 ^[^/]*\.pdf$

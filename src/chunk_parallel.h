@@ -3,7 +3,7 @@
 
 #include "linear_algebra.h"
 #include "hooks.h"
-#include <RcppParallel.h>
+#include "parallel_for.h"
 #include <exception>
 #include <functional>
 #include <string>
@@ -72,14 +72,14 @@ inline std::vector<RandomNumberGenerator> chunk_streams(const RandomNumberGenera
 // Run group_body(g, first_chunk, end_chunk) for the chunks [first, end),
 // split into at most number_of_groups contiguous groups, one per thread
 // (each group owns its workspace and runs its chunks in order). In parallel
-// (RcppParallel::parallelFor over the groups) when parallel is true and
+// (parallelFor over the groups, parallel_for.h) when parallel is true and
 // there is more than one group; otherwise one group, on this thread. Since
 // every chunk has its own stream and writes only its own range of
 // preallocated storage, the results do not depend on the grouping. An
 // exception in a group is caught there and the message of the first failing
 // group (in order) is raised on this thread after all groups have finished.
 // The bodies must not call the R API.
-struct ChunkGroupWorker : public RcppParallel::Worker
+struct ChunkGroupWorker : public ParallelWorker
 {
   // The floating-point environment of the thread that started the region
   // (rounding, and on Windows/MinGW the x87 precision, which worker threads
@@ -166,7 +166,7 @@ inline void run_chunk_groups(size_t first,
     worker.messages = &messages;
     std::fegetenv(&worker.environment);
     ilike_parallel_depth()++;
-    RcppParallel::parallelFor(0, groups, worker, 1);
+    parallelFor(0, groups, worker, 1);
     ilike_parallel_depth()--;
     for (size_t g = 0; g < groups; ++g)
     {

@@ -1,0 +1,262 @@
+// Runs the core of ilike with no R: the parser, three algorithms, the results
+// written to a file and read back, and what errors, warnings and notes do when
+// no front end has installed its own (hooks.h).
+//
+//   run_core <folder for the results>
+//
+// The model is five normal observations with a normal prior on their mean, whose
+// evidence and posterior are known exactly. A model file cannot be used yet: the
+// C++ that ilike writes for one still names Rcpp. So the model's functions are
+// written out here, and the recipe that compile() would make of them is built by
+// hand. Every value compared with is exact, or that of an identical run.
+
+#include "smc_mcmc_move.h" // (AdaptationRecord)
+#include "chunk_parallel.h" // (ilike_main_thread)
+#include "core_functions.h"
+#include "distributions.h"
+#include "ilike_hdf5_utils.h"
+
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace ilike;
+
+static int failures = 0;
+
+static void check(bool passed, const std::string &what)
+{
+  std::cout << (passed ? "ok:     " : "FAILED: ") << what << std::endl;
+  if (!passed)
+    ++failures;
+}
+
+static void check_close(double value, double exact, double tolerance, const std::string &what)
+{
+  char text[200];
+  std::snprintf(text, sizeof(text), "%s: %.10g, exactly %.10g (tolerance %g)", what.c_str(), value, exact, tolerance);
+  check(std::abs(value - exact) < tolerance, text); // (false for a NaN)
+}
+
+// the model: y[i] ~ norm(mu, 1), mu ~ norm(0, 3)
+static const std::vector<double> y = {1.3, 0.2, 0.9, 1.7, 0.4};
+
+static Data model_data()
+{
+  Data data;
+  data["y"] = arma::mat(arma::colvec(y));
+  return data;
+}
+
+static double log_prior(const Parameters &parameters)
+{
+  return dnorm(parameters["mu"](0), 0.0, 3.0);
+}
+
+static Parameters simulate_prior(RandomNumberGenerator &rng)
+{
+  Parameters parameters;
+  parameters["mu"] = arma::mat(1, 1, arma::fill::zeros);
+  parameters["mu"](0) = rnorm(rng, 0.0, 3.0);
+  return parameters;
+}
+
+static double log_likelihood(const Parameters &parameters, const Data &data)
+{
+  const arma::mat &observed = data["y"];
+  const double mu = parameters["mu"](0);
+  double total = 0.0;
+  for (size_t i = 0; i < observed.n_elem; ++i)
+    total += dnorm(observed(i), mu, 1.0);
+  return total;
+}
+
+// a recipe points to the place where a function's address is kept
+static const DataPtr data_place = model_data;
+static const EvaluateLogDistributionPtr log_prior_place = log_prior;
+static const SimulateDistributionPtr simulate_prior_place = simulate_prior;
+static const EvaluateLogLikelihoodPtr log_likelihood_place = log_likelihood;
+
+static RecipeValue function_at(const std::string &name, const void *place)
+{
+  FunctionReference reference;
+  reference.language = "cpp";
+  reference.name = name;
+  reference.pointer = place;
+  return RecipeValue(reference);
+}
+
+static RecipeValue named(const std::string &name, const RecipeValue &value)
+{
+  RecipeValue list = RecipeValue::list();
+  list.push_back(value, name);
+  return list;
+}
+
+static RecipeValue make_recipe(bool with_move)
+{
+  RecipeValue prior = RecipeValue::list();
+  prior.push_back(function_at("log_prior", &log_prior_place), "evaluate_log_prior");
+  prior.push_back(function_at("simulate_prior", &simulate_prior_place), "simulate_prior");
+  RecipeValue likelihood = named("evaluate_log_likelihood", function_at("log_likelihood", &log_likelihood_place));
+
+  RecipeValue recipe = RecipeValue::list();
+  recipe.push_back(RecipeValue::list({named("data", function_at("model_data", &data_place))}), "data");
+  recipe.push_back(RecipeValue::list({prior, likelihood}), "factor");
+  recipe.push_back(4, "number_of_threads");
+  recipe.push_back(true, "write_factor_output");
+  if (with_move)
+  {
+    // metropolis(norm_rw(mu, 1)): 3 is the kind of move, Metropolis
+    RecipeValue proposal = RecipeValue::list();
+    proposal.push_back("norm_rw", "type");
+    proposal.push_back("mu", "variables");
+    proposal.push_back(RecipeValue::list({1.0}), "parameters");
+    recipe.push_back(3.0, "order_of_mcmc");
+    recipe.push_back(RecipeValue::list({named("m_proposal", proposal)}), "m_proposal");
+  }
+  return recipe;
+}
+
+static RecipeValue method(const std::string &name, const RecipeValue &values)
+{
+  RecipeValue result = RecipeValue::list();
+  result.push_back(name, "method");
+  if (!values.is_null())
+    result.push_back(values, "values");
+  return result;
+}
+
+static double importance_sampling(bool parallel)
+{
+  return do_importance_sampler(make_recipe(false), RecipeValue::list(), Parameters(), 20000, parallel, 256, "", 1)["value"];
+}
+
+static double annealed_smc(bool parallel)
+{
+  RecipeValue annealing = RecipeValue::list();
+  annealing.push_back("annealing", "builtin");
+  annealing.push_back(RecipeValue::list({"power", std::vector<double>{0.0, 0.1, 0.5, 1.0}}), "arguments");
+  std::unique_ptr<AdaptationRecord> record;
+  return do_smc_mcmc_move(make_recipe(true), RecipeValue::list(), Parameters(), 2000,
+                          method("iterations", RecipeValue::list({3.0})), RecipeValue::list(),
+                          named("sequences", RecipeValue::list({annealing})), method("positive", RecipeValue()),
+                          RecipeValue::list(), 2, true, parallel, 64, "", 1,
+                          [](const std::string &) { return Parameters(); },
+                          []() { return std::vector<Parameters>(); }, record)["value"];
+}
+
+int main(int argc, char **argv)
+{
+  if (argc != 2)
+  {
+    std::cerr << "usage: run_core <folder for the results>" << std::endl;
+    return 2;
+  }
+  const std::filesystem::path folder(argv[1]);
+  std::ostringstream notes; // what the engine writes to std::clog
+  std::streambuf *const clog_buffer = std::clog.rdbuf(notes.rdbuf());
+
+  try
+  {
+    // exact values: y has covariance I + 9 (9 in every entry of the second part)
+    const double n = double(y.size()), prior_variance = 9.0;
+    double sum = 0.0;
+    for (double value : y)
+      sum += value;
+    const double variance = 1.0 / (n + 1.0 / prior_variance), mean = variance * sum;
+    const arma::mat covariance = arma::mat(y.size(), y.size(), arma::fill::eye) + prior_variance;
+    // (its determinant and inverse are LAPACK's)
+    const double evidence = dmvnorm(arma::colvec(y), arma::colvec(y.size(), arma::fill::zeros), covariance);
+    check_close(evidence, -7.3230351034, 1e-9, "log evidence, by LAPACK");
+
+    // the parser, and the C++ it writes
+    const std::string text = "data { y = [1.3, 0.2, 0.9, 1.7, 0.4] }\n"
+                             "model {\n  mu ~ norm(0, 3)\n  for (i in 1:5) y[i] ~ norm(mu, 1)\n}\n"
+                             "algorithm a { importance_points = 100 }\n";
+    const RecipeValue lowered = ilike_language_lower({text}, {"model.ilike"}, RecipeValue());
+    check(lowered["generated_code"].as_string().find("ilike_model_log_likelihood_y") != std::string::npos,
+          "a model file is parsed and its C++ written");
+
+    // an error with no front end: the engine's own exception, with its message
+    std::string message;
+    try
+    {
+      ilike_language_lower({"model { mu ~ norm(0, }"}, {"wrong.ilike"}, RecipeValue());
+    }
+    catch (const Error &error)
+    {
+      message = error.what();
+    }
+    check(message.find("wrong.ilike") != std::string::npos, "a mistake in a model file is an ilike::Error: " + message);
+
+    // Tolerances: about five standard errors, of the kind given for the same
+    // model in tests/testthat/checks/importance_sampling
+    const double is_value = importance_sampling(false);
+    check_close(is_value, evidence, 0.07, "importance sampling, log evidence");
+    check(importance_sampling(true) == is_value, "the same on 4 threads, exactly");
+    const double smc_value = annealed_smc(false);
+    check_close(smc_value, evidence, 0.2, "annealed SMC, log evidence");
+    check(annealed_smc(true) == smc_value, "the same on 4 threads, exactly");
+
+    // four chains, written to a file and read back
+    std::filesystem::remove_all(folder / "ilike_smc");
+    std::filesystem::create_directories(folder);
+    do_mcmc(make_recipe(true), RecipeValue::list(), Parameters(), false,
+            []() { return std::vector<Parameters>(); }, method("iterations", RecipeValue::list({5000.0})),
+            RecipeValue::list(), 4, false, 1, (folder / "ilike").string(), 1);
+    HighFive::File file((folder / "ilike_smc" / "output.h5").string(), HighFive::File::ReadOnly);
+    std::vector<std::vector<double>> points;
+    file.getDataSet("/iteration/2/vector_points").read(points);
+    double first = 0.0, second = 0.0;
+    for (const std::vector<double> &point : points)
+    {
+      first += point.at(0) / double(points.size());
+      second += point.at(0) * point.at(0) / double(points.size());
+    }
+    check(points.size() == 20000, "four chains of 5000 iterations, written as HDF5 and read back");
+    check_close(first, mean, 0.035, "chains, posterior mean");
+    check_close(second - first * first, variance, 0.025, "chains, posterior variance");
+
+    // warnings and notes: standard error with no front end, then a front end's
+    warning("a warning");
+    ilike::message("a note");
+    check(notes.str().find("Warning: a warning\na note\n") != std::string::npos,
+          "with no front end, warnings and notes go to standard error");
+    static std::string given;
+    static int interrupt_checks = 0;
+    Hooks hooks = {[](const std::string &text) { throw std::runtime_error("front end: " + text); },
+                   [](const std::string &text) { given += "W " + text; },
+                   [](const std::string &text) { given += "M " + text; },
+                   []() { ++interrupt_checks; },
+                   [](double, const std::string &) {}, [](double, const std::string &) {}, []() {}};
+    install_hooks(hooks);
+    warning("one;");
+    ilike::message("two;");
+    check(given == "W one;M two;", "a front end's functions for warnings and notes are called");
+    message.clear();
+    try
+    {
+      ilike::stop("three");
+    }
+    catch (const std::runtime_error &error)
+    {
+      message = error.what();
+    }
+    check(message == "front end: three", "a front end's function for errors is called");
+    ilike_main_thread() = std::this_thread::get_id();
+    importance_sampling(true);
+    check(interrupt_checks > 0, "a run asks the front end whether to stop");
+  }
+  catch (const std::exception &error)
+  {
+    check(false, std::string("stopped by an error: ") + error.what());
+  }
+  std::clog.rdbuf(clog_buffer);
+  std::cout << (failures == 0 ? "All passed." : std::to_string(failures) + " failed.") << std::endl;
+  return failures == 0 ? 0 : 1;
+}

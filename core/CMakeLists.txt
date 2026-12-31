@@ -1,0 +1,77 @@
+# The C++ core of ilike, built without R: every file of the engine in ../src
+# compiled into one shared library, and a small program that runs it. The R
+# package does not use this file: it is built by R, from ../src/Makevars.in.
+#
+#   cmake -S core -B <a folder outside the repository>
+#   cmake --build <that folder> --parallel 4
+#   ctest --test-dir <that folder> --output-on-failure
+#
+# Libraries wanted (add their prefixes to CMAKE_PREFIX_PATH if they are not
+# found): Armadillo, Boost, Eigen and HighFive (headers only), HDF5, TBB, and a
+# BLAS with LAPACK.
+
+cmake_minimum_required(VERSION 3.20)
+project(ilike_core LANGUAGES C CXX) # (C: FindHDF5 asks its compiler)
+
+get_filename_component(ILIKE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." REALPATH)
+get_filename_component(ILIKE_BUILD "${CMAKE_BINARY_DIR}" REALPATH)
+string(FIND "${ILIKE_BUILD}/" "${ILIKE_ROOT}/" ILIKE_INSIDE)
+if(ILIKE_INSIDE EQUAL 0)
+  message(FATAL_ERROR "Build outside the repository (cmake -S core -B <another folder>): what is built inside it would go into the R package. Delete CMakeCache.txt and CMakeFiles from ${CMAKE_BINARY_DIR}.")
+endif()
+
+# As the R package is compiled, unless the caller says otherwise
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+  set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG" CACHE STRING "" FORCE)
+endif()
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# The engine is every file of src/ but R's side of it, which is known by its
+# name. So a new file of the engine needs no change here (as in R's build), and
+# one that needs R fails to compile unless it is named r_*.cpp.
+file(GLOB ILIKE_SOURCES CONFIGURE_DEPENDS "${ILIKE_ROOT}/src/*.cpp")
+list(FILTER ILIKE_SOURCES EXCLUDE REGEX "/(r_[^/]*|recipe_from_r|RcppExports)\\.cpp$")
+list(LENGTH ILIKE_SOURCES ILIKE_NUMBER_OF_SOURCES)
+message(STATUS "Files of the engine: ${ILIKE_NUMBER_OF_SOURCES}")
+
+find_path(ILIKE_ARMADILLO_INCLUDE armadillo REQUIRED)
+find_path(ILIKE_BOOST_INCLUDE boost/random/normal_distribution.hpp REQUIRED)
+find_path(ILIKE_EIGEN_INCLUDE Eigen/Sparse PATH_SUFFIXES eigen3 REQUIRED)
+find_path(ILIKE_HIGHFIVE_INCLUDE highfive/highfive.hpp REQUIRED)
+find_path(ILIKE_TBB_INCLUDE tbb/parallel_for.h REQUIRED)
+find_library(ILIKE_TBB_LIBRARY tbb REQUIRED)
+find_package(HDF5 REQUIRED COMPONENTS C)
+find_package(LAPACK REQUIRED) # (with the BLAS it needs)
+find_package(Threads REQUIRED)
+
+# Shared, since other languages will load it, and since linking it shows that
+# nothing it uses is missing (a static library may lack anything).
+add_library(ilike_core SHARED ${ILIKE_SOURCES})
+target_include_directories(ilike_core PUBLIC "${ILIKE_ROOT}/src" "${ILIKE_ROOT}/inst/include")
+target_include_directories(ilike_core SYSTEM PUBLIC
+  ${ILIKE_ARMADILLO_INCLUDE} ${ILIKE_BOOST_INCLUDE} ${ILIKE_EIGEN_INCLUDE}
+  ${ILIKE_HIGHFIVE_INCLUDE} ${ILIKE_TBB_INCLUDE} ${HDF5_C_INCLUDE_DIRS})
+# PUBLIC: what is linked to the core must see the same types. The integers of
+# Armadillo are of 32 bits, as in RcppArmadillo; its other settings keep it to
+# BLAS and LAPACK, called directly, whatever its installed copy was set up for.
+target_compile_definitions(ilike_core PUBLIC
+  ILIKE_WITHOUT_R
+  ARMA_32BIT_WORD ARMA_DONT_USE_WRAPPER ARMA_DONT_USE_ARPACK ARMA_DONT_USE_SUPERLU
+  ARMA_DONT_USE_HDF5 ARMA_DONT_USE_OPENMP
+  BOOST_DISABLE_ASSERTS HIGHFIVE_USE_EIGEN=0 HIGHFIVE_USE_BOOST=0)
+target_link_libraries(ilike_core PUBLIC
+  ${ILIKE_TBB_LIBRARY} ${HDF5_C_LIBRARIES} LAPACK::LAPACK Threads::Threads ${CMAKE_DL_LIBS})
+# On macOS a symbol that nothing defines is an error; on Linux only when asked
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_link_options(ilike_core PRIVATE "LINKER:--no-undefined")
+endif()
+
+add_executable(run_core run_core.cpp)
+target_link_libraries(run_core PRIVATE ilike_core)
+
+enable_testing()
+add_test(NAME runs_without_r COMMAND run_core "${CMAKE_BINARY_DIR}/results")
+add_test(NAME nothing_of_r COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/check_no_r.sh"
+  "${CMAKE_BINARY_DIR}" "$<TARGET_FILE:ilike_core>" "$<TARGET_FILE:run_core>")

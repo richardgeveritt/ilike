@@ -2,6 +2,7 @@
 #include "hooks.h"
 #include "pro_factors.h"
 #include "plate_likelihood_estimator.h"
+#include "likelihood_estimator_output.h"
 #include "independent_proposal_kernel.h"
 
 namespace ilike

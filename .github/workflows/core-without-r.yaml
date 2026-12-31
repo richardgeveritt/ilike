@@ -1,0 +1,53 @@
+# The C++ core of ilike built, linked and run without R (core/CMakeLists.txt).
+# It fails if a file of the engine (src/, but R's side: r_*.cpp, recipe_from_r.*
+# and RcppExports.cpp) comes to need R: R's headers are not on the runner's
+# include path, and a function of R's would be missing when linking. The step
+# "Run, and look for R" also looks through the headers read and the symbols used.
+# One platform, and only when a file it compiles has changed: the R package's
+# own checks (R-CMD-check.yaml) compile the same files on every platform.
+on:
+  push:
+    branches: [main, master]
+    paths: ['src/**', 'inst/include/**', 'core/**', '.github/workflows/core-without-r.yaml']
+  pull_request:
+    branches: [main, master]
+    paths: ['src/**', 'inst/include/**', 'core/**', '.github/workflows/core-without-r.yaml']
+  workflow_dispatch:
+
+name: core-without-R
+
+permissions:
+  contents: read
+
+jobs:
+  core-without-R:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # (Microsoft's apt repository is not needed, and has failed: see
+      # R-CMD-check.yaml.) HighFive, headers only, is not in Ubuntu: the version
+      # is that of the R package HighFive.
+      - name: Install the libraries
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod*
+          sudo apt-get update
+          sudo apt-get install -y cmake libarmadillo-dev libboost-dev libeigen3-dev libhdf5-dev libtbb-dev libopenblas-dev
+          git clone --quiet --depth 1 --branch v3.3.0 https://github.com/highfive-devs/highfive "$RUNNER_TEMP/highfive"
+
+      # not optimised (-O0), which compiles faster: this job is about what the
+      # core needs, not its speed
+      - name: Configure
+        run: |
+          cmake -S core -B "$RUNNER_TEMP/core" -G "Unix Makefiles" \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O0 -DNDEBUG" \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/highfive"
+
+      # (--keep-going: one run lists every file that needs R)
+      - name: Compile and link
+        run: cmake --build "$RUNNER_TEMP/core" --parallel "$(nproc)" -- --keep-going
+
+      - name: Run, and look for R
+        run: ctest --test-dir "$RUNNER_TEMP/core" --output-on-failure --verbose

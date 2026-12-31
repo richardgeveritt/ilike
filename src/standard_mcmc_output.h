@@ -4,7 +4,7 @@
 #include "linear_algebra.h"
 #include <memory>
 #include <map>
-
+#include <deque>
 #include <vector>
 #include "move_output.h"
 #include "particle.h"
