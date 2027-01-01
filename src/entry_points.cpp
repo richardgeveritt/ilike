@@ -2,6 +2,8 @@
 #include "hooks.h"
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <regex>
 #include <set>
 
 namespace ilike
@@ -139,11 +141,12 @@ static EntryOption scramble()
 static std::vector<EntryPoint> make_entry_points()
 {
   std::vector<EntryPoint> all;
-  auto add = [&all](const std::string &name, const std::vector<EntryOption> &options, const std::string &passes_others_to = "") {
-    all.push_back({name, options, passes_others_to});
+  auto add = [&all](const std::string &name, const std::string &title, const std::string &section, const std::string &output,
+                    const std::vector<EntryOption> &options, const std::string &passes_others_to = "") {
+    all.push_back({name, title, section, output, options, passes_others_to});
   };
 
-  add("MCMC", {
+  add("MCMC", "MCMC", "moves", "chains", {
     results_name(), results_path(), write_factor_output(true), store(),
     with_default("number_of_chains", "whole number", 1.0, "The number of chains."),
     with_default("initial_values", "points", RecipeValue::list(),
@@ -154,7 +157,7 @@ static std::vector<EntryPoint> make_entry_points()
     progress(),
     with_default("check_chains", "logical", false, "Whether the chains are compared at the end (R-hat), with a warning if they disagree.")});
 
-  add("unbiased_MCMC", {
+  add("unbiased_MCMC", "Unbiased MCMC", "moves", "pairs", {
     results_name(), results_path(),
     with_default("pairs", "whole number", 1.0, "The number of pairs of chains."),
     with_default("burn_in", "whole number", 0.0, "The time at which the average starts."),
@@ -168,14 +171,14 @@ static std::vector<EntryPoint> make_entry_points()
     parallel(), grain_size(1.0, "pairs"), store(), write_factor_output(false), constants(), seed(), progress(),
     with_default("tau_one", "logical", false, "Whether a pair may meet at time 1, for a single independence move with lag 1.")});
 
-  add("IS", {
+  add("IS", "Importance sampling", "points", "particles", {
     results_name(), results_path(), write_factor_output(true), store(),
     needed("number_of_importance_points", "whole number", "The number of importance points."),
     parallel(), constants(), seed(), grain_size(256.0, "points"), progress(), proposal(),
     with_default("iterations", "whole number", 1.0, "The number of runs of adaptive importance sampling, with adapt."),
     with_default("adapt", "text", "none", "With iterations above 1, how the proposal adapts between the runs: means or amis.")});
 
-  add("SMC_with_MCMC", {
+  add("SMC_with_MCMC", "SMC sampler with MCMC moves", "sequence", "particles", {
     results_name(), results_path(), write_factor_output(true), store(), number_of_particles(), parallel(),
     iterations_to_store("smc_iterations_to_store"), write_at_each_iteration(), constants(), seed(),
     grain_size(64.0, "particles"), check_factor_index(),
@@ -191,7 +194,7 @@ static std::vector<EntryPoint> make_entry_points()
     with_default("rounds", "whole number", 1.0, "The number of rounds, each on a schedule made from the round before."),
     with_default("round_growth", "number", 2.0, "With rounds, the factor by which the number of steps grows.")});
 
-  add("SMC_marginal", {
+  add("SMC_marginal", "SMC sampler with a kernel", "sequence", "particles", {
     results_name(), results_path(), write_factor_output(true), store(), number_of_particles(), parallel(),
     iterations_to_store("smc_iterations_to_store"), write_at_each_iteration(), constants(), seed(), progress(),
     optional("weighting", "text", "How a moved particle is weighted: marginal or backward. Without it, marginal."),
@@ -202,19 +205,19 @@ static std::vector<EntryPoint> make_entry_points()
   for (EntryOption &option : smc)
     if (option.name == "weighting")
       option.help = "How a moved particle is weighted: invariant, backward or marginal. Without it, as the section says, or marginal for one with a kernel and invariant for others.";
-  add("SMC", smc);
+  add("SMC", "SMC sampler", "sequence", "particles", smc);
 
-  add("PF", {
+  add("PF", "Particle filter", "states", "particles", {
     results_name(), results_path(), write_factor_output(true), number_of_particles(), parallel(),
     iterations_to_store("smc_iterations_to_store"), write_at_each_iteration(), constants(), seed(),
     grain_size(64.0, "particles"), progress(), random_numbers("particles'"), scramble()});
 
-  add("KF", {
+  add("KF", "Kalman filter", "states", "gaussians", {
     results_name(), results_path(), iterations_to_store("kf_iterations_to_store"),
     with_default("steady_state", "number", 0.0, "The change below which the covariances are taken as settled, and kept. 0: never."),
     write_at_each_iteration(), constants()});
 
-  add("EnKF", {
+  add("EnKF", "Ensemble Kalman filter", "states", "ensemble", {
     results_name(), results_path(), number_of_ensemble_members(), parallel(), iterations_to_store("enkf_iterations_to_store"),
     write_at_each_iteration(), constants(), seed(), grain_size(64.0, "members"),
     with_default("estimator", "text", "gaussian", "The density of each observation given the past: gaussian or unbiased_gaussian."),
@@ -222,7 +225,7 @@ static std::vector<EntryPoint> make_entry_points()
     with_default("smoother", "logical", false, "Whether the ensemble Kalman smoother is run too."),
     with_default("lag", "whole number", 0.0, "With smoother, the number of earlier times updated at each step. 0: all of them.")});
 
-  add("IENKI", {
+  add("IENKI", "Ensemble Kalman inversion", "ensemble", "ensemble", {
     results_name(), results_path(), number_of_ensemble_members(), parallel(), iterations_to_store("enki_iterations_to_store"),
     write_at_each_iteration(), constants(), seed(), grain_size(64.0, "members"),
     with_default("estimator", "text", "product", "The estimator of the evidence.")});
@@ -231,7 +234,7 @@ static std::vector<EntryPoint> make_entry_points()
   name_of_ensembles.needed = true;
   name_of_ensembles.default_value = RecipeValue();
   name_of_ensembles.help = "The name of the folder for the results.";
-  add("MFDS", {
+  add("MFDS", "Mean-field ensemble method (MFDS)", "ensemble", "ensemble", {
     name_of_ensembles, results_path(), number_of_ensemble_members(),
     optional("number_of_iterations", "whole number", "The number of iterations, or with tolerance the most. Without it, 1000 at most."),
     with_default("delta_t", "number", 0.5, "The step, between 0 and 1."),
@@ -247,7 +250,7 @@ static std::vector<EntryPoint> make_entry_points()
     with_default("number_of_chains", "whole number", 4.0, "For a hierarchical model, the number of chains for the hyperparameters."),
     optional("initial_values", "points", "For a hierarchical model, where those chains start.")});
 
-  add("Laplace", {
+  add("Laplace", "Laplace approximation", "mode", "laplace", {
     optional("initial_values", "values", "Where the search for the mode starts. Needed unless the section has optimiser moves."),
     results_name(), results_path(),
     with_default("draws", "whole number", 10000.0, "The number of draws from the approximation."),
@@ -259,7 +262,7 @@ static std::vector<EntryPoint> make_entry_points()
     with_default("derivatives", "text", "exact", "exact, or differences for factors that have no derivatives of their own.")},
     "maximise");
 
-  add("INLA", {
+  add("INLA", "INLA", "mode", "inla", {
     needed("initial_values", "values", "Where the search for the mode of the hyperparameters starts."),
     with_default("design", "text", "auto", "The points at which the hyperparameters are explored: auto, grid or ccd."),
     with_default("step", "number", 1.0, "The spacing of the grid, in standard deviations."),
@@ -278,7 +281,14 @@ static std::vector<EntryPoint> make_entry_points()
     optional("check_rho", "number", "With the annealed check, the correlation of the moves. Without it, it is tuned."),
     with_default("simplified_cutoff", "number", 0.0, "The correlation below which latent elements are left out of the simplified correction.")});
 
-  add("evaluate_log", {
+  add("maximise", "Mode or maximum likelihood", "optimisers", "optimum", {
+    with_default("initial_values", "points", RecipeValue::list(),
+                 "Where the search starts, one named list of values for each start. Without them, at draws from the prior."),
+    results_name(), results_path(), constants(), seed_of_one(),
+    not_in_section(optional("refine", "text", "After a global search by annealing, the section whose optimisers start at the best point."))},
+    "MCMC");
+
+  add("evaluate_log", "Log density at a point", "", "number", {
     results_name(), results_path(),
     needed("parameters", "values", "The values at which the model is evaluated."),
     with_default("index", "numbers", arma::mat(0, 0), "The factors evaluated, numbered from 1. None: all of them."),
@@ -319,6 +329,9 @@ RecipeValue describe_entry_points()
       options.push_back(one, option.name);
     }
     RecipeValue description = RecipeValue::list();
+    description.push_back(entry.title, "title");
+    description.push_back(entry.section, "section");
+    description.push_back(entry.output, "output");
     description.push_back(options, "options");
     description.push_back(entry.passes_others_to, "passes_others_to");
     all.push_back(description, entry.name);
@@ -405,6 +418,67 @@ std::vector<std::string> options_set_by_section(const std::string &entry, const 
     output.push_back("");
   }
   return output;
+}
+
+
+// ---- which entry point runs a section
+
+std::string likely_entry_point(const std::string &section, const std::string &file)
+{
+  auto has = [](const std::string &text, const std::string &pattern) { return std::regex_search(text, std::regex(pattern)); };
+  const std::string line = "(^|[\\n;{])\\s*";
+  // whether the section has a line that sets one of these
+  auto sets_one_of = [&](const std::vector<std::string> &names) {
+    std::string any;
+    for (const std::string &name : names)
+      any += (any.empty() ? "" : "|") + name;
+    return has(section, line + "(" + any + ")\\s*=");
+  };
+  std::vector<std::string> of_ensembles = setting_aliases("number_of_ensemble_members"), of_particles = setting_aliases("number_of_particles");
+  of_ensembles.push_back("shifter");
+  of_particles.insert(of_particles.end(), {"lookahead", "twisting", "transition_proposal"});
+  const bool members = sets_one_of(of_ensembles);
+
+  // climbing: optimiser moves, a level set, or powers that go beyond 1
+  if (has(section, "\\bmove\\b[^=\\n]*=\\s*(sgd|adam|newton|lbfgs|saem|pgd)\\s*\\(") || has(section, "\\bsequence\\s*=\\s*level_set\\s*\\("))
+    return "maximise";
+  std::smatch powers;
+  if (std::regex_search(section, powers, std::regex("\\bannealing\\s*\\(\\s*\\w+\\s*,\\s*\\[([^\\]]*)\\]")))
+  {
+    const std::string values = powers[1].str();
+    for (size_t start = 0; start <= values.size();)
+    {
+      const size_t end = std::min(values.find(',', start), values.size());
+      const std::string value = values.substr(start, end - start);
+      char *rest = NULL;
+      const double power = std::strtod(value.c_str(), &rest);
+      if ((rest != value.c_str()) && (std::string(rest).find_first_not_of(" \t\r\n") == std::string::npos) && (power > 1.0))
+        return "maximise";
+      start = end + 1;
+    }
+  }
+  if (sets_one_of({"sequence"}))
+    return members ? "IENKI" : "SMC";
+  if (has(section, line + "move\\b"))
+    return "MCMC";
+  if (has(file, "\\btime\\s*=\\s*ssm\\s*\\("))
+  {
+    if (members)
+      return "EnKF";
+    // (the Kalman filter's: every part of the model is linear_gaussian)
+    const std::regex part("\\b(transition|factor)\\s+\\w+\\s*\\+?=\\s*(\\w+)");
+    size_t parts = 0, linear = 0;
+    for (std::sregex_iterator at(file.begin(), file.end(), part), end; at != end; ++at, ++parts)
+      linear += ((*at)[2].str() == "linear_gaussian") ? 1 : 0;
+    return ((parts > 0) && (linear == parts) && !sets_one_of(of_particles)) ? "KF" : "PF";
+  }
+  if (members)
+    return "IENKI";
+  if (sets_one_of({"design", "theta_derivatives", "check_joint"}))
+    return "INLA";
+  if (sets_one_of({"draws", "correct"}))
+    return "Laplace";
+  return "IS";
 }
 
 }

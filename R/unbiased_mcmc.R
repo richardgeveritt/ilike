@@ -155,13 +155,7 @@ unbiased_MCMC = function(recipe,
                          model_parameter_list,
                          algorithm_parameter_list)
 {
-  refuse_old_parameter_lists(names(match.call()))
-  recipe = compiled_recipe(recipe, constants, external_packages = external_packages, julia_bin_dir = julia_bin_dir,
-                           julia_required_libraries = julia_required_libraries, verify_cpp_function_types = verify_cpp_function_types,
-                           keep_temporary_recipe_code = keep_temporary_recipe_code)
-  run = prepare_run("unbiased_MCMC", recipe, algorithm, options_given(match.call(), environment(), but = "initial_values"),
-                    starting_values = if (!missing(initial_values)) function(seed) initial_values,
-                    also_described = function(run, d) list(initial_values = d$options$initial_values))
+  run = prepare_call("unbiased_MCMC", match.call(), environment())
   results_directory = run$results_directory
   part = run$front_end_part # (the settings, checked)
   burn_in = part$burn_in

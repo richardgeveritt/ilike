@@ -51,20 +51,6 @@ SMC_marginal = function(recipe,
                         model_parameter_list,
                         algorithm_parameter_list)
 {
-  refuse_old_parameter_lists(names(match.call()))
-  # (dev/algorithms/smc.md MIS-5) a proposal given here replaces the section's
-  if (!is.null(proposal))
-    recipe = with_proposal_override(recipe, algorithm, proposal,
-                                    function(files) compile(filenames = files,
-                                                            constants = constants,
-                                                            external_packages = external_packages,
-                                                            julia_bin_dir = julia_bin_dir,
-                                                            julia_required_libraries = julia_required_libraries,
-                                                            verify_cpp_function_types = verify_cpp_function_types,
-                                                            keep_temporary_recipe_code = keep_temporary_recipe_code))
-  recipe = compiled_recipe(recipe, constants, external_packages = external_packages, julia_bin_dir = julia_bin_dir,
-                           julia_required_libraries = julia_required_libraries, verify_cpp_function_types = verify_cpp_function_types,
-                           keep_temporary_recipe_code = keep_temporary_recipe_code)
-  run = prepare_run("SMC_marginal", recipe, algorithm, options_given(match.call(), environment(), but = "proposal"))
+  run = prepare_call("SMC_marginal", match.call(), environment())
   run_prepared(run$run)
 }

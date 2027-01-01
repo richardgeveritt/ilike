@@ -4,29 +4,34 @@
 # the choice of one from a file's text, and the results of the others: filters,
 # importance sampling, IENKI, Laplace, INLA and maximise.
 
-# What the Run tab shows, for each entry function: the arguments with an input
-# of their own. A test checks that each is an argument of its function.
-app_shown_arguments = list(
-  MCMC = c("algorithm", "number_of_chains", "burn_in", "thin", "store", "seed", "parallel", "results_name", "results_path", "progress"),
-  SMC = c("algorithm", "number_of_particles", "store", "seed", "parallel", "results_name", "results_path", "progress"),
-  IS = c("algorithm", "number_of_importance_points", "store", "seed", "parallel", "results_name", "results_path", "progress"),
-  PF = c("algorithm", "number_of_particles", "seed", "parallel", "results_name", "results_path", "progress"),
-  KF = c("algorithm", "results_name", "results_path"),
-  EnKF = c("algorithm", "number_of_ensemble_members", "seed", "parallel", "results_name", "results_path"),
-  IENKI = c("algorithm", "number_of_ensemble_members", "seed", "parallel", "results_name", "results_path"),
-  Laplace = c("algorithm", "initial_values", "draws", "correct", "seed", "parallel", "results_name", "results_path"),
-  INLA = c("algorithm", "initial_values", "seed"),
-  maximise = c("algorithm", "initial_values", "number_of_chains", "seed", "results_name", "results_path", "progress"))
+# The functions that the Run tab offers, in its order. What each is called, its options and the kind of
+# output it gives are in the core's description of them (app_entry).
+app_entries = c("MCMC", "SMC", "IS", "PF", "KF", "EnKF", "IENKI", "Laplace", "INLA", "maximise")
 
-app_entry_labels = c("MCMC" = "MCMC", "SMC sampler" = "SMC", "Importance sampling" = "IS", "Particle filter" = "PF", "Kalman filter" = "KF",
-                     "Ensemble Kalman filter" = "EnKF", "Ensemble Kalman inversion" = "IENKI", "Laplace approximation" = "Laplace", "INLA" = "INLA",
-                     "Mode or maximum likelihood" = "maximise")
+# That description, asked for once
+app_entry = function(entry)
+{
+  if (is.null(.ilike_env$entry_points))
+    .ilike_env$entry_points = entry_points_table()
+  .ilike_env$entry_points[[entry]]
+}
 
-# The kind of output each gives: chains (load_mcmc_output), weighted particles
-# (load_smc_output), equally weighted ones (load_enk_output), the Kalman
-# filter's Gaussians (load_kf_output), or a list
-app_output_kinds = c(MCMC = "chains", SMC = "particles", IS = "particles", PF = "particles", KF = "gaussians", EnKF = "ensemble",
-                     IENKI = "ensemble", Laplace = "laplace", INLA = "inla", maximise = "optimum")
+app_entry_labels = function() stats::setNames(app_entries, vapply(app_entries, function(entry) app_entry(entry)$title, ""))
+
+# The kind of output: chains (load_mcmc_output), weighted particles (load_smc_output), equally weighted
+# ones (load_enk_output), the Kalman filter's Gaussians (load_kf_output), or a list
+app_output_kind = function(entry) app_entry(entry)$output
+
+# The options that the Run tab has an input for (the others are given as other arguments), and those of
+# them that it does not show for a function: MCMC starts from the prior there, or where the other
+# arguments say, and INLA's draws are not weighted ones
+app_inputs_of_options = c("algorithm", "initial_values", "number_of_chains", "number_of_particles", "number_of_importance_points", "number_of_ensemble_members",
+                          "burn_in", "thin", "store", "draws", "correct", "seed", "parallel", "results_name", "results_path", "progress")
+app_inputs_not_shown = list(MCMC = "initial_values", INLA = "draws")
+# (those that maximise() passes on)
+app_inputs_passed_on = list(maximise = c("number_of_chains", "progress"))
+app_shown = function(entry)
+  setdiff(intersect(app_inputs_of_options, c("algorithm", names(app_entry(entry)$options), app_inputs_passed_on[[entry]])), app_inputs_not_shown[[entry]])
 
 app_loaders = c(chains = "load_mcmc_output", particles = "load_smc_output", gaussians = "load_kf_output", ensemble = "load_enk_output",
                 laplace = "load_smc_output")
@@ -36,56 +41,20 @@ app_loaders = c(chains = "load_mcmc_output", particles = "load_smc_output", gaus
 # these are taken away as an .rds file.
 app_keeps_folder = function(entry) !(entry %in% c("INLA", "maximise"))
 
-app_shows = function(entry, argument) argument %in% app_shown_arguments[[entry]]
+app_shows = function(entry, argument) argument %in% app_shown(entry)
 
 # The argument for the number of particles, points or members, or NULL
 app_count_argument = function(entry)
 {
-  found = intersect(app_shown_arguments[[entry]], c("number_of_particles", "number_of_importance_points", "number_of_ensemble_members"))
+  found = intersect(app_shown(entry), c("number_of_particles", "number_of_importance_points", "number_of_ensemble_members"))
   if (length(found) == 0) NULL else found
 }
 
 # For conditionalPanel(): is the chosen function one that has this argument?
 app_condition = function(...)
 {
-  has = names(app_shown_arguments)[vapply(app_shown_arguments, function(shown) any(c(...) %in% shown), logical(1))]
+  has = app_entries[vapply(app_entries, function(entry) any(c(...) %in% app_shown(entry)), logical(1))]
   paste0("[", paste0("'", has, "'", collapse = ", "), "].indexOf(input.entry) >= 0")
-}
-
-# The function that most likely runs a section, from the section's text (body)
-# and the file's, both without comments: a first choice for the Run tab, which
-# the user can change. Several functions can run some sections (a linear
-# Gaussian state-space model can be given to all three filters).
-app_guess_entry = function(body, text)
-{
-  has = function(pattern, where = body) grepl(pattern, where, perl = TRUE)
-  setting = function(...) has(paste0("(^|[\\n;{])\\s*(", paste(c(...), collapse = "|"), ")\\s*="))
-  members = setting(setting_aliases("number_of_ensemble_members"), "shifter")
-  # climbing: optimiser moves, a level set, or powers that go beyond 1
-  if (has("\\bmove\\b[^=\\n]*=\\s*(sgd|adam|newton|lbfgs|saem|pgd)\\s*\\(") || has("\\bsequence\\s*=\\s*level_set\\s*\\("))
-    return("maximise")
-  powers = regmatches(body, regexec("\\bannealing\\s*\\(\\s*\\w+\\s*,\\s*\\[([^\\]]*)\\]", body, perl = TRUE))[[1]]
-  if (length(powers) == 2 && any(suppressWarnings(as.numeric(strsplit(powers[2], ",")[[1]])) > 1, na.rm = TRUE))
-    return("maximise")
-  if (setting("sequence"))
-    return(if (members) "IENKI" else "SMC")
-  if (has("(^|[\\n;{])\\s*move\\b"))
-    return("MCMC")
-  if (has("\\btime\\s*=\\s*ssm\\s*\\(", text))
-  {
-    if (members)
-      return("EnKF")
-    assigned = regmatches(text, gregexpr("\\b(transition|factor)\\s+\\w+\\s*\\+?=\\s*\\w+", text, perl = TRUE))[[1]]
-    linear = length(assigned) > 0 && all(grepl("=\\s*linear_gaussian$", assigned))
-    return(if (linear && !setting(setting_aliases("number_of_particles"), "lookahead", "twisting", "transition_proposal")) "KF" else "PF")
-  }
-  if (members)
-    return("IENKI")
-  if (setting("design", "theta_derivatives", "check_joint"))
-    return("INLA")
-  if (setting("draws", "correct"))
-    return("Laplace")
-  "IS"
 }
 
 # The number of particles, points or members that a section sets, or NA
@@ -103,7 +72,7 @@ app_section_count = function(body, entry)
 # the value it returned
 app_load_results = function(entry, folder, value)
 {
-  kind = app_output_kinds[[entry]]
+  kind = app_output_kind(entry)
   if (kind == "optimum")
     return(value$path)
   if (kind == "inla" || (kind == "laplace" && !dir.exists(file.path(folder, "ilike_smc"))))
@@ -296,7 +265,7 @@ app_inla_latent_table = function(value)
 # output that have targets.
 app_run_tables = function(run, target)
 {
-  switch(app_output_kinds[[run$entry]],
+  switch(app_output_kind(run$entry),
          chains = list("Summary" = app_mcmc_table(run$output, run$chains)),
          particles = , ensemble = stats::setNames(list(app_smc_table(run$output, target)), if (run$entry == "IS") "Summary" else "Summary at the target"),
          gaussians = list("Summary at the target" = app_kf_table(run$output, target)),
@@ -361,7 +330,7 @@ app_run_notes = function(run)
 app_describe_results = function(run)
 {
   notes = app_run_notes(run)
-  kind = app_output_kinds[[run$entry]]
+  kind = app_output_kind(run$entry)
   if (kind %in% c("laplace", "inla", "optimum"))
   {
     tables = app_run_tables(run, 1)
@@ -383,7 +352,7 @@ app_describe_results = function(run)
 # The R code that loads the results kept in a folder
 app_load_code = function(entry, folder)
 {
-  paste0(if (entry == "Laplace") "draws" else "output", " = ilike::", app_loaders[[app_output_kinds[[entry]]]], "(", deparse(folder), ")")
+  paste0(if (entry == "Laplace") "draws" else "output", " = ilike::", app_loaders[[app_output_kind(entry)]], "(", deparse(folder), ")")
 }
 
 # A folder name that is free: results, results_2, ...

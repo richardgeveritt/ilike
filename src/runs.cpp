@@ -1540,7 +1540,7 @@ void prepare_mfds(Preparation &p)
   p.note_what_is_read();
   Options options(p.request, p.output.prepared.settings, false);
   const RecipeValue &name = entry_of(p.request.options, "results_name");
-  if (name.is_null() || (name.is_string() && (name.size() == 1) && name.as_string().empty()))
+  if (!p.request.to_describe && (name.is_null() || (name.is_string() && (name.size() == 1) && name.as_string().empty())))
     ilike::stop("MFDS: results_name is needed (the ensembles are the output).");
   const double delta_t = options.between("delta_t", 0.0, 1.0, "MFDS: delta_t must be a number between 0 and 1.");
   const RecipeValue noise_given = options["noise"];

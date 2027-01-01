@@ -81,15 +81,23 @@ maximise = function(recipe,
                     model_parameter_list)
 {
   refuse_old_parameter_lists(names(match.call()))
+  plan = maximise_plan(recipe, initial_values, algorithm, constants, seed, refine, ...)
+  plan$run(plan, results_name, results_path)
+}
+
+# What maximise() runs, by the kind of section: the call of MCMC() or SMC_with_MCMC() (planned), what
+# is needed afterwards, and the function that makes the run and reads the answer from it
+maximise_plan = function(recipe, initial_values, algorithm, constants, seed, refine, ...)
+{
   if (is.character(recipe))
     recipe = compile(filenames = recipe, constants = constants)
   if (!identical(recipe$language, "ilike"))
-    stop("maximise: a recipe in the ilike language is needed.")
+    stop("maximise: a recipe in the ilike language is needed.", call. = FALSE)
   available = names(recipe$algorithms)
-  name = if (is.null(algorithm)) { if (length(available) == 1) available else stop("maximise: choose an algorithm section with algorithm = \"...\".") } else algorithm
+  name = if (is.null(algorithm)) { if (length(available) == 1) available else stop("maximise: choose an algorithm section with algorithm = \"...\".", call. = FALSE) } else algorithm
   section = recipe$algorithms[[name]]
   if (is.null(section))
-    stop(paste0("maximise: the recipe has no algorithm called ", name, "."))
+    stop(paste0("maximise: the recipe has no algorithm called ", name, "."), call. = FALSE)
   # (ML) a section with saem(...) or pgd(...): SAEM or the score step over its
   # variables, from a population of the section's moves on the latent variables
   # (SMC_with_MCMC, not reweighted)
@@ -98,25 +106,22 @@ maximise = function(recipe,
     {
       if (!is.null(refine))
         stop("maximise: refine = \"section\" follows a global search by annealing, not ", kind, "(...).", call. = FALSE)
-      return(maximise_by_held_update(recipe, name, section, kind, initial_values, results_name, results_path, constants, seed, ...))
+      return(held_update_plan(recipe, name, section, kind, initial_values, constants, seed, ...))
     }
   # (G) a section annealing beyond power 1: a global search by annealed SMC (or
   # simulated annealing, with one particle)
   for (m in section$method)
     if (!is.null(m$smc_sequence) && (m$smc_sequence$type %in% c("annealing", "tempering", "level_set")))
-      return(maximise_by_annealing(recipe, name, section, m$smc_sequence, initial_values, results_name, results_path,
-                                   constants, seed, refine, ...))
+      return(annealing_plan(recipe, name, section, m$smc_sequence, initial_values, constants, seed, refine, ...))
   if (!is.null(refine))
-    stop("maximise: refine = \"section\" follows a global search by annealing (an algorithm section with sequence = annealing(...) beyond power 1).")
-  run_optimiser_section(recipe, name, section, c("sgd", "adam", "newton", "lbfgs"), "maximise", initial_values, results_name,
-                        results_path, constants, seed, TRUE, ...)
+    stop("maximise: refine = \"section\" follows a global search by annealing (an algorithm section with sequence = annealing(...) beyond power 1).", call. = FALSE)
+  optimiser_plan(recipe, name, section, c("sgd", "adam", "newton", "lbfgs"), "maximise", initial_values, constants, seed, ...)
 }
 
 # The run of a section of optimiser moves (maximise(), kinds the optimisers)
-# or of robbins_monro moves (find_root(), objective = FALSE: no objective or
-# Hessian, h's norm instead). Internal.
-run_optimiser_section = function(recipe, name, section, kinds, who, initial_values, results_name, results_path,
-                                 constants, seed, objective, ...)
+# or of robbins_monro moves (find_root(): no objective or Hessian, h's norm
+# instead): planned, and made. Internal.
+optimiser_plan = function(recipe, name, section, kinds, who, initial_values, constants, seed, ...)
 {
   moves = list()
   for (kind in grep("_proposal$", names(section), value = TRUE))
@@ -136,7 +141,7 @@ run_optimiser_section = function(recipe, name, section, kinds, who, initial_valu
                                         factors = if (is.null(index)) NULL else sort(as.integer(do_recipe_factor_index(list(index = index)))))
     }
   if (length(moves) == 0)
-    stop(paste0(who, ": algorithm ", name, " has no moves."))
+    stop(paste0(who, ": algorithm ", name, " has no moves."), call. = FALSE)
   # the objective's factors: the moves' (all, unless every move names the same ones)
   factors = moves[[1]]$factors
   for (m in moves)
@@ -144,6 +149,19 @@ run_optimiser_section = function(recipe, name, section, kinds, who, initial_valu
       factors = NULL
   # (C567) a stacked move ([s, mu]) names its variables "s;mu": the Hessian is over each of them
   variables = unique(unlist(strsplit(unlist(lapply(moves, function(m) m$variables)), ";", fixed = TRUE)))
+
+  list(planned = planned_call("MCMC", quote(f(recipe, initial_values = initial_values, constants = constants, seed = seed, algorithm = name, ...)), environment()),
+       recipe = recipe, name = name, constants = constants, factors = factors, variables = variables, who = who, run = run_optimiser_section)
+}
+
+run_optimiser_section = function(plan, results_name, results_path)
+{
+  recipe = plan$recipe
+  name = plan$name
+  constants = plan$constants
+  factors = plan$factors
+  variables = plan$variables
+  who = plan$who
 
   temporary = (results_name == "")
   if (temporary)
@@ -154,8 +172,7 @@ run_optimiser_section = function(recipe, name, section, kinds, who, initial_valu
   directory = file.path(results_path, results_name)
   if (temporary)
     on.exit(unlink(directory, recursive = TRUE), add = TRUE)
-  MCMC(recipe, results_name = results_name, results_path = results_path, initial_values = initial_values,
-       constants = constants, seed = seed, algorithm = name, ...)
+  make_planned_call(plan$planned, results_name = results_name, results_path = results_path)
   path = load_mcmc_output(directory)
   diagnostics = tryCatch(load_mcmc_diagnostics(directory), error = function(e) NULL)
 
@@ -187,7 +204,7 @@ run_optimiser_section = function(recipe, name, section, kinds, who, initial_valu
       gradient_norm = c(gradient_norm, d$gradient_norm[which.max(d$Iteration)])
     }
   }
-  if (!objective)
+  if (who == "find_root")
     return(list(root = optimum, average = average, h_norm = gradient_norm, iterations = iterations, variables = variables, path = path))
   index = if (is.null(factors)) integer(0) else factors
   objective = sapply(optimum, function(p) evaluate_log(recipe, parameters = p, index = index,
@@ -205,8 +222,7 @@ run_optimiser_section = function(recipe, name, section, kinds, who, initial_valu
 # posterior or whole_posterior, or its factors = [...]); the answer is the
 # particle of the last generation with the largest objective, optionally
 # polished by the local optimisers of the section named by refine. Internal.
-maximise_by_annealing = function(recipe, name, section, annealing, initial_values, results_name, results_path,
-                                 constants, seed, refine, ...)
+annealing_plan = function(recipe, name, section, annealing, initial_values, constants, seed, refine, ...)
 {
   if (length(initial_values) > 0)
     stop("maximise: algorithm ", name, " is an annealing search, whose particles start from the prior (or its proposal): initial_values do not apply.", call. = FALSE)
@@ -240,15 +256,6 @@ maximise_by_annealing = function(recipe, name, section, annealing, initial_value
   else
     index = integer(0)
 
-  temporary = (results_name == "")
-  if (temporary)
-  {
-    results_name = basename(tempfile("ilike_maximise_"))
-    results_path = tempdir()
-  }
-  directory = file.path(results_path, results_name)
-  if (temporary)
-    on.exit(unlink(directory, recursive = TRUE), add = TRUE)
   # (only the last generation is needed: written once, at the end, unless asked
   # otherwise; writing at every target is what costs a long schedule its time)
   extra = list(...)
@@ -258,8 +265,27 @@ maximise_by_annealing = function(recipe, name, section, annealing, initial_value
   tracked = recipe
   if (!level_set)
     tracked$algorithms[[name]]$track_best_variable = as.character(annealing$variables)
-  run = do.call(SMC_with_MCMC, c(list(tracked, results_name = results_name, results_path = results_path, constants = constants,
-                                      seed = seed, algorithm = name), extra))
+  call = as.call(c(quote(f), list(quote(tracked), constants = quote(constants), seed = quote(seed), algorithm = quote(name)), extra))
+  list(planned = planned_call("SMC_with_MCMC", call, environment()), recipe = recipe, name = name, constants = constants, seed = seed, refine = refine,
+       index = index, level_set = level_set, objective_kind = objective_kind, run = maximise_by_annealing)
+}
+
+maximise_by_annealing = function(plan, results_name, results_path)
+{
+  recipe = plan$recipe
+  name = plan$name
+  constants = plan$constants
+  index = plan$index
+  temporary = (results_name == "")
+  if (temporary)
+  {
+    results_name = basename(tempfile("ilike_maximise_"))
+    results_path = tempdir()
+  }
+  directory = file.path(results_path, results_name)
+  if (temporary)
+    on.exit(unlink(directory, recursive = TRUE), add = TRUE)
+  run = make_planned_call(plan$planned, results_name = results_name, results_path = results_path)
   best_all = attr(run, "best")
   best_all_objective = attr(run, "best_objective")
   path = load_smc_output(directory)
@@ -293,12 +319,12 @@ maximise_by_annealing = function(recipe, name, section, annealing, initial_value
   result = list(optimum = list(particles[[best]]), objective = objectives[best], particles = particles, particle_objectives = objectives,
                 best = list(best_all), best_objective = best_all_objective,
                 variables = variables, iterations = max(path$Target), path = path,
-                factors = if (length(index) == 0) NULL else index, method = if (level_set) "level_set" else "annealing",
-                annealing_objective = objective_kind)
-  if (!is.null(refine))
+                factors = if (length(index) == 0) NULL else index, method = if (plan$level_set) "level_set" else "annealing",
+                annealing_objective = plan$objective_kind)
+  if (!is.null(plan$refine))
   {
     start = best_all
-    polished = maximise(recipe, initial_values = list(start), algorithm = refine, constants = constants, seed = seed)
+    polished = maximise(recipe, initial_values = list(start), algorithm = plan$refine, constants = constants, seed = plan$seed)
     result$annealed_optimum = result$optimum
     result$annealed_objective = result$objective
     result$optimum = polished$optimum
@@ -321,7 +347,7 @@ maximise_by_annealing = function(recipe, name, section, annealing, initial_value
 # across the particles and updated after each generation's moves. The answer:
 # theta's last value, the Polyak average of the second half of the steps after
 # the burn-in (SAEM's; none for pgd), and the path. Internal.
-maximise_by_held_update = function(recipe, name, section, kind, initial_values, results_name, results_path, constants, seed, ...)
+held_update_plan = function(recipe, name, section, kind, initial_values, constants, seed, ...)
 {
   saem = section[[kind]]
   label = if (kind == "saem") "SAEM" else "pgd(...)"
@@ -337,6 +363,21 @@ maximise_by_held_update = function(recipe, name, section, kind, initial_values, 
   run_recipe = recipe
   run_recipe$algorithms[[name]][[kind]]$start = lapply(start, function(v) if (is.matrix(v)) v else as.numeric(v))
 
+  extra = list(...)
+  if (is.null(extra$write_to_file_at_each_iteration))
+    extra$write_to_file_at_each_iteration = FALSE
+  call = as.call(c(quote(f), list(quote(run_recipe), constants = quote(constants), seed = quote(seed), algorithm = quote(name)), extra))
+  list(planned = planned_call("SMC_with_MCMC", call, environment()), section = section, kind = kind, start = start, variables = variables,
+       run = maximise_by_held_update)
+}
+
+maximise_by_held_update = function(plan, results_name, results_path)
+{
+  section = plan$section
+  kind = plan$kind
+  saem = section[[kind]]
+  start = plan$start
+  variables = plan$variables
   temporary = (results_name == "")
   if (temporary)
   {
@@ -346,13 +387,9 @@ maximise_by_held_update = function(recipe, name, section, kind, initial_values, 
   directory = file.path(results_path, results_name)
   if (temporary)
     on.exit(unlink(directory, recursive = TRUE), add = TRUE)
-  extra = list(...)
-  if (is.null(extra$write_to_file_at_each_iteration))
-    extra$write_to_file_at_each_iteration = FALSE
   # (the defaults SMC_with_MCMC announces, one move per step, no adaptive target,
   # are SAEM's own: not announced)
-  run = suppressMessages(do.call(SMC_with_MCMC, c(list(run_recipe, results_name = results_name, results_path = results_path,
-                                                       constants = constants, seed = seed, algorithm = name), extra)))
+  run = suppressMessages(make_planned_call(plan$planned, results_name = results_name, results_path = results_path))
   info = attr(run, "held_update")
   if (is.null(info))
     stop("maximise: the run returned no path.", call. = FALSE)
@@ -521,15 +558,20 @@ find_root = function(recipe,
                      model_parameter_list)
 {
   refuse_old_parameter_lists(names(match.call()))
+  plan = find_root_plan(recipe, initial_values, algorithm, constants, seed, ...)
+  plan$run(plan, results_name, results_path)
+}
+
+find_root_plan = function(recipe, initial_values, algorithm, constants, seed, ...)
+{
   if (is.character(recipe))
     recipe = compile(filenames = recipe, constants = constants)
   if (!identical(recipe$language, "ilike"))
-    stop("find_root: a recipe in the ilike language is needed.")
+    stop("find_root: a recipe in the ilike language is needed.", call. = FALSE)
   available = names(recipe$algorithms)
-  name = if (is.null(algorithm)) { if (length(available) == 1) available else stop("find_root: choose an algorithm section with algorithm = \"...\".") } else algorithm
+  name = if (is.null(algorithm)) { if (length(available) == 1) available else stop("find_root: choose an algorithm section with algorithm = \"...\".", call. = FALSE) } else algorithm
   section = recipe$algorithms[[name]]
   if (is.null(section))
-    stop(paste0("find_root: the recipe has no algorithm called ", name, "."))
-  run_optimiser_section(recipe, name, section, "robbins_monro", "find_root", initial_values, results_name, results_path,
-                        constants, seed, FALSE, ...)
+    stop(paste0("find_root: the recipe has no algorithm called ", name, "."), call. = FALSE)
+  optimiser_plan(recipe, name, section, "robbins_monro", "find_root", initial_values, constants, seed, ...)
 }

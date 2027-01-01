@@ -17,6 +17,10 @@ entry_points_table <- function() {
     .Call(`_ilike_entry_points_table`)
 }
 
+likely_entry_point <- function(section, file) {
+    .Call(`_ilike_likely_entry_point`, section, file)
+}
+
 setting_aliases <- function(option) {
     .Call(`_ilike_setting_aliases`, option)
 }

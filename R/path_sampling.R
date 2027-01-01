@@ -101,25 +101,10 @@ path_sampling <- function(recipe, method = "unbiased", pairs = 1000, powers = "u
                           discard = 0.1, initial_values = NULL, level = 0.95, seed = 1, algorithm = NULL, pilot = 0.2, ...)
 {
   extra = list(...)
-  if (!(is.character(method) && (base::length(method) == 1) && (method %in% c("unbiased", "mcmc", "smc", "tempering"))))
-    stop("path_sampling: method is \"unbiased\", \"mcmc\", \"smc\" or \"tempering\".", call. = FALSE)
-  # (path-sampling.md PS-6) a path along a model parameter: sequence =
-  # parameter(s, [...], factors = [...])
-  if (is.character(recipe))
-    recipe = compile(recipe)
-  model_parameters = if (is.null(extra$constants)) list() else extra$constants
-  prepared = prepare_recipe(recipe, algorithm, model_parameters)
-  sequences = get_smc_sequences(prepared$recipe, prepared$constants)
-  # (write_algorithm() stops here)
-  if (base::length(sequences$sequences) == 1)
-  {
-    rounds = if (is.null(extra$rounds)) 1 else extra$rounds
-    prepared_run("path_sampling", algorithm = algorithm, settings = prepared$settings, recipe = prepared$recipe, constants = prepared$constants, algorithm_parameters = list(),
-                 sequences = sequences, method = method, pairs = pairs, powers = powers, pilot_pairs = pilot_pairs, discard = discard, initial_values = initial_values, level = level,
-                 seed = seed, pilot = pilot, rounds = rounds,
-                 grid = if (is.null(grid) && identical(as.character(sequences$sequences[[1]]$builtin) == "parameter", FALSE)) (if (method == "unbiased") seq(0, 1, by = 0.1) else (0:20/20)^5) else grid,
-                 inner_calls = path_inner_calls(recipe, sequences, method, algorithm, seed, initial_values, pairs, extra[setdiff(names(extra), "rounds")], method == "smc"))
-  }
+  plan = path_sampling_plan(environment())
+  prepared = plan$prepared
+  sequences = plan$sequences
+  watch_odes(ode_models(prepared$recipe), environment())
   # (PS-12) one joint chain over theta and the point of the path
   if (method == "tempering")
     return(path_sampling_tempering(recipe, prepared, sequences, grid, pilot, discard, initial_values, seed, algorithm,
@@ -155,8 +140,7 @@ path_sampling <- function(recipe, method = "unbiased", pairs = 1000, powers = "u
   annealing = sequences
   if (is.null(annealing) || (base::length(annealing$sequences) != 1) ||
       !(as.character(annealing$sequences[[1]]$builtin) %in% c("annealing", "tempering")))
-    stop("path_sampling: the algorithm section gives the path with one sequence = annealing(power, [0, 1], factors = [...]) ",
-         "or parameter(s, [...], factors = [...]).", call. = FALSE)
+    refuse_without_path()
   power_name = as.character(annealing$sequences[[1]]$arguments[[1]])
   if (method == "mcmc")
     return(path_sampling_mcmc(recipe, prepared, annealing, power_name, grid, discard, initial_values, seed, algorithm, extra))
@@ -735,6 +719,39 @@ path_sampling_tempering <- function(recipe, prepared, sequences, grid, pilot, di
   attr(result, "rounds") = rounds
   result
 }
+
+# What path_sampling() is asked for: its arguments (frame: its environment) checked, the recipe compiled
+# (left in frame), the section and its sequences. described: what write_algorithm() writes out
+path_sampling_plan <- function(frame)
+{
+  method = frame$method
+  if (!(is.character(method) && (base::length(method) == 1) && (method %in% c("unbiased", "mcmc", "smc", "tempering"))))
+    stop("path_sampling: method is \"unbiased\", \"mcmc\", \"smc\" or \"tempering\".", call. = FALSE)
+  # (path-sampling.md PS-6) a path along a model parameter: sequence =
+  # parameter(s, [...], factors = [...])
+  if (is.character(frame$recipe))
+    frame$recipe = compile(frame$recipe)
+  extra = eval(quote(list(...)), frame)
+  prepared = prepare_recipe(frame$recipe, frame$algorithm, if (is.null(extra$constants)) list() else extra$constants)
+  sequences = get_smc_sequences(prepared$recipe, prepared$constants)
+  described = function()
+  {
+    if (base::length(sequences$sequences) != 1)
+      refuse_without_path()
+    along_parameter = identical(as.character(sequences$sequences[[1]]$builtin), "parameter")
+    c(list(name = "path_sampling", settings = prepared$settings, recipe = prepared$recipe, constants = prepared$constants, sequences = sequences,
+           rounds = if (is.null(extra$rounds)) 1 else extra$rounds,
+           grid = if (is.null(frame$grid) && !along_parameter) (if (method == "unbiased") seq(0, 1, by = 0.1) else (0:20/20)^5) else frame$grid,
+           inner_calls = path_inner_calls(frame$recipe, sequences, method, frame$algorithm, frame$seed, frame$initial_values, frame$pairs,
+                                          extra[setdiff(names(extra), "rounds")], method == "smc")),
+      mget(c("algorithm", "method", "pairs", "powers", "pilot_pairs", "discard", "initial_values", "level", "seed", "pilot"), envir = frame))
+  }
+  list(prepared = prepared, sequences = sequences, described = described)
+}
+
+refuse_without_path <- function()
+  stop("path_sampling: the algorithm section gives the path with one sequence = annealing(power, [0, 1], factors = [...]) ",
+       "or parameter(s, [...], factors = [...]).", call. = FALSE)
 
 # for write_algorithm(): the call of the sampler that path_sampling() or bridge_sampling() runs, at one point of the
 # path. sampler: "mcmc" or "tempering" (a chain with the point held), "unbiased" (pairs) or "smc"; by_path: the

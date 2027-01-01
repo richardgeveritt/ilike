@@ -1,26 +1,42 @@
 # write_algorithm(): the algorithm that a call would run, written in LaTeX or
 # markdown (dev/interface.md, "Writing out a model and an algorithm").
 #
-# The call is made, and stopped just before its sampler starts (prepared_run),
-# so the text is written from what the sampler would have been given: settings
-# from the file, the call and the defaults, all resolved. Built-ins are bound by
-# the registry (bound_builtin_call), so their defaults are the engine's own.
+# The call is not made: it is prepared, by the code that the function itself
+# prepares with (described_run), and the text is written from what its sampler
+# would be given: settings from the file, the call and the defaults, all
+# resolved. Built-ins are bound by the registry (bound_builtin_call), so their
+# defaults are the engine's own.
 # Each built-in has a template below, written from its kernel's code. An
 # argument or setting that its template does not use is never dropped: the move
 # (or setting) is listed under "Not described" instead.
 
-# Called by an algorithm function just before it runs its sampler. Does nothing
-# unless write_algorithm() is listening, in which case the function goes no further.
-# (And the place where what every run needs just before it starts is done: the
-# counts of the points where a differential equation has no solution, watch_odes.)
-# (frame: given by prepare_run(), which watches the equations itself, and gives the options of the
-# run as one list)
-prepared_run <- function(name, ..., options = list(), frame = NULL)
+# What a call would run, prepared and not run: a list of its name and of all that the sampler would be
+# given. name: the function called; call: the call; caller: where it is made.
+described_run <- function(name, call, caller)
 {
-  run = c(list(name = name, ...), options[!(names(options) %in% c("constants", "initial_values", "results_name", "results_path"))])
-  signalCondition(structure(class = c("ilike_prepared_run", "condition"), list(message = name, call = NULL, run = run)))
-  if (is.null(frame))
-    watch_odes(ode_models(run$recipe), parent.frame())
+  given = call_frame(get(name, envir = asNamespace("ilike")), call, caller)
+  refuse_old_parameter_lists(names(given$call))
+  # (functions that run another: what is described is that one's run)
+  planned = switch(name,
+    SMC = eval(quote(smc_plan(recipe, weighting, algorithm, constants, ...)), given$frame),
+    maximise = eval(quote(maximise_plan(recipe, initial_values, algorithm, constants, seed, refine, ...)), given$frame)$planned,
+    find_root = eval(quote(find_root_plan(recipe, initial_values, algorithm, constants, seed, ...)), given$frame)$planned)
+  if (!is.null(planned))
+    return(described_run(planned$name, planned$call, planned$frame))
+  switch(name,
+    INLA = inla_plan(given$frame, names(given$call)[-1])$described(),
+    path_sampling = path_sampling_plan(given$frame)$described(),
+    bridge_sampling = bridge_sampling_plan(given$frame)$described(),
+    prepare_call(name, given$call, given$frame, describe = TRUE))
+}
+
+# The environment that a call of f would have when it starts, its arguments not evaluated yet, and the
+# call with their names
+call_frame <- function(f, call, caller)
+{
+  body(f) = quote(list(call = match.call(), frame = environment()))
+  call[[1]] = f
+  eval(call, caller)
 }
 
 # --- pieces -----------------------------------------------------------------------
@@ -1473,8 +1489,6 @@ list_what_is_left <- function(run, w, parts, settings, name)
       w$add_missing(part, "this part of the prepared recipe is not known to write_algorithm()")
   for (setting in setdiff(unlist(lapply(recipe$method, names)), settings))
     w$add_missing(setting, paste0("this setting of the file is not known to write_algorithm() for ", name, "()"))
-  if (length(run$algorithm_parameters) > 0)
-    w$add_missing(paste(c("proposal parameters:", names(run$algorithm_parameters)), collapse = " "), "how the algorithm uses them is not written out")
 }
 
 describe_mcmc <- function(run, w)
@@ -1797,9 +1811,6 @@ write_algorithm <- function(call, format = c("latex", "markdown"), file = NULL, 
   # (nothing is run, so nothing is written)
   prepared_call$results_name = NULL
   prepared_call$results_path = NULL
-  # (MFDS() needs a name; nothing is written to it)
-  if (name == "MFDS")
-    prepared_call$results_name = "ilike_not_written"
   if ("progress" %in% c(names(formals(run_function)), if (name == "SMC") "progress"))
     prepared_call$progress = FALSE
   if (is.null(prepared_call$recipe))
@@ -1813,23 +1824,8 @@ write_algorithm <- function(call, format = c("latex", "markdown"), file = NULL, 
   old_seed = if (had_seed) get(".Random.seed", envir = globalenv(), inherits = FALSE) else NULL
   on.exit(if (had_seed) assign(".Random.seed", old_seed, envir = globalenv())
           else if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) rm(".Random.seed", envir = globalenv()), add = TRUE)
-  # (a function may call others while it prepares, e.g. IS() to try the model at
-  # one point: only the run of the function called, or of the one it runs, counts)
-  runs = switch(name, SMC = c("SMC_with_MCMC", "SMC_marginal"), maximise = c("MCMC", "SMC_with_MCMC"), find_root = "MCMC", name)
-  captured = function(prepared_call)
-  {
-    before = .ilike_env$describing
-    .ilike_env$describing = runs # (prepare_run() gives back what is described, and nothing is run)
-    on.exit(.ilike_env$describing <- before)
-    withRestarts({
-      withCallingHandlers(suppressMessages(eval(prepared_call, caller)),
-                          ilike_prepared_run = function(condition) if (condition$run$name %in% runs) invokeRestart("ilike_described", condition$run))
-      NULL
-    }, ilike_described = function(run) run)
-  }
-  run = captured(prepared_call)
-  if (is.null(run))
-    stop("write_algorithm: ", name, "() finished without preparing a run.", call. = FALSE)
+  described = function(name, call) suppressMessages(described_run(name, call, caller))
+  run = described(name, prepared_call)
 
   # (MFDS() on a hierarchical model ends with MCMC() on the hyperparameters, by the
   # section's moves: prepared here on the file's own model, for its settings)
@@ -1838,15 +1834,13 @@ write_algorithm <- function(call, format = c("latex", "markdown"), file = NULL, 
     if (length(run$recipe$order_of_mcmc) == 0)
       stop("write_algorithm: MFDS() stops for this model: it is hierarchical, and the algorithm section has no move for its hyperparameters.", call. = FALSE)
     second = mfds_second_stage(run$original, run$algorithm)
-    runs = "MCMC"
-    run$second_run = captured(as.call(list(MCMC, recipe = second, algorithm = names(second$algorithms), constants = run$constants, progress = FALSE,
+    run$second_run = described("MCMC", as.call(list(MCMC, recipe = second, algorithm = names(second$algorithms), constants = run$constants, progress = FALSE,
                                            number_of_chains = if (length(run$initial_values) > 0) length(run$initial_values) else run$number_of_chains)))
   }
   # (Laplace() runs a section of optimiser moves first, by maximise())
   if ((run$name == "Laplace") && isTRUE(run$optimisers))
   {
-    runs = "MCMC"
-    run$first_run = captured(as.call(list(maximise, recipe = run$for_moves, algorithm = run$section, constants = run$constants, seed = run$seed,
+    run$first_run = described("maximise", as.call(list(maximise, recipe = run$for_moves, algorithm = run$section, constants = run$constants, seed = run$seed,
                                           initial_values = if (is.null(run$initial_values)) list() else list(run$initial_values))))
   }
   # (maximise() runs MCMC() or SMC(); a local search after it is a run of its own)
@@ -1858,16 +1852,12 @@ write_algorithm <- function(call, format = c("latex", "markdown"), file = NULL, 
     local[c("refine", "initial_values")] = NULL
     # (the search's own arguments are not the local optimisers')
     local = local[c(TRUE, names(local)[-1] %in% c("recipe", "algorithm", "constants", "seed"))]
-    run$refine_run = captured(local)
+    run$refine_run = described("maximise", local)
   }
 
   # (a function that runs others: what they were given, to describe them)
   if (length(run$inner_calls) > 0)
-    run$inner_runs = lapply(run$inner_calls, function(inner)
-    {
-      runs <<- inner$name
-      captured(as.call(inner$call))
-    })
+    run$inner_runs = lapply(run$inner_calls, function(inner) described(inner$name, as.call(inner$call)))
 
   w = new.env()
   w$document = document_writer(format)

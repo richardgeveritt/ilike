@@ -341,15 +341,8 @@ test_that("waste-free SMC's default grain_size follows the length of the chains;
             "  sequence = annealing(power, [0, 0.5, 1])", "  particles = 800", "  waste_free_chains = 40")
   writeLines(c(model, "}"), f)
   recipe = suppressMessages(ilike::compile(f))
-  # (the recipe that a run is given, stopped just before it, as write_algorithm() does)
-  chunk = function(...)
-  {
-    state = ilike:::.ilike_env
-    state$describing = TRUE
-    on.exit(state$describing <- NULL)
-    withRestarts(withCallingHandlers(suppressMessages(ilike::SMC_with_MCMC(recipe, ...)),
-                                     ilike_prepared_run = function(c) invokeRestart("prepared", c$run$recipe$waste_free_chunk_size)), prepared = function(x) x)
-  }
+  # (from the recipe that a run would be given)
+  chunk = function(...) suppressMessages(ilike:::described_run("SMC_with_MCMC", quote(SMC_with_MCMC(recipe, ...)), environment()))$recipe$waste_free_chunk_size
   expect_identical(chunk(), 4)                                                        # chains of 20 states
   expect_identical(chunk(number_of_particles = 10000, waste_free_chains = 100), 1)    # chains longer than 64
   expect_identical(chunk(number_of_particles = 100, waste_free_chains = 100), 64)     # chains of one state

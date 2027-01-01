@@ -69,23 +69,7 @@ SMC_with_MCMC = function(recipe,
                          algorithm_parameter_list,
                          fixed_parameter_list)
 {
-  refuse_old_parameter_lists(names(match.call()))
-
-  # (dev/algorithms/smc.md MIS-2) a proposal given here replaces the section's
-  if (!is.null(proposal))
-    recipe = with_proposal_override(recipe, algorithm, proposal,
-                                    function(files) compile(filenames = files,
-                                                            constants = constants,
-                                                            external_packages = external_packages,
-                                                            julia_bin_dir = julia_bin_dir,
-                                                            julia_required_libraries = julia_required_libraries,
-                                                            verify_cpp_function_types = verify_cpp_function_types,
-                                                            keep_temporary_recipe_code = keep_temporary_recipe_code))
-  recipe = compiled_recipe(recipe, constants, external_packages = external_packages, julia_bin_dir = julia_bin_dir,
-                           julia_required_libraries = julia_required_libraries, verify_cpp_function_types = verify_cpp_function_types,
-                           keep_temporary_recipe_code = keep_temporary_recipe_code)
-  run = prepare_run("SMC_with_MCMC", recipe, algorithm, options_given(match.call(), environment(), but = "proposal"),
-                    check = function(run) check_run_sequence(run, algorithm, constants, "SMC_with_MCMC"))
+  run = prepare_call("SMC_with_MCMC", match.call(), environment())
   if (run$results_directory != "")
     on.exit({
       write_reparameterisation(run$recipe, run$results_directory) # (a reparameterised model's own variable, added when loading)

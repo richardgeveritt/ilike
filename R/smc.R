@@ -28,19 +28,35 @@ SMC = function(recipe,
                model_parameter_list)
 {
   refuse_old_parameter_lists(names(match.call()))
+  planned = smc_plan(recipe, weighting, algorithm, constants, ...)
+  eval(planned$call, planned$frame)
+}
+
+# The call of the sampler that SMC() makes: which of the two is settled by the weighting
+smc_plan = function(recipe, weighting, algorithm, constants, ...)
+{
   if (is.character(recipe))
   {
     dots = list(...)
-    compile_arguments = dots[intersect(names(dots), c("external_packages", "julia_bin_dir", "julia_required_libraries",
-                                                     "verify_cpp_function_types", "keep_temporary_recipe_code"))]
-    recipe = do.call(compile, c(list(filenames = recipe, constants = constants), compile_arguments))
+    recipe = do.call(compile, c(list(filenames = recipe, constants = constants), dots[intersect(names(dots), compile_arguments)]))
   }
   else if (!is.list(recipe))
     stop('"recipe" argument must be either a compiled ilike recipe, the filename of an ilike file, or a vector of filenames of ilike files.', call. = FALSE)
-
   weighting = from_core(smc_weighting_in_core(recipe, if (!is.null(algorithm)) as.character(algorithm), weighting))
-  if (identical(weighting, "invariant"))
-    return(SMC_with_MCMC(recipe, algorithm = algorithm, constants = constants,
-                         weighting = weighting, ...))
-  SMC_marginal(recipe, algorithm = algorithm, constants = constants, weighting = weighting, ...)
+  planned_call(if (weighting == "invariant") "SMC_with_MCMC" else "SMC_marginal",
+               quote(f(recipe, algorithm = algorithm, constants = constants, weighting = weighting, ...)), environment())
+}
+
+# A call that a function makes of another, kept as it is written with the environment it is made in: to
+# be made (...: arguments added to it), or to be described by write_algorithm()
+planned_call = function(name, call, frame)
+{
+  call[[1]] = as.name(name)
+  list(name = name, call = call, frame = frame)
+}
+make_planned_call = function(planned, ...)
+{
+  more = list(...)
+  planned$call[names(more)] = more
+  eval(planned$call, planned$frame)
 }

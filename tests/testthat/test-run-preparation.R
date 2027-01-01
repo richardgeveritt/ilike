@@ -244,4 +244,9 @@ test_that("a run that is only described still makes the helper runs on the way t
   r = ilike::compile(f)
   expect_warning(suppressMessages(ilike::SMC(r, seed = 1)), "factor k changes with s but is not in sequence", fixed = TRUE)
   expect_warning(ilike::write_algorithm(SMC(r, seed = 1)), "factor k changes with s but is not in sequence", fixed = TRUE)
+  # what is described is a value, and nothing of the sampler is run or asked for
+  d = suppressWarnings(ilike:::described_run("SMC", quote(SMC(r, seed = 1, number_of_particles = 40)), environment()))
+  expect_identical(d$name, "SMC_with_MCMC")
+  expect_identical(c(d$number_of_particles, d$seed, d$rounds), c(40, 1, 1))
+  expect_error(ilike::write_algorithm(path_sampling(r, method = "smc", algorithm = "zzz")), "no algorithm called zzz", fixed = TRUE)
 })

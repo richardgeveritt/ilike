@@ -60,6 +60,18 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// likely_entry_point
+std::string likely_entry_point(const std::string& section, const std::string& file);
+RcppExport SEXP _ilike_likely_entry_point(SEXP sectionSEXP, SEXP fileSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const std::string& >::type section(sectionSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type file(fileSEXP);
+    rcpp_result_gen = Rcpp::wrap(likely_entry_point(section, file));
+    return rcpp_result_gen;
+END_RCPP
+}
 // setting_aliases
 std::vector<std::string> setting_aliases(const std::string& option);
 RcppExport SEXP _ilike_setting_aliases(SEXP optionSEXP) {
@@ -840,6 +852,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_default_seed", (DL_FUNC) &_ilike_default_seed, 0},
     {"_ilike_prepare_recipe_in_core", (DL_FUNC) &_ilike_prepare_recipe_in_core, 8},
     {"_ilike_entry_points_table", (DL_FUNC) &_ilike_entry_points_table, 0},
+    {"_ilike_likely_entry_point", (DL_FUNC) &_ilike_likely_entry_point, 2},
     {"_ilike_setting_aliases", (DL_FUNC) &_ilike_setting_aliases, 1},
     {"_ilike_options_set_by_section", (DL_FUNC) &_ilike_options_set_by_section, 4},
     {"_ilike_prepare_run_in_core", (DL_FUNC) &_ilike_prepare_run_in_core, 12},

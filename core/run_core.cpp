@@ -133,12 +133,13 @@ static RecipeValue method(const std::string &name, const RecipeValue &values)
   return result;
 }
 
-static double importance_sampling(bool parallel)
+// Two algorithms called directly, for the values that the prepared runs below must have
+static double importance_sampling()
 {
-  return do_importance_sampler(make_recipe(false), RecipeValue::list(), Parameters(), 20000, parallel, 256, "", 1)["value"];
+  return do_importance_sampler(make_recipe(false), RecipeValue::list(), Parameters(), 20000, false, 256, "", 1)["value"];
 }
 
-static double annealed_smc(bool parallel)
+static double annealed_smc()
 {
   RecipeValue annealing = RecipeValue::list();
   annealing.push_back("annealing", "builtin");
@@ -147,7 +148,7 @@ static double annealed_smc(bool parallel)
   return do_smc_mcmc_move(make_recipe(true), RecipeValue::list(), Parameters(), 2000,
                           method("iterations", RecipeValue::list({3.0})), RecipeValue::list(),
                           named("sequences", RecipeValue::list({annealing})), method("positive", RecipeValue()),
-                          RecipeValue::list(), 2, true, parallel, 64, "", 1,
+                          RecipeValue::list(), 2, true, false, 64, "", 1,
                           [](const std::string &) { return Parameters(); },
                           []() { return std::vector<Parameters>(); }, record)["value"];
 }
@@ -171,6 +172,28 @@ static RunRequest request_for(const std::string &entry, const RecipeValue &setti
   request.options = options;
   request.number_of_threads = 4;
   return request;
+}
+
+// The same with a section that anneals in four steps, with 3 iterations of the move at each
+static RunRequest request_for_smc(const RecipeValue &options)
+{
+  RunRequest request = request_for("SMC", named("particles", 2000.0), options);
+  RecipeValue sequence = RecipeValue::list(), termination = RecipeValue::list();
+  sequence.push_back("annealing", "type");
+  sequence.push_back("power", "variables");
+  sequence.push_back(RecipeValue::list({std::vector<double>{0.0, 0.1, 0.5, 1.0}}), "parameters");
+  termination.push_back("iterations", "type");
+  termination.push_back(RecipeValue::list({3.0}), "parameters");
+  RecipeValue sections = request.recipe["algorithms"], section = sections["a"];
+  section.set("method", RecipeValue::list({named("mcmc_termination", termination), named("smc_sequence", sequence)}));
+  sections.set("a", section);
+  request.recipe.set("algorithms", sections);
+  return request;
+}
+
+static double value_of(const RunRequest &request, std::vector<Told> &said)
+{
+  return prepare_run(request, FrontEnd(), said)->run()["value"].as_double();
 }
 
 int main(int argc, char **argv)
@@ -237,6 +260,12 @@ int main(int argc, char **argv)
     check((described["MCMC"]["options"]["thin"]["default"].as_double() == 1.0) &&
               described["IS"]["options"]["number_of_importance_points"]["needed"].as_bool(),
           "the entry points are described, with " + std::to_string(described.size()) + " of them");
+    check((described["KF"]["title"].as_string() == "Kalman filter") && (described["KF"]["section"].as_string() == "states") &&
+              (described["KF"]["output"].as_string() == "gaussians"),
+          "each has a title, the kind of section it runs and the kind of output it gives");
+    check((likely_entry_point("\n  importance_points = 100\n", text) == "IS") && (likely_entry_point(" move m = metropolis(norm_rw(mu, 1)) ", text) == "MCMC") &&
+              (likely_entry_point("sequence = annealing(p, [0, 1, 50])", text) == "maximise"),
+          "the entry point that most likely runs a section is found from its text");
 
     // a parsed model file made ready for a run of its section: the section's lines
     // among the recipe's, its settings apart, and the constants with the values given
@@ -269,31 +298,24 @@ int main(int argc, char **argv)
 
     // Tolerances: about five standard errors, of the kind given for the same
     // model in tests/testthat/checks/importance_sampling
-    const double is_value = importance_sampling(false);
+    const double is_value = importance_sampling();
     check_close(is_value, evidence, 0.07, "importance sampling, log evidence");
-    check(importance_sampling(true) == is_value, "the same on 4 threads, exactly");
     // the same algorithm by the operations of a front end: prepared with options from the call
     // and the section, and run. And chains, which write their results
     std::vector<Told> said;
     check(prepare_run(request_for("IS", named("importance_points", 20000.0), named("seed", 1.0)), FrontEnd(), said)->run()["value"].as_double() == is_value,
           "importance sampling, prepared from a section, gives the same value");
-    // SMC, whose sampler the core finds from the section: 3 iterations of the move at each target
+    RecipeValue on_threads = named("seed", 1.0);
+    on_threads.push_back(true, "parallel");
+    check(value_of(request_for("IS", named("importance_points", 20000.0), on_threads), said) == is_value, "the same on 4 threads, exactly");
+    // SMC, whose sampler the core finds from the section
+    const double smc_value = annealed_smc();
+    check_close(smc_value, evidence, 0.2, "annealed SMC, log evidence");
     {
-      RunRequest request = request_for("SMC", named("particles", 2000.0), named("seed", 1.0));
-      RecipeValue sequence = RecipeValue::list(), termination = RecipeValue::list();
-      sequence.push_back("annealing", "type");
-      sequence.push_back("power", "variables");
-      sequence.push_back(RecipeValue::list({std::vector<double>{0.0, 0.1, 0.5, 1.0}}), "parameters");
-      termination.push_back("iterations", "type");
-      termination.push_back(RecipeValue::list({3.0}), "parameters");
-      RecipeValue sections = request.recipe["algorithms"], section = sections["a"];
-      section.set("method", RecipeValue::list({named("mcmc_termination", termination), named("smc_sequence", sequence)}));
-      sections.set("a", section);
-      request.recipe.set("algorithms", sections);
-      const auto run = prepare_run(request, FrontEnd(), said);
-      const double first = run->run()["value"].as_double();
-      check((first == annealed_smc(false)) && (said.size() == 1) && !said[0].warning, "SMC, prepared from a section, gives the same value, with one note: " + (said.empty() ? "" : said[0].text));
-      check(run->run()["value"].as_double() == first, "a prepared run can be run again");
+      const auto run = prepare_run(request_for_smc(named("seed", 1.0)), FrontEnd(), said);
+      check((run->run()["value"].as_double() == smc_value) && (said.size() == 1) && !said[0].warning, "SMC, prepared from a section, gives the same value, with one note: " + (said.empty() ? "" : said[0].text));
+      check(run->run()["value"].as_double() == smc_value, "a prepared run can be run again");
+      check(value_of(request_for_smc(on_threads), said) == smc_value, "the same on 4 threads, exactly");
       said.clear();
     }
     // pairs of coupled chains: a termination is refused (each pair runs until its chains meet), and a run
@@ -331,6 +353,17 @@ int main(int argc, char **argv)
       check((run->options["number_of_chains"].as_double() == 4.0) && std::filesystem::is_directory(folder / "prepared"), "chains are prepared, and their folder made");
       check(run->run().is_null() && !std::filesystem::is_empty(folder / "prepared") && said.empty(), "they are run, and write their results");
     }
+    // a run that is only described: every setting as it would be used, and no folder
+    {
+      RunRequest request = request_for("MCMC", named("chains", 4.0), named("seed", 1.0));
+      request.options.set("results_name", "described");
+      request.options.set("results_path", folder.string());
+      request.to_describe = true;
+      const auto run = prepare_run(request, FrontEnd(), said);
+      check((run->options["number_of_chains"].as_double() == 4.0) && (run->options["thin"].as_double() == 1.0) &&
+                (run->options["termination"]["values"][0].as_double() == 5000.0) && !std::filesystem::exists(folder / "described"),
+            "a run is described, with the settings of the section and the defaults, and no folder is made");
+    }
     message.clear();
     try
     {
@@ -342,17 +375,8 @@ int main(int argc, char **argv)
     }
     check(message.find("already exists - cannot overwrite.") != std::string::npos, "a folder with results is not overwritten");
 
-    const double smc_value = annealed_smc(false);
-    check_close(smc_value, evidence, 0.2, "annealed SMC, log evidence");
-    check(annealed_smc(true) == smc_value, "the same on 4 threads, exactly");
-
-    // four chains, written to a file and read back
-    std::filesystem::remove_all(folder / "ilike_smc");
-    std::filesystem::create_directories(folder);
-    do_mcmc(make_recipe(true), RecipeValue::list(), Parameters(), false,
-            []() { return std::vector<Parameters>(); }, method("iterations", RecipeValue::list({5000.0})),
-            RecipeValue::list(), 4, false, 1, (folder / "ilike").string(), 1);
-    HighFive::File file((folder / "ilike_smc" / "output.h5").string(), HighFive::File::ReadOnly);
+    // the four chains of 5000 iterations, read back
+    HighFive::File file((folder / "prepared" / "ilike_smc" / "output.h5").string(), HighFive::File::ReadOnly);
     std::vector<std::vector<double>> points;
     file.getDataSet("/iteration/2/vector_points").read(points);
     double first = 0.0, second = 0.0;
@@ -392,7 +416,7 @@ int main(int argc, char **argv)
     }
     check(message == "front end: three", "a front end's function for errors is called");
     ilike_main_thread() = std::this_thread::get_id();
-    importance_sampling(true);
+    value_of(request_for("IS", named("importance_points", 20000.0), on_threads), said);
     check(interrupt_checks > 0, "a run asks the front end whether to stop");
   }
   catch (const std::exception &error)

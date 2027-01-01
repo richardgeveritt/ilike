@@ -32,15 +32,78 @@ apply_algorithm_settings <- function(entry, settings, given, env, unknown = "ref
   invisible(NULL)
 }
 
+# The run that a call of one of the package's functions asks for, prepared: what the function runs
+# next, and (describe = TRUE) what write_algorithm() writes out.
+#
+# entry: the function, by its name in the core; call: match.call() of it; frame: its environment (for
+# a description, call_frame()'s). Only the arguments given are looked at, each when it is needed.
+prepare_call <- function(entry, call, frame, describe = FALSE)
+{
+  given = names(call)[-1]
+  refuse_old_parameter_lists(given)
+  constants = if ("constants" %in% given) frame$constants else list()
+  algorithm = if ("algorithm" %in% given) frame$algorithm
+  recipe = frame$recipe
+  # (MIS-1, MIS-2, MIS-5) a proposal given in the call replaces the section's
+  replaced = ("proposal" %in% given) && !is.null(frame$proposal)
+  if (replaced || !is.list(recipe))
+  {
+    compiled = function(files) do.call(compile, c(list(filenames = files, constants = constants), mget(intersect(compile_arguments, given), envir = frame)))
+    if (replaced)
+      recipe = with_proposal_override(recipe, algorithm, frame$proposal, compiled)
+    if (is.character(recipe))
+      recipe = compiled(recipe)
+    else if (!is.list(recipe))
+      stop('"recipe" argument must be either a compiled ilike recipe, the filename of an ilike file, or a vector of filenames of ilike files.', call. = FALSE)
+  }
+
+  # what R adds for some (written out, and not put together, as every short call comes this way)
+  starting_values = values = check = NULL
+  checked = FALSE
+  not_options = not_options_of_a_run
+  if (entry == "Laplace")
+  {
+    not_options = c("recipe", "algorithm", compile_arguments, given[!(given %in% names(formals(Laplace)))])
+    values = if ("initial_values" %in% given) frame$initial_values
+    checked = isTRUE(.ilike_env$laplace_for_inla)
+  }
+  else if ("initial_values" %in% given)
+    # where chains start: asked for when the core needs it, for MCMC() once the seed is settled
+    # (drawn in the call, the values follow it)
+    starting_values = if (entry == "MCMC") function(seed) evaluate_with_seed(recipe, seed, frame$initial_values) else function(seed) frame$initial_values
+  if (entry == "SMC_with_MCMC")
+    check = function(run) check_run_sequence(run, algorithm, constants, "SMC_with_MCMC")
+  run = prepare_run(entry, recipe, algorithm, mget(given[!(given %in% not_options)], envir = frame), starting_values, values, check,
+                    if (describe) more_described(entry, recipe, values), checked, frame, describe)
+  if (!describe && (entry %in% c("MFDS", "Laplace"))) # (which run it in parts)
+    run$original = recipe
+  run
+}
+
+# What write_algorithm() needs besides what every run has: a function of the run and its description
+more_described <- function(entry, recipe, values)
+  switch(entry,
+    unbiased_MCMC = function(run, d) list(initial_values = d$options$initial_values),
+    MFDS = function(run, d) if (isTRUE(d$options$hierarchical)) list(original = recipe, initial_values = d$initial_values),
+    Laplace = function(run, d)
+      list(for_moves = if (d$options$optimisers) laplace_moves_only(recipe, run$front_end_part$section), section = run$front_end_part$section, initial_values = values))
+
+# what compile() is given by the functions that take a file
+compile_arguments = c("external_packages", "julia_bin_dir", "julia_required_libraries", "verify_cpp_function_types", "keep_temporary_recipe_code")
+not_options_of_a_run = c("recipe", "algorithm", "proposal", "initial_values", compile_arguments)
+
 # A run of an entry point: prepared here, and run by run_prepared(). (INLA() prepares its own.)
 #
-# entry: its name in the core; recipe: compiled; options: the arguments given in the call, by name
-# (options_given()); starting_values, values: functions that give them, called when they are needed.
-# check: a function of the prepared run, called before it is described or run. also_described: a function
-# of the run and its description, giving more of what write_algorithm() needs. settings_checked: the
-# section is another method's, which has checked its settings. frame: the function that runs it, whose end reports differential equations without a solution.
+# entry: its name in the core; recipe: compiled; options: the arguments given in the call, by name.
+# starting_values, values: a function that gives them, called when they are needed, and the values at
+# which a model is evaluated or a search starts. check: a function of the prepared run, called before
+# it is described or run. also_described: a function of the run and its description, giving more of
+# what write_algorithm() needs. settings_checked: the section is another method's, which has checked
+# its settings. frame: the function that runs it, whose end reports differential equations without a
+# solution. describe: nothing is to be run: the result is a list of what the sampler would be given,
+# every setting as it would be used.
 prepare_run <- function(entry, recipe, algorithm, options, starting_values = NULL, values = NULL, check = NULL, also_described = NULL,
-                        settings_checked = FALSE, frame = parent.frame())
+                        settings_checked = FALSE, frame = parent.frame(), describe = FALSE)
 {
   if (!isTRUE(getOption("ilike.mixture_gaussian", TRUE)))
     recipe$mixture_gaussian = FALSE # (internal, for tests: as in prepare_recipe())
@@ -57,7 +120,6 @@ prepare_run <- function(entry, recipe, algorithm, options, starting_values = NUL
     options$results_name = as.character(options$results_name)
   defaults = list(progress = getOption("ilike.progress", interactive()), results_path = if (!is.null(options$results_name)) getwd(),
                   new_seed = .ilike_env$frozen_seed) # (NULL but in a comparison of two versions, for runs without a seed)
-  describe = !is.null(.ilike_env$describing) && (entry %in% .ilike_env$describing) # (others are made on the way to it, and are run)
   threads = number_of_threads()
   run = compiled_as_needed(recipe, constants, function(recipe, constants, can_compile_again)
     prepare_run_in_core(entry, recipe, algorithm, constants, options, defaults,
@@ -72,20 +134,18 @@ prepare_run <- function(entry, recipe, algorithm, options, starting_values = NUL
   if (describe)
   {
     d = run$description
-    # (write_algorithm() stops here, and describes the run from these)
     number = d$options[["number_of_particles"]]
     for (name in c("number_of_importance_points", "number_of_ensemble_members"))
       if (is.null(number))
         number = d$options[[name]]
-    described = list(entry, algorithm = algorithm, settings = d$settings, recipe = d$recipe, constants = d$constants, algorithm_parameters = list(),
-                     fixed = if (entry == "IS") d$recipe$held_values else list(), number_of_particles = number, options = d$options, initial_values = d$initial_values,
-                     frame = frame)
+    described = list(name = entry, algorithm = algorithm, settings = d$settings, recipe = d$recipe, constants = d$constants,
+                     fixed = if (entry == "IS") d$recipe$held_values else list(), number_of_particles = number, initial_values = d$initial_values)
     if (!is.null(also_described))
     {
       also = also_described(run, d)
       described[names(also)] = also
     }
-    do.call(prepared_run, described)
+    return(c(described, d$options[!(names(d$options) %in% c("constants", "initial_values", "results_name", "results_path"))]))
   }
   # (a run that may be made several times is held until the function that runs it ends, with its folder)
   if (!is.null(run$front_end_part) && (run$results_directory != ""))
@@ -140,8 +200,8 @@ set_state_again <- function(run, recipe, seed)
 # options of the run, and those in but. call: match.call(); frame: the function's environment
 options_given <- function(call, frame, but = character(0))
 {
-  mget(setdiff(names(call)[-1], c("recipe", "algorithm", "external_packages", "julia_bin_dir", "julia_required_libraries",
-                                  "verify_cpp_function_types", "keep_temporary_recipe_code", but)), envir = frame)
+  given = names(call)[-1]
+  mget(given[!(given %in% c(not_options_of_a_run, but))], envir = frame)
 }
 
 # The number of threads that RcppParallel is set to use (RcppParallel::setThreadOptions)

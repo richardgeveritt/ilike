@@ -34,20 +34,24 @@ wait_for_worker = function(session, state, seconds = 180)
   expect_null(shiny::isolate(state$job))
 }
 
-test_that("every argument the app shows is an argument of its function", {
-  shown = ilike:::app_shown_arguments
-  expect_true(all(shown$MCMC %in% names(formals(ilike::MCMC))))
-  # (SMC passes these on through ...; parallel is the invariant sampler's)
-  expect_true(all(shown$SMC %in% names(formals(ilike::SMC_with_MCMC))))
-  expect_true(all(setdiff(shown$SMC, "parallel") %in% names(formals(ilike::SMC_marginal))))
-  # (maximise passes these two on to MCMC through ...)
-  expect_true(all(c("number_of_chains", "progress") %in% names(formals(ilike::MCMC))))
-  shown$maximise = setdiff(shown$maximise, c("number_of_chains", "progress"))
-  for (entry in setdiff(names(shown), "SMC"))
-    expect_identical(setdiff(shown[[entry]], names(formals(getExportedValue("ilike", entry)))), character(0), label = entry)
-  # every function has its label, its output and its results
-  expect_setequal(ilike:::app_entry_labels, names(shown))
-  expect_setequal(names(ilike:::app_output_kinds), names(shown))
+test_that("the inputs that the app shows for each function, from the core's description of it", {
+  results = c("results_name", "results_path")
+  shown = list(MCMC = c("algorithm", "number_of_chains", "burn_in", "thin", "store", "seed", "parallel", results, "progress"),
+               SMC = c("algorithm", "number_of_particles", "store", "seed", "parallel", results, "progress"),
+               IS = c("algorithm", "number_of_importance_points", "store", "seed", "parallel", results, "progress"),
+               PF = c("algorithm", "number_of_particles", "seed", "parallel", results, "progress"), KF = c("algorithm", results),
+               EnKF = c("algorithm", "number_of_ensemble_members", "seed", "parallel", results), IENKI = c("algorithm", "number_of_ensemble_members", "seed", "parallel", results),
+               Laplace = c("algorithm", "initial_values", "draws", "correct", "seed", "parallel", results), INLA = c("algorithm", "initial_values", "seed"),
+               maximise = c("algorithm", "initial_values", "number_of_chains", "seed", results, "progress"))
+  expect_identical(ilike:::app_entries, names(shown))
+  for (entry in names(shown))
+    expect_setequal(ilike:::app_shown(entry), shown[[entry]])
+  # (maximise passes two on to MCMC; SMC all but the first few to one of its samplers)
+  expect_true(all(ilike:::app_inputs_passed_on$maximise %in% names(formals(ilike::MCMC))))
+  expect_true(all(shown$SMC %in% names(formals(ilike::SMC_marginal))))
+  expect_identical(vapply(names(shown), ilike:::app_output_kind, ""), c(MCMC = "chains", SMC = "particles", IS = "particles", PF = "particles", KF = "gaussians", EnKF = "ensemble",
+                                                                       IENKI = "ensemble", Laplace = "laplace", INLA = "inla", maximise = "optimum"))
+  expect_identical(names(ilike:::app_entry_labels())[1:3], c("MCMC", "SMC sampler", "Importance sampling"))
 })
 
 test_that("the algorithm sections and what runs them are read from the text", {
@@ -101,9 +105,9 @@ test_that("the function a section is for is guessed from the file", {
   expect_equal(entries("lang_optimisation")[c("mode", "anneal", "ce", "lap")], c(mode = "maximise", anneal = "maximise", ce = "maximise", lap = "Laplace"))
   expect_equal(unname(entries("lang_pgd_ratio")), rep("maximise", 4))
   expect_equal(entries("lang_inla")[["mcmc"]], "MCMC")
-  expect_equal(ilike:::app_guess_entry("ensemble_members = 10", "time = ssm(i, 0, 4, t, 0, dt, 1, 1)"), "EnKF")
-  expect_equal(ilike:::app_guess_entry("ensemble_members = 10\n sequence = annealing(power, [0, 1])", ""), "IENKI")
-  expect_equal(ilike:::app_guess_entry("design = grid", ""), "INLA")
+  expect_equal(ilike:::likely_entry_point("ensemble_members = 10", "time = ssm(i, 0, 4, t, 0, dt, 1, 1)"), "EnKF")
+  expect_equal(ilike:::likely_entry_point("ensemble_members = 10\n sequence = annealing(power, [0, 1])", ""), "IENKI")
+  expect_equal(ilike:::likely_entry_point("design = grid", ""), "INLA")
   text = readLines(system.file("extdata", "lang_ssm_apf.ilike", package = "ilike"))
   expect_equal(ilike:::app_algorithm_sections(text)$count[1:2], c(NA, 100))
 })
@@ -122,7 +126,7 @@ test_that("each function is given only its own arguments", {
   expect_equal(starts(initial = "mu = 0, s = 1\n\nmu = 2, s = 3")$initial_values, quote(list(list(mu = 0, s = 1), list(mu = 2, s = 3))))
   expect_identical(starts(starts = 3), list(number_of_chains = 3, seed = 1))
   expect_error(starts(starts = 3, initial = "mu = 0"), "Give either", fixed = TRUE)
-  for (entry in names(ilike:::app_shown_arguments))
+  for (entry in ilike:::app_entries)
     expect_no_error(parse(text = ilike:::app_run_code(entry, "model.ilike", arguments(entry = entry), threads = 2)))
   expect_length(ilike:::app_run_code("INLA", "model.ilike", list()), 1)
   expect_no_match(ilike:::app_run_code("Laplace", "model.ilike", list(draws = 0)), "load_", fixed = TRUE)

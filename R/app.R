@@ -130,7 +130,7 @@ app_algorithm_sections = function(text)
   text = gsub("//[^\n]*", "", text)
   start = gregexpr("\\balgorithm(\\s+[A-Za-z_][A-Za-z0-9_]*)?\\s*\\{", text, perl = TRUE)[[1]]
   if (start[1] == -1)
-    return(structure(data.frame(name = character(0), entry = character(0), count = numeric(0)), alone = app_guess_entry("", text)))
+    return(structure(data.frame(name = character(0), entry = character(0), count = numeric(0)), alone = likely_entry_point("", text)))
   headers = regmatches(text, list(start))[[1]]
   end = c(start[-1] - 1L, nchar(text))
   bodies = substring(text, start + attr(start, "match.length"), end)
@@ -143,7 +143,7 @@ app_algorithm_sections = function(text)
     if (length(closed) == 0) b else substr(b, 1, closed[1] - 1)
   }, character(1), USE.NAMES = FALSE)
   name = sub("^algorithm\\s*([A-Za-z0-9_]*)\\s*\\{$", "\\1", headers, perl = TRUE)
-  entry = vapply(bodies, app_guess_entry, character(1), text = text, USE.NAMES = FALSE)
+  entry = vapply(bodies, likely_entry_point, character(1), file = text, USE.NAMES = FALSE)
   data.frame(name = ifelse(name == "", "main", name), entry = entry,
              count = unlist(Map(app_section_count, bodies, entry), use.names = FALSE))
 }
@@ -214,7 +214,7 @@ app_run_arguments = function(settings)
 app_other_arguments = function(text, entry)
 {
   arguments = app_named_values(text, "The other arguments")
-  shown = intersect(names(arguments), c(app_shown_arguments[[entry]], "recipe"))
+  shown = intersect(names(arguments), c(app_shown(entry), "recipe"))
   if (length(shown) > 0)
     stop("Set ", paste(shown, collapse = " and "), " with the inputs above, not in the other arguments.", call. = FALSE)
   arguments
@@ -264,7 +264,7 @@ app_run_code = function(entry, file, arguments, threads = NA, results_name = "",
   draws = if (entry == "Laplace") "draws" else "output"
   c(start,
     if (entry == "MCMC") code else paste(if (entry == "Laplace") "fit =" else "log_evidence =", code),
-    if (!identical(arguments$draws, 0)) paste0(draws, " = ilike::", app_loaders[[app_output_kinds[[entry]]]], "(", deparse(folder), ")"))
+    if (!identical(arguments$draws, 0)) paste0(draws, " = ilike::", app_loaders[[app_output_kind(entry)]], "(", deparse(folder), ")"))
 }
 
 # ---- The worker process ----
@@ -622,7 +622,7 @@ app_ui = function(text, directory, use_ace, assistant = NULL)
       bslib::layout_sidebar(
         sidebar = bslib::sidebar(width = 280,
           shiny::selectInput("algorithm", "Algorithm section", choices = c("The only one" = "")),
-          shiny::selectInput("entry", "Run by", choices = app_entry_labels),
+          shiny::selectInput("entry", "Run by", choices = app_entry_labels()),
           shiny::conditionalPanel(app_condition("burn_in"),
             shiny::numericInput("chains", "Number of chains", 4, min = 1, step = 1),
             shiny::numericInput("burn_in", "Burn-in (iterations left out)", 0, min = 0, step = 1),
@@ -1159,7 +1159,7 @@ app_server = function(file, directory, use_ace, assistant = NULL)
       }
       else
       {
-        kind = app_output_kinds[[run$entry]]
+        kind = app_output_kind(run$entry)
         targets = if (app_has_targets(run)) app_smc_targets(run$output) else character(0)
         choose_target = shiny::selectInput("target", "Target", targets, selected = utils::tail(targets, 1))
         plots = app_plots(run)
@@ -1286,8 +1286,8 @@ app_server = function(file, directory, use_ace, assistant = NULL)
           problem = "No setting was given."
         else if (!is.null(algorithm) && !(algorithm %in% found$name))
           problem = paste0("The file in the editor has no algorithm section called ", algorithm, ". It has: ", paste(found$name, collapse = ", "), ".")
-        else if (!is.null(run_by) && !(run_by %in% app_entry_labels))
-          problem = paste0("The app does not run ", run_by, ". run_by is one of: ", paste(app_entry_labels, collapse = ", "), ".")
+        else if (!is.null(run_by) && !(run_by %in% app_entry_labels()))
+          problem = paste0("The app does not run ", run_by, ". run_by is one of: ", paste(app_entry_labels(), collapse = ", "), ".")
         else
         {
           entry = if (!is.null(run_by)) run_by else if (is.null(algorithm)) input$entry else found$entry[match(algorithm, found$name)]

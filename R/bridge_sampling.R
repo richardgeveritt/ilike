@@ -118,27 +118,8 @@ bridge_sampling <- function(recipe, algorithm = NULL, samples = NULL, burn_in = 
                             sampler = "mcmc", grid = NULL, discard = 0.1, initial_values = NULL, pilot = 0.2, ..., model_parameter_list)
 {
   refuse_old_parameter_lists(names(match.call()))
-  if (is.character(recipe))
-    recipe = compile(recipe)
-  if (!is.list(recipe))
-    stop("bridge_sampling: recipe is a compiled ilike recipe or the name of an ilike file.", call. = FALSE)
-  warn_flat_evidence(recipe, "bridge_sampling")
-  if (!(is.character(bridge) && (base::length(bridge) == 1) && (bridge %in% c("normal", "path"))))
-    stop("bridge_sampling: bridge is \"normal\" or \"path\".", call. = FALSE)
-  # (write_algorithm() stops here)
-  described = prepare_recipe(recipe, algorithm, constants)
-  path = if (bridge == "path") get_smc_sequences(described$recipe, described$constants) else NULL
-  bridge_refuse_constants(described$recipe, if (bridge == "path") path$sequences else NULL)
-  if (bridge == "normal")
-    bridge_refuse_estimates(described$recipe)
-  if ((bridge == "normal") || (base::length(path$sequences) == 1))
-    prepared_run("bridge_sampling", algorithm = algorithm, settings = described$settings, recipe = described$recipe, constants = described$constants, algorithm_parameters = list(),
-                 sequences = path, bridge = bridge, sampler = sampler, samples_given = !is.null(samples), burn_in = burn_in, seed = seed, tolerance = tolerance,
-                 max_iterations = max_iterations, transform = transform, grid = grid, discard = discard, initial_values = initial_values, pilot = pilot,
-                 rounds = if (is.null(list(...)$rounds)) 1 else list(...)$rounds,
-                 inner_calls = if (bridge == "path") path_inner_calls(recipe, path, sampler, algorithm, seed, initial_values, 0, c(list(...)[setdiff(names(list(...)), "rounds")], list(constants = constants)), FALSE)
-                               else if (is.null(samples)) list(list(name = "MCMC", call = c(list(MCMC, recipe = recipe, constants = constants, seed = seed), if (!is.null(algorithm)) list(algorithm = algorithm),
-                                                                                             if (!is.null(initial_values)) list(initial_values = initial_values)))))
+  plan = bridge_sampling_plan(environment())
+  watch_odes(ode_models(plan$recipe), environment())
   if (bridge == "path")
   {
     if (identical(grid, "tuned"))
@@ -318,6 +299,44 @@ bridge_sampling <- function(recipe, algorithm = NULL, samples = NULL, burn_in = 
   result
 }
 
+refuse_without_bridge_path <- function()
+  stop("bridge_sampling: with bridge = \"path\", the algorithm section gives the path with one sequence = annealing(power, ..., ",
+       "factors = [...]) or parameter(s, [...], factors = [...]).", call. = FALSE)
+
+# What bridge_sampling() is asked for: as path_sampling_plan(). recipe: the section's
+bridge_sampling_plan <- function(frame)
+{
+  if (is.character(frame$recipe))
+    frame$recipe = compile(frame$recipe)
+  recipe = frame$recipe
+  if (!is.list(recipe))
+    stop("bridge_sampling: recipe is a compiled ilike recipe or the name of an ilike file.", call. = FALSE)
+  warn_flat_evidence(recipe, "bridge_sampling")
+  bridge = frame$bridge
+  if (!(is.character(bridge) && (base::length(bridge) == 1) && (bridge %in% c("normal", "path"))))
+    stop("bridge_sampling: bridge is \"normal\" or \"path\".", call. = FALSE)
+  prepared = prepare_recipe(recipe, frame$algorithm, frame$constants)
+  path = if (bridge == "path") get_smc_sequences(prepared$recipe, prepared$constants) else NULL
+  bridge_refuse_constants(prepared$recipe, if (bridge == "path") path$sequences else NULL)
+  if (bridge == "normal")
+    bridge_refuse_estimates(prepared$recipe)
+  described = function()
+  {
+    if ((bridge == "path") && (base::length(path$sequences) != 1))
+      refuse_without_bridge_path()
+    extra = eval(quote(list(...)), frame)
+    c(list(name = "bridge_sampling", settings = prepared$settings, recipe = prepared$recipe, constants = prepared$constants, sequences = path,
+           samples_given = !is.null(frame$samples), rounds = if (is.null(extra$rounds)) 1 else extra$rounds,
+           inner_calls = if (bridge == "path") path_inner_calls(recipe, path, frame$sampler, frame$algorithm, frame$seed, frame$initial_values, 0,
+                                                                c(extra[setdiff(names(extra), "rounds")], list(constants = frame$constants)), FALSE)
+                         else if (is.null(frame$samples)) list(list(name = "MCMC", call = c(list(MCMC, recipe = recipe, constants = frame$constants, seed = frame$seed), if (!is.null(frame$algorithm)) list(algorithm = frame$algorithm),
+                                                                                            if (!is.null(frame$initial_values)) list(initial_values = frame$initial_values))))),
+      mget(c("algorithm", "bridge", "sampler", "burn_in", "seed", "tolerance", "max_iterations", "transform", "grid", "discard", "initial_values", "pilot"), envir = frame))
+  }
+  list(recipe = prepared$recipe, described = described)
+}
+
+
 # (path-sampling.md PS-5, PS-6) bridges along the section's path (Gelman and
 # Meng 1998, (37); Meng and Wong 1996): draws at each point of the path, from
 # one MCMC run per point or from the generations of one SMC run along it; each
@@ -361,8 +380,7 @@ bridge_sampling_path <- function(recipe, algorithm, sampler, grid, discard, init
   }
   kind = if (is.null(sequences) || (base::length(sequences$sequences) != 1)) "" else as.character(sequences$sequences[[1]]$builtin)
   if (!(kind %in% c("annealing", "tempering", "parameter")))
-    stop("bridge_sampling: with bridge = \"path\", the algorithm section gives the path with one sequence = annealing(power, ..., ",
-         "factors = [...]) or parameter(s, [...], factors = [...]).", call. = FALSE)
+    refuse_without_bridge_path()
   annealed = (kind != "parameter")
   variable = as.character(sequences$sequences[[1]]$arguments[[1]])
   if (annealed)

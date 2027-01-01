@@ -97,35 +97,12 @@ INLA = function(recipe,
                 model_parameter_list,
                 algorithm_parameter_list)
 {
-  refuse_old_parameter_lists(names(match.call()))
-  reset_informs()
-  if (is.character(recipe))
-    recipe = compile(filenames = recipe, constants = constants)
-  if (!identical(recipe$language, "ilike"))
-    stop("INLA: a recipe in the ilike language is needed.")
-  refuse_discrete_gaussian(recipe, "INLA")
-  warn_flat_evidence(recipe, "INLA")
-  prepared = if (length(recipe$algorithms) > 0) prepare_recipe(recipe, algorithm, constants, transform_allowed = TRUE) else
-    list(recipe = recipe, constants = constants, settings = list())
-  apply_algorithm_settings("INLA", prepared$settings, names(match.call())[-1], environment())
-  # (checked after the section's settings are read, so that either may be given there)
-  # (C557, C560) theta's Hessian is made by differences (of the exact gradient
-  # through the inner mode), which are asked for explicitly (owner: "Keep it required")
-  if (!identical(theta_derivatives, "differences"))
-    stop("INLA: theta's Hessian needs derivatives of the integrated likelihood that are not available exactly (fourth derivatives): ",
-         "give theta_derivatives = \"differences\" (central differences of its exact gradient).", call. = FALSE)
-  if (!(latent %in% c("auto", "simplified", "gaussian")))
-    stop("INLA: latent is \"auto\", \"simplified\" or \"gaussian\".", call. = FALSE)
-  variables = as.character(recipe$laplace$variables)
-  if (length(variables) == 0)
-    stop("INLA: the model has no hyperparameters (parameters other than the variable integrated out).")
-
-  # (write_algorithm() stops here, before the mode is found, and describes that part from the call given)
-  prepared_run("INLA", algorithm = algorithm, settings = prepared$settings, recipe = prepared$recipe, constants = prepared$constants, algorithm_parameters = list(),
-               initial_values = if (missing(initial_values)) NULL else initial_values, design = design, step = step, cut = cut, f0 = f0, draws = draws, latent = latent, elements = elements,
-               check = check, check_joint = check_joint, check_method = check_method, check_moves = check_moves, check_rho = check_rho, simplified_cutoff = simplified_cutoff, seed = seed,
-               inner_calls = list(list(name = "Laplace", call = c(list(Laplace, recipe = recipe, draws = 0, transform = transform, constants = constants, seed = seed, derivatives = theta_derivatives),
-                                                                  if (!is.null(algorithm)) list(algorithm = algorithm), if (!missing(initial_values)) list(initial_values = initial_values)))))
+  given = names(match.call())[-1]
+  refuse_old_parameter_lists(given)
+  plan = inla_plan(environment(), given) # (the section's settings are put in place of the defaults)
+  prepared = plan$prepared
+  variables = plan$variables
+  watch_odes(ode_models(prepared$recipe), environment())
 
   # 1. theta's mode and Hessian (Laplace on theta, its likelihood integrated over x by Laplace)
   # (Laplace reads the same algorithm section: INLA's own settings there, design, check, ...,
@@ -403,6 +380,47 @@ INLA = function(recipe,
        mode = L$mode, design = design, draws = draw_frame, laplace = L, check = check_frame,
        check_theta_summary = check_theta_summary, check_log_evidence = check_log_evidence, check_latent = check_latent,
        joint = joint, simplified_passes = if (length(P$latent_shifts) > 0) P$simplified_passes else NULL)
+}
+
+# What INLA() is asked for: its arguments (frame: its environment; given: the names of those given in the
+# call) with the section's settings, checked, and the recipe compiled (left in frame). described: what
+# write_algorithm() writes out (the mode of the hyperparameters is found by Laplace(), which is described
+# from its call)
+inla_plan <- function(frame, given)
+{
+  reset_informs()
+  if (is.character(frame$recipe))
+    frame$recipe = compile(filenames = frame$recipe, constants = frame$constants)
+  recipe = frame$recipe
+  if (!identical(recipe$language, "ilike"))
+    stop("INLA: a recipe in the ilike language is needed.", call. = FALSE)
+  refuse_discrete_gaussian(recipe, "INLA")
+  warn_flat_evidence(recipe, "INLA")
+  prepared = if (length(recipe$algorithms) > 0) prepare_recipe(recipe, frame$algorithm, frame$constants, transform_allowed = TRUE) else
+    list(recipe = recipe, constants = frame$constants, settings = list())
+  apply_algorithm_settings("INLA", prepared$settings, given, frame)
+  # (checked after the section's settings are read, so that either may be given there)
+  # (C557, C560) theta's Hessian is made by differences (of the exact gradient
+  # through the inner mode), which are asked for explicitly (owner: "Keep it required")
+  if (!identical(frame$theta_derivatives, "differences"))
+    stop("INLA: theta's Hessian needs derivatives of the integrated likelihood that are not available exactly (fourth derivatives): ",
+         "give theta_derivatives = \"differences\" (central differences of its exact gradient).", call. = FALSE)
+  if (!(frame$latent %in% c("auto", "simplified", "gaussian")))
+    stop("INLA: latent is \"auto\", \"simplified\" or \"gaussian\".", call. = FALSE)
+  variables = as.character(recipe$laplace$variables)
+  if (length(variables) == 0)
+    stop("INLA: the model has no hyperparameters (parameters other than the variable integrated out).", call. = FALSE)
+  described = function()
+  {
+    start = if ("initial_values" %in% given) list(initial_values = frame$initial_values)
+    c(list(name = "INLA", settings = prepared$settings, recipe = prepared$recipe, constants = prepared$constants,
+           inner_calls = list(list(name = "Laplace", call = c(list(Laplace, recipe = recipe, draws = 0, transform = frame$transform, constants = frame$constants, seed = frame$seed,
+                                                                   derivatives = frame$theta_derivatives),
+                                                              if (!is.null(frame$algorithm)) list(algorithm = frame$algorithm), start)))),
+      start, mget(c("algorithm", "design", "step", "cut", "f0", "draws", "latent", "elements", "check", "check_joint", "check_method", "check_moves", "check_rho",
+                    "simplified_cutoff", "seed"), envir = frame))
+  }
+  list(prepared = prepared, variables = variables, described = described)
 }
 
 # (I4 (b)) the skew-normal SN(xi, omega, alpha) with mean m, sd s and skewness g

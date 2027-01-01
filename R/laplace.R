@@ -61,32 +61,16 @@ Laplace = function(recipe,
                    model_parameter_list,
                    algorithm_parameter_list)
 {
-  refuse_old_parameter_lists(names(match.call()))
-  recipe = compiled_recipe(recipe, constants)
-  # (the same recipe with only the section's moves, for the search that MCMC() runs: without Laplace's own settings)
-  moves_only = function(section)
-  {
-    moves = recipe
-    moves$algorithms[[section]]$settings[c("draws", "correct", "tolerance", "max_iterations")] = NULL
-    moves$algorithms[[section]]$algorithm_transform = NULL
-    moves$algorithms[[section]]$algorithm_transform_none = NULL
-    moves
-  }
-  settings_checked = isTRUE(.ilike_env$laplace_for_inla) # (called by INLA, whose settings the section may hold: INLA has checked them)
-  .ilike_env$laplace_for_inla = NULL
-  run = prepare_run("Laplace", recipe, algorithm, options_given(match.call(), environment(), but = setdiff(names(match.call()), names(formals()))),
-                    values = initial_values, settings_checked = settings_checked,
-                    also_described = function(run, d)
-                      list(for_moves = if (d$options$optimisers) moves_only(run$front_end_part$section), section = run$front_end_part$section, initial_values = initial_values))
+  run = prepare_call("Laplace", match.call(), environment())
   part = run$front_end_part
   changes = NULL
   if (part$optimisers)
   {
-    m = maximise(moves_only(part$section), initial_values = if (is.null(initial_values)) list() else list(initial_values),
+    m = maximise(laplace_moves_only(run$original, part$section), initial_values = if (is.null(initial_values)) list() else list(initial_values),
                  algorithm = part$section, constants = constants, seed = part$seed, ...)
     start = m$optimum[[which.max(m$objective)]]
     changes = list(initial_values = if (is.null(initial_values)) start else utils::modifyList(initial_values, start))
-    set_state_again(run, recipe, part$seed) # (that was a run of its own)
+    set_state_again(run, run$original, part$seed) # (that was a run of its own)
   }
   out = run_prepared(run$run, changes)
   # a column vector for each variable (as the starting values), not a one-column matrix
@@ -95,6 +79,15 @@ Laplace = function(recipe,
     warning(paste0("Laplace: Newton's method stopped with gradient norm ", signif(out$gradient_norm, 3),
                    " (tolerance ", part$tolerance, "): the Gaussian is at the point reached."), call. = FALSE)
   out
+}
+
+# the recipe with only the section's moves, for the search that MCMC() runs: without Laplace's own settings
+laplace_moves_only = function(recipe, section)
+{
+  recipe$algorithms[[section]]$settings[c("draws", "correct", "tolerance", "max_iterations")] = NULL
+  recipe$algorithms[[section]]$algorithm_transform = NULL
+  recipe$algorithms[[section]]$algorithm_transform_none = NULL
+  recipe
 }
 
 # a Gaussian has no meaning for a parameter that takes whole numbers (the

@@ -51,10 +51,6 @@ EnKF = function(recipe,
                                   algorithm_parameter_list,
                                   fixed_parameter_list)
 {
-  refuse_old_parameter_lists(names(match.call()))
-  recipe = compiled_recipe(recipe, constants, external_packages = external_packages, julia_bin_dir = julia_bin_dir,
-                           julia_required_libraries = julia_required_libraries, verify_cpp_function_types = verify_cpp_function_types,
-                           keep_temporary_recipe_code = keep_temporary_recipe_code)
-  run = prepare_run("EnKF", recipe, algorithm, options_given(match.call(), environment()))
+  run = prepare_call("EnKF", match.call(), environment())
   run_prepared(run$run)
 }

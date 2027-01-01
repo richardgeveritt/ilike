@@ -11,7 +11,7 @@ front_end = c("results_path", "progress")
 test_that("the core describes each function's arguments, in order and with their defaults", {
   described = ilike:::entry_points_table()
   expect_setequal(names(described), c("MCMC", "unbiased_MCMC", "IS", "SMC_with_MCMC", "SMC_marginal", "SMC", "PF", "KF", "EnKF", "IENKI", "MFDS", "Laplace",
-                                      "INLA", "evaluate_log"))
+                                      "INLA", "maximise", "evaluate_log"))
   # (SMC gives its other arguments to one of the two samplers, so it has the options of both)
   expect_identical(names(described$SMC$options), names(described$SMC_with_MCMC$options))
   expect_true(all(names(described$SMC_marginal$options) %in% names(described$SMC$options)))
@@ -19,6 +19,10 @@ test_that("the core describes each function's arguments, in order and with their
   {
     arguments = formals(getExportedValue("ilike", entry))
     options = described[[entry]]$options
+    expect_identical(names(described[[entry]]), c("title", "section", "output", "options", "passes_others_to"), label = entry)
+    expect_match(described[[entry]]$title, "^[A-Z].*[^.]$", label = entry)
+    expect_true(described[[entry]]$section %in% c("moves", "optimisers", "sequence", "states", "ensemble", "points", "mode", ""), label = entry)
+    expect_true(described[[entry]]$output %in% c("chains", "pairs", "particles", "gaussians", "ensemble", "laplace", "inla", "optimum", "number"), label = entry)
     expect_identical(names(options), setdiff(names(arguments), not_options), label = entry)
     expect_identical(described[[entry]]$passes_others_to != "", "..." %in% names(arguments), label = entry)
     for (name in names(options))
@@ -31,7 +35,7 @@ test_that("the core describes each function's arguments, in order and with their
       expect_identical(option$needed, identical(arguments[[name]], quote(expr = )), label = where)
       if (!option$needed && !(name %in% front_end))
         expect_equal(option$default, eval(arguments[[name]], baseenv()), label = where)
-      expect_identical(option$in_section, !(name %in% c("results_name", "results_path", "constants")), label = where)
+      expect_identical(option$in_section, !(name %in% c("results_name", "results_path", "constants", "refine")), label = where)
     }
   }
 })
@@ -67,4 +71,16 @@ test_that("a setting that no function has is refused as R's own error, with the 
   expect_match(conditionMessage(refusal("Laplace", "drws")), "grain_size, derivatives, ...).", fixed = TRUE)
   # a section may not name the results, nor give the constants
   expect_match(conditionMessage(refusal("MCMC", "results_name")), "The setting results_name in the algorithm section is not a setting", fixed = TRUE)
+})
+
+test_that("the function that most likely runs a section is found from its text, also while it is being written", {
+  guess = ilike:::likely_entry_point
+  states = "model { time = ssm(i, 0, 4, t, 0, dt, 1, 1)\n transition x = linear_gaussian(0.9, q)\n factor f = linear_gaussian(y, x, 1, 1) }"
+  sections = list(list("  move m = metropolis(", "MCMC"), list("move a = adam(theta, rate = 0.1)", "maximise"), list("sequence = annealing(p, [0, 1, 100])", "maximise"), list("sequence = annealing(p, [0, 0.5, 1])", "SMC"),
+                  list("x = 1; sequence = level_set(theta)", "maximise"), list("sequence = annealing(p, w)\n members = 3", "SMC"), list("shifter = adjustment()\nsequence = annealing(p, [0, 1])", "IENKI"),
+                  list("correct = true", "Laplace"), list("check_joint = 5", "INLA"), list("", "IS"), list("remove = 2", "IS"))
+  for (s in sections) expect_identical(guess(s[[1]], "model { }"), s[[2]], label = s[[1]])
+  for (s in list(list("", "KF"), list("particles = 10", "PF"), list("number_of_particles = 10", "PF"), list("lookahead = x", "PF"), list("ensemble_members = 10", "EnKF"), list("move m = pmmh(x)", "MCMC")))
+    expect_identical(guess(s[[1]], states), s[[2]], label = s[[1]])
+  expect_identical(guess("", sub("linear_gaussian(y", "nonlinear_gaussian(y", states, fixed = TRUE)), "PF")
 })

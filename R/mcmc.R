@@ -53,14 +53,7 @@ MCMC = function(recipe,
                 algorithm_parameter_list,
                 fixed_parameter_list)
 {
-  refuse_old_parameter_lists(names(match.call()))
-
-  recipe = compiled_recipe(recipe, constants, external_packages = external_packages, julia_bin_dir = julia_bin_dir,
-                           julia_required_libraries = julia_required_libraries, verify_cpp_function_types = verify_cpp_function_types,
-                           keep_temporary_recipe_code = keep_temporary_recipe_code)
-  # (the starting values are asked for once the seed is settled: drawn in the call, they follow it)
-  run = prepare_run("MCMC", recipe, algorithm, options_given(match.call(), environment(), but = "initial_values"),
-                    starting_values = if (!missing(initial_values)) function(seed) evaluate_with_seed(recipe, seed, initial_values))
+  run = prepare_call("MCMC", match.call(), environment())
   if (run$results_directory != "")
     on.exit(write_chain_settings(run), add = TRUE)
   run_prepared(run$run)

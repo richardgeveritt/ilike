@@ -32,6 +32,17 @@ struct EntryOption
 struct EntryPoint
 {
   std::string name;
+  std::string title; // what it is, in a few words, for a list to choose from
+  // The kind of algorithm section it runs: "moves" (of chains), "optimisers" (moves that
+  // climb), "sequence" (of targets, for weighted particles), "states" (a filter's, for a
+  // model with time), "ensemble", "points" (drawn independently), "mode" (a Gaussian at
+  // one); "" for any, of which it takes the seed
+  std::string section;
+  // The kind of output it gives: "chains", "pairs" (of chains), "particles" (weighted),
+  // "gaussians" (a mean and covariance for each time), "ensemble" (equally weighted),
+  // "laplace" (a mode and covariance, and weighted draws), "inla", "optimum" (each a list
+  // of what was found), or "number"
+  std::string output;
   std::vector<EntryOption> options; // (in the order in which they are shown)
   // the entry point that is given the options this one does not know ("": none)
   std::string passes_others_to;
@@ -41,8 +52,15 @@ const std::vector<EntryPoint> &entry_points();
 // (stops if there is none of that name)
 const EntryPoint &entry_point(const std::string &name);
 
-// the same as a value: a list, by name, of list(options, passes_others_to)
+// the same as a value: a list, by name, of list(title, section, output, options, passes_others_to)
 RecipeValue describe_entry_points();
+
+// The entry point that most likely runs an algorithm section, from its text (what is between its
+// braces; "" if the file has none) and the whole file's, both without comments: a first choice to
+// show a user, who may take another. Several can run some sections (a linear Gaussian model with
+// time can be given to all three filters). From the text, so that it can be had while a file is
+// being written.
+std::string likely_entry_point(const std::string &section, const std::string &file);
 
 // The names by which a section may set an option: its own, and its short form
 // (particles for number_of_particles; iterations_to_store for

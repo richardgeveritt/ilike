@@ -225,6 +225,12 @@ SEXP entry_points_table()
 }
 
 // [[Rcpp::export]]
+std::string likely_entry_point(const std::string &section, const std::string &file)
+{
+  return ilike::likely_entry_point(section, file);
+}
+
+// [[Rcpp::export]]
 std::vector<std::string> setting_aliases(const std::string &option)
 {
   return ilike::setting_aliases(option);
