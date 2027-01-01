@@ -10,13 +10,13 @@
 Source:
 [`DESCRIPTION`](https://github.com/richardgeveritt/ilike/blob/main/DESCRIPTION)
 
-Everitt RG (2026). *ilike: Inference for Intractable Likelihoods*. R
-package version 0.0.284.40, <https://github.com/richardgeveritt/ilike>.
+Everitt RG (2027). *ilike: Inference for Intractable Likelihoods*. R
+package version 0.0.284.41, <https://github.com/richardgeveritt/ilike>.
 
     @Manual{,
       title = {ilike: Inference for Intractable Likelihoods},
       author = {Richard G Everitt},
-      year = {2026},
-      note = {R package version 0.0.284.40},
+      year = {2027},
+      note = {R package version 0.0.284.41},
       url = {https://github.com/richardgeveritt/ilike},
     }
