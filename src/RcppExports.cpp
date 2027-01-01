@@ -98,13 +98,14 @@ BEGIN_RCPP
 END_RCPP
 }
 // model_from_library
-Rcpp::List model_from_library(SEXP entry);
-RcppExport SEXP _ilike_model_from_library(SEXP entrySEXP) {
+Rcpp::List model_from_library(SEXP entry, Rcpp::List foreign);
+RcppExport SEXP _ilike_model_from_library(SEXP entrySEXP, SEXP foreignSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< SEXP >::type entry(entrySEXP);
-    rcpp_result_gen = Rcpp::wrap(model_from_library(entry));
+    Rcpp::traits::input_parameter< Rcpp::List >::type foreign(foreignSEXP);
+    rcpp_result_gen = Rcpp::wrap(model_from_library(entry, foreign));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -275,14 +276,15 @@ BEGIN_RCPP
 END_RCPP
 }
 // function_form
-Rcpp::List function_form(const std::string& role, const std::string& signature);
-RcppExport SEXP _ilike_function_form(SEXP roleSEXP, SEXP signatureSEXP) {
+Rcpp::List function_form(const std::string& role, const std::string& signature, Rcpp::Nullable<Rcpp::CharacterVector> names);
+RcppExport SEXP _ilike_function_form(SEXP roleSEXP, SEXP signatureSEXP, SEXP namesSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< const std::string& >::type role(roleSEXP);
     Rcpp::traits::input_parameter< const std::string& >::type signature(signatureSEXP);
-    rcpp_result_gen = Rcpp::wrap(function_form(role, signature));
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::CharacterVector> >::type names(namesSEXP);
+    rcpp_result_gen = Rcpp::wrap(function_form(role, signature, names));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -939,7 +941,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_likely_entry_point", (DL_FUNC) &_ilike_likely_entry_point, 2},
     {"_ilike_setting_aliases", (DL_FUNC) &_ilike_setting_aliases, 1},
     {"_ilike_options_set_by_section", (DL_FUNC) &_ilike_options_set_by_section, 4},
-    {"_ilike_model_from_library", (DL_FUNC) &_ilike_model_from_library, 1},
+    {"_ilike_model_from_library", (DL_FUNC) &_ilike_model_from_library, 2},
     {"_ilike_model_set_constants", (DL_FUNC) &_ilike_model_set_constants, 2},
     {"_ilike_model_set_file", (DL_FUNC) &_ilike_model_set_file, 2},
     {"_ilike_model_set_ode_solver", (DL_FUNC) &_ilike_model_set_ode_solver, 6},
@@ -953,7 +955,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_ilike_language_lower", (DL_FUNC) &_ilike_ilike_language_lower, 3},
     {"_ilike_ilike_find_cpp_function_signature", (DL_FUNC) &_ilike_ilike_find_cpp_function_signature, 2},
     {"_ilike_model_source", (DL_FUNC) &_ilike_model_source, 2},
-    {"_ilike_function_form", (DL_FUNC) &_ilike_function_form, 2},
+    {"_ilike_function_form", (DL_FUNC) &_ilike_function_form, 3},
     {"_ilike_builtin_registry_table", (DL_FUNC) &_ilike_builtin_registry_table, 0},
     {"_ilike_recipe_json", (DL_FUNC) &_ilike_recipe_json, 1},
     {"_ilike_bound_builtin_call", (DL_FUNC) &_ilike_bound_builtin_call, 5},

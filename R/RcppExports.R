@@ -29,8 +29,8 @@ options_set_by_section <- function(entry, settings, given, ignore_unknown) {
     .Call(`_ilike_options_set_by_section`, entry, settings, given, ignore_unknown)
 }
 
-model_from_library <- function(entry) {
-    .Call(`_ilike_model_from_library`, entry)
+model_from_library <- function(entry, foreign) {
+    .Call(`_ilike_model_from_library`, entry, foreign)
 }
 
 model_set_constants <- function(library, constants) {
@@ -85,8 +85,8 @@ model_source <- function(lowered, constants) {
     .Call(`_ilike_model_source`, lowered, constants)
 }
 
-function_form <- function(role, signature) {
-    .Call(`_ilike_function_form`, role, signature)
+function_form <- function(role, signature, names = NULL) {
+    .Call(`_ilike_function_form`, role, signature, names)
 }
 
 builtin_registry_table <- function() {

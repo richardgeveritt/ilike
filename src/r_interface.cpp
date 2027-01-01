@@ -249,12 +249,130 @@ SEXP options_set_by_section(const std::string &entry, const std::vector<std::str
 
 // ---- a compiled model (model_library.h)
 
+// --- a model's functions in other languages (model_source.h): each is an R function here,
+// made by compile() (those of Python and Julia are loaded into R)
+
+namespace
+{
+
+struct ForeignFunctions
+{
+  struct Function
+  {
+    SEXP function;
+    std::string wanted;
+    std::vector<std::string> names;
+  };
+  Rcpp::List kept; // (what keeps the functions from R's garbage collector)
+  std::vector<Function> functions;
+};
+
+// (parameters_to_list() makes the list longer one element at a time)
+SEXP list_of(const Parameters &parameters)
+{
+  size_t n = 0;
+  for (auto it = parameters.vector_begin(); it != parameters.vector_end(); ++it) ++n;
+  for (auto it = parameters.any_begin(); it != parameters.any_end(); ++it) ++n;
+  Rcpp::List list(n);
+  Rcpp::CharacterVector names(n);
+  size_t i = 0;
+  for (auto it = parameters.vector_begin(); it != parameters.vector_end(); ++it, ++i)
+  {
+    list[i] = Rcpp::wrap(*it->second.first);
+    names[i] = it->first;
+  }
+  for (auto it = parameters.any_begin(); it != parameters.any_end(); ++it, ++i)
+  {
+    list[i] = boost::any_cast<SEXP>(*it->second.first);
+    names[i] = it->first;
+  }
+  list.attr("names") = names;
+  return list;
+}
+
+arma::mat column_of(SEXP x)
+{
+  const Rcpp::NumericVector values = Rcpp::as<Rcpp::NumericVector>(x);
+  return arma::mat(values.begin(), values.size(), 1);
+}
+
+arma::mat matrix_of(SEXP x)
+{
+  if (!Rf_isObject(x) && Rf_isNumeric(x) && !Rf_isMatrix(x) && Rf_isNull(Rf_getAttrib(x, R_DimSymbol)))
+    return column_of(x); // (what as.matrix() gives)
+  static const Rcpp::Function as_matrix("as.matrix", R_BaseNamespace);
+  const Rcpp::NumericMatrix values = (!Rf_isObject(x) && (TYPEOF(x) == REALSXP) && Rf_isMatrix(x)) ? Rcpp::NumericMatrix(x) : Rcpp::NumericMatrix(as_matrix(x));
+  return arma::mat(values.begin(), values.nrow(), values.ncol());
+}
+
+// (ModelHost::foreign)
+void call_r_function(void *context, int number, const ilike::ForeignArgument *arguments, int number_of_arguments, Parameters &results)
+{
+  const ForeignFunctions::Function &f = static_cast<const ForeignFunctions *>(context)->functions.at(number);
+  Rcpp::Shield<SEXP> call(Rf_allocVector(LANGSXP, number_of_arguments + 1));
+  SETCAR(call, f.function);
+  SEXP cell = CDR(call);
+  for (int i = 0; i < number_of_arguments; ++i, cell = CDR(cell))
+  {
+    const void *const value = arguments[i].value;
+    switch (arguments[i].kind)
+    {
+      case 'p': SETCAR(cell, list_of(*static_cast<const Parameters *>(value))); break;
+      case 'm': SETCAR(cell, Rcpp::wrap(*static_cast<const arma::mat *>(value))); break;
+      case 'v':
+      {
+        const arma::colvec &v = *static_cast<const arma::colvec *>(value);
+        SETCAR(cell, Rcpp::NumericVector(v.begin(), v.end()));
+        break;
+      }
+      case 's': SETCAR(cell, Rcpp::wrap(*static_cast<const std::string *>(value))); break;
+      case 'i': SETCAR(cell, Rf_ScalarInteger(*static_cast<const int *>(value))); break;
+      default: SETCAR(cell, Rf_ScalarReal(*static_cast<const double *>(value)));
+    }
+  }
+  const Rcpp::RObject x = Rcpp::Rcpp_fast_eval(call, R_GlobalEnv);
+  if (f.wanted == "numbers")
+    results[""] = column_of(x);
+  else if (f.wanted == "matrix")
+    results[""] = matrix_of(x);
+  else if (f.wanted == "named")
+    results = ilike::list_to_parameters(Rcpp::List(x));
+  else if (!Rf_isNewList(x)) // (the data variables: one by itself, or by name)
+    results[""] = column_of(x);
+  else
+  {
+    const Rcpp::List values(x);
+    for (const std::string &name : f.names)
+      if (values.containsElementNamed(name.c_str()))
+        results[name] = column_of(values[name]);
+  }
+}
+
+// What a loaded model calls, by its address. R keeps every model loaded, so these are kept
+// too; a model registered again (compile() for the same file) has the same calls.
+ForeignFunctions *keep_foreign_functions(ilike::ModelRegister model, const Rcpp::List &given)
+{
+  static std::map<ilike::ModelRegister, std::unique_ptr<ForeignFunctions>> kept;
+  std::unique_ptr<ForeignFunctions> functions(new ForeignFunctions);
+  functions->kept = given;
+  for (R_xlen_t i = 0; i < given.size(); ++i)
+  {
+    const Rcpp::List one = given[i];
+    functions->functions.push_back({one["f"], Rcpp::as<std::string>(one["wanted"]), Rcpp::as<std::vector<std::string>>(one["names"])});
+  }
+  return (kept[model] = std::move(functions)).get();
+}
+
+}
+
 // entry: the address of a model's ilike_model_register, from the library that R loaded (and keeps).
 // The functions by name, as the pointers that a recipe holds, and the model itself, for its setters.
 // [[Rcpp::export]]
-Rcpp::List model_from_library(SEXP entry)
+Rcpp::List model_from_library(SEXP entry, Rcpp::List foreign)
 {
-  std::unique_ptr<ilike::ModelLibrary> library = ilike::register_model(*Rcpp::XPtr<ilike::ModelRegister>(entry));
+  const ilike::ModelRegister model = *Rcpp::XPtr<ilike::ModelRegister>(entry);
+  std::unique_ptr<ilike::ModelLibrary> library = (foreign.size() == 0) ? ilike::register_model(model)
+                                                                     : ilike::register_model(model, call_r_function, keep_foreign_functions(model, foreign));
   Rcpp::List functions(library->functions.size());
   Rcpp::CharacterVector names(library->functions.size());
   for (size_t i = 0; i < library->functions.size(); ++i)
@@ -521,11 +639,13 @@ SEXP model_source(SEXP lowered, SEXP constants)
   return recipe_to_R(ilike::model_source(recipe_from_R(lowered), recipe_from_R(constants)));
 }
 
-// How a function is called in a role: its result, its arguments and the number of its form
+// How a function is called in a role: its result, its arguments and the number of its form;
+// from its signature, or from names, those that it reads
 // [[Rcpp::export]]
-Rcpp::List function_form(const std::string &role, const std::string &signature)
+Rcpp::List function_form(const std::string &role, const std::string &signature, Rcpp::Nullable<Rcpp::CharacterVector> names = R_NilValue)
 {
-  const ilike::FunctionForm form = ilike::function_form(role, signature);
+  const ilike::FunctionForm form = names.isNull() ? ilike::function_form(role, signature)
+                                                  : ilike::function_form(role, Rcpp::as<std::vector<std::string>>(names.get()));
   return Rcpp::List::create(Rcpp::Named("result") = form.result, Rcpp::Named("arguments") = form.arguments, Rcpp::Named("type") = double(form.type));
 }
 

@@ -1055,6 +1055,15 @@ private:
   // (GB-18) the arguments of the role being written that are not the usual
   // objects (a generator's noise, u), kept as names in the R text
   mutable std::set<std::string> foreign_role_names;
+  // what the R text being written reads: of what its role is given (parameters, data$y,
+  // variable, ...), in the order they are met, and of the file's constants
+  mutable std::vector<std::string> foreign_arguments, foreign_constants;
+  size_t foreign_count = 0;
+  static void note_once(std::vector<std::string> &names, const std::string &name)
+  {
+    if (std::find(names.begin(), names.end(), name) == names.end())
+      names.push_back(name);
+  }
   std::string r_text(const RecipeValue &expression) const
   {
     static const std::set<std::string> special = {"parameters", "data", "proposed_parameters", "proposal_parameters",
@@ -1076,20 +1085,26 @@ private:
       if (!expression["namespace"].as_string().empty())
         return name;
       if (special.count(name) || this->constant_names.count(name) || this->foreign_role_names.count(name))
+      {
+        note_once((special.count(name) || this->foreign_role_names.count(name)) ? this->foreign_arguments : this->foreign_constants, name);
         return name;
-      if (this->data_names.count(name))
-        return "data$" + name;
-      return "parameters$" + name;
+      }
+      const std::string read = (this->data_names.count(name) ? "data$" : "parameters$") + name;
+      note_once(this->foreign_arguments, read);
+      return read;
     }
     if (kind == "member")
     {
-      // parameters$theta, data$y: the objects of the role (the binding reads
-      // these as its arguments); otherwise a member of a value in R, written
-      // [["y"]] so that the binding does not take y for a variable
+      // parameters$theta, data$y: of the objects of the role; otherwise a member of
+      // a value in R, written [["y"]] to tell it from those
       const RecipeValue &target = expression["target"];
       if (kind_of(target) == "name" && target["namespace"].as_string().empty() &&
           special.count(target["name"].as_string()))
-        return this->r_text(target) + "$" + expression["name"].as_string();
+      {
+        const std::string read = target["name"].as_string() + "$" + expression["name"].as_string();
+        note_once(this->foreign_arguments, read);
+        return read;
+      }
       return this->r_text(target) + "[[" + quoted(expression["name"].as_string()) + "]]";
     }
     if (kind == "call")
@@ -1128,7 +1143,9 @@ private:
 
   // a function in another language used in a role: {ilike_foreign: language,
   // expression (R code calling it), role, output (the variable a data
-  // function gives, or "")}; the R binding generates its C++ wrapper
+  // function gives, or ""), number (another for each), arguments (what the
+  // expression reads of what the role is given), constants (and of the file's)}.
+  // The C++ function that stands for it: src/model_source.cpp
   RecipeValue foreign_placeholder(const RecipeValue &expression, const std::string &role, const std::string &output)
   {
     if (role.compare(0, 6, "adapt_") == 0 || role.find("factor_index") != std::string::npos)
@@ -1145,8 +1162,16 @@ private:
     // (GB-22) a noise function's seed (and t)
     if ((role == "generator_noise") || (role == "generator_noise_given_data") || (role == "forecast_noise"))
       this->foreign_role_names = {"seed", "t"};
+    this->foreign_arguments.clear();
+    this->foreign_constants.clear();
     if (kind_of(expression) == "name")
-      text = expression["name"].as_string() + "(" + default_arguments(role) + ")";
+    {
+      const std::string arguments = default_arguments(role);
+      text = expression["name"].as_string() + "(" + arguments + ")";
+      std::istringstream names(arguments);
+      for (std::string name; std::getline(names >> std::ws, name, ','); )
+        this->foreign_arguments.push_back(name);
+    }
     else
       text = this->r_text(expression);
     this->foreign_role_names.clear();
@@ -1156,6 +1181,9 @@ private:
     output_value.push_back(RecipeValue(text), "expression");
     output_value.push_back(RecipeValue(role), "role");
     output_value.push_back(RecipeValue(output), "output");
+    output_value.push_back(RecipeValue(double(++this->foreign_count)), "number");
+    output_value.push_back(RecipeValue(this->foreign_arguments), "arguments");
+    output_value.push_back(RecipeValue(this->foreign_constants), "constants");
     return output_value;
   }
 
@@ -21935,7 +21963,7 @@ private:
     // or Julia: called with seed, a number drawn from the run's stream for
     // each draw, which it seeds its own generator with (so that draws repeat
     // from the run's seed: replays, rows drawn late), and data (and t) as the
-    // C++ form has them. Its C++ wrapper (made by the R binding) has the name
+    // C++ form has them. Its C++ wrapper (src/model_source.cpp) has the name
     // given here, declared now: the generated simulators call it
     const bool foreign_noise = (noise_dimension == 0.0) && this->is_foreign(noise);
     std::string draw;
@@ -21968,7 +21996,7 @@ private:
     if (foreign_generator)
     {
       // (GB-18) a generator in another language: the simulator is the C++
-      // wrapper the R binding makes around it (role generator_simulate: it
+      // wrapper made around it (src/model_source.cpp) (role generator_simulate: it
       // draws u, calls h(parameters, u), and gives x under y and u under
       // ilike_noise); its Jacobian is the user's, as no other is available
       if (autodiff_gradient)

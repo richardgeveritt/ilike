@@ -86,3 +86,57 @@ test_that("calls to R may use names with \".\" and $ after the call; other names
   write_model("y = py::np.ones(3L)")
   expect_error(ilike::compile(f), "\"np.ones\": names cannot contain \".\"")
 })
+
+foreign_model = function(factor, more = character(0), prior = "theta ~ norm(0, 1)", data = "y = [1, 2, 3]")
+{
+  f = tempfile(fileext = ".ilike")
+  writeLines(c("constants { s = 2 }", paste("data {", data, "}"), "model {", paste(" ", prior), paste("  factor l =", factor), "}", more), f)
+  f
+}
+
+test_that("what a function in R is given, and what it may return", {
+  skip_on_cran()
+  value = function(factor, ...) ilike::evaluate_log(ilike::compile(foreign_model(factor, ...)), parameters = list(theta = 0.3)) - dnorm(0.3, log = TRUE)
+  # one variable as a matrix, an object as a list of them, and the two at once
+  checks = c("r {", "look = function(y, data, theta, parameters)", "{",
+             "  stopifnot(identical(dim(y), c(3L, 1L)), is.list(data), identical(data$y, y), identical(parameters$theta, theta), identical(dim(theta), c(1L, 1L)))",
+             "  10", "}", "}")
+  expect_equal(value("r::look(y, data, theta, parameters)", checks), 10)
+  # other arguments: expressions, constants (by value), text with a $, and another function
+  expect_equal(value("r::f(theta*2 + y[1], c(1, s), \"a$b\")", c("r {", "f = function(a, b, text) a + sum(b) + nchar(text)", "}")), 1.6 + 3 + 3)
+  expect_equal(value("r::sum(sapply(y, r::sqrt))"), sum(sqrt(1:3)))
+  # a number in any of these forms
+  for (x in c("3L", "c(a = 3, b = 9)", "matrix(c(3, 9), 1)"))
+    expect_equal(value("r::f(y)", c("r {", paste("f = function(y)", x), "}")), 3)
+  expect_error(value("r::f(y)", c("r {", "f = function(y) numeric(0)", "}")), "returned nothing where a number is needed")
+  expect_error(value("r::f(y)", c("r {", "f = function(y) stop(\"from R\")", "}")), "from R", fixed = TRUE)
+  # what a function in this place is not given
+  expect_error(ilike::compile(foreign_model("r::f(y)", prior = "prior p = r::dnorm(theta, variable, 1)")),
+               "The call dnorm(parameters$theta, variable, 1) (used as evaluate_log_prior): it uses variable, which a function in this place is not given (it is given parameters).", fixed = TRUE)
+  expect_error(ilike::compile(foreign_model("r::f(y)", prior = "prior p = r::f(data)")), "using variables from data not possible in a prior")
+})
+
+test_that("a model with functions in R is compiled once, and recipes do not share each other's calls", {
+  skip_on_cran()
+  cache = withr::local_tempdir()
+  withr::local_envvar(R_USER_CACHE_DIR = cache)
+  models = function() length(unique(basename(list.files(cache, "^model_.*[.]cpp$", recursive = TRUE))))
+  f = foreign_model("r::sum(dnorm(y, theta, s, log = TRUE))")
+  exact = function(s) sum(dnorm(1:3, 0.3, s, log = TRUE)) + dnorm(0.3, log = TRUE)
+  value = function(recipe) ilike::evaluate_log(recipe, parameters = list(theta = 0.3))
+  first = ilike::compile(f)
+  expect_equal(models(), 1)
+  again = ilike::compile(f)
+  expect_equal(models(), 1)
+  # a constant's value is part of the call: another model, and the first keeps its own
+  other = ilike::compile(f, constants = list(s = 5))
+  expect_equal(models(), 2)
+  expect_equal(c(value(first), value(again), value(other), value(first)), c(exact(2), exact(2), exact(5), exact(2)))
+  # a function of the r section is looked up when it is called
+  g = foreign_model("r::weigh(y)", c("r {", "weigh = function(y) sum(y)", "}"))
+  recipe = ilike::compile(g)
+  expect_equal(value(recipe), 6 + dnorm(0.3, log = TRUE))
+  expect_equal(models(), 3)
+  gc()
+  expect_equal(value(recipe), 6 + dnorm(0.3, log = TRUE))
+})

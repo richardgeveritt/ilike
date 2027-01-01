@@ -33,7 +33,7 @@ std::string difference_of_stamps(const ModelStamp &model, const ModelStamp &own)
   return "";
 }
 
-std::unique_ptr<ModelLibrary> register_model(ModelRegister model)
+std::unique_ptr<ModelLibrary> register_model(ModelRegister model, decltype(ModelHost::foreign) foreign, void *context)
 {
   ModelStamp stamp = {0, 0, 0, 0, 0, 0, 0, 0};
   model(&stamp, NULL);
@@ -42,7 +42,7 @@ std::unique_ptr<ModelLibrary> register_model(ModelRegister model)
     ilike::stop("The compiled model does not fit this ilike: it differs in " + difference +
                 ". It was built with other settings or headers: remove it from the cache of compiled models, and compile it again.");
   std::unique_ptr<ModelLibrary> library(new ModelLibrary);
-  ModelTable table = {{message_from_model, NULL, NULL}, library.get(),
+  ModelTable table = {{message_from_model, foreign, context}, library.get(),
                       [](void *into, const char *name, ModelFunction function) { static_cast<ModelLibrary *>(into)->functions.emplace_back(name, function); },
                       {NULL, NULL, NULL, NULL}};
   model(&stamp, &table);

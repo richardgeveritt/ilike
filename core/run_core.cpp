@@ -85,6 +85,23 @@ static const EvaluateLogDistributionPtr log_prior_place = log_prior;
 static const SimulateDistributionPtr simulate_prior_place = simulate_prior;
 static const EvaluateLogLikelihoodPtr log_likelihood_place = log_likelihood;
 
+// a function in another language: the C++ function that stands for it in a model, and how
+// this program, as its front end, calls it
+static double foreign_likelihood(const Parameters &parameters, const Data &data)
+{
+  const ForeignArgument arguments[] = {{"parameters$mu", 'm', &parameters["mu"]}, {"data", 'p', &data}};
+  Parameters results;
+  model_host().foreign(model_host().context, 0, arguments, 2, results);
+  return results[""][0];
+}
+static void call_foreign(void *context, int function, const ForeignArgument *arguments, int number_of_arguments, Parameters &results)
+{
+  const double mu = static_cast<const arma::mat *>(arguments[0].value)->at(0);
+  const arma::mat &y = (*static_cast<const Data *>(arguments[1].value))["y"];
+  *static_cast<std::string *>(context) += std::to_string(function) + ":" + arguments[0].name + "," + arguments[1].name;
+  results[""] = arma::mat(1, 1, arma::fill::value((number_of_arguments == 2) ? mu * arma::accu(y) : 0.0));
+}
+
 // the same functions as a compiled model hands them over, and a model built with other settings
 static void example_model(ModelStamp *stamp, ModelTable *table)
 {
@@ -94,6 +111,8 @@ static void example_model(ModelStamp *stamp, ModelTable *table)
   model_host() = table->host;
   table->add(table->into, "log_likelihood_evaluate_log_likelihood", reinterpret_cast<ModelFunction>(&log_likelihood));
   table->add(table->into, "log_prior_evaluate_log_prior", reinterpret_cast<ModelFunction>(&log_prior));
+  if (table->host.foreign != NULL)
+    table->add(table->into, "ilike_foreign_1", reinterpret_cast<ModelFunction>(&foreign_likelihood));
   table->setters.constants = [](const Parameters &values) { Parameters::run_constants() = values; };
 }
 static void model_of_other_settings(ModelStamp *stamp, ModelTable *table)
@@ -253,6 +272,11 @@ int main(int argc, char **argv)
               (source["text"].as_string().find("Rcpp") == std::string::npos) && (source["types"].size() > 1),
           "the C++ of a model is written whole, with " + std::to_string(source["types"].size()) + " functions handed over and nothing of R");
 
+    const RecipeValue calls = model_source(ilike_language_lower({"model { mu ~ norm(0, 1)\n factor l = py::f(mu, data) }\ndata { y = 1 }\n"}, {"calls.ilike"}, RecipeValue()), RecipeValue::list());
+    check((calls["foreign"].size() == 1) && (calls["foreign"][0]["language"].as_string() == "py") && (calls["foreign"][0]["wanted"].as_string() == "numbers") &&
+              (calls["foreign"][0]["arguments"].as_strings() == std::vector<std::string>({"parameters$mu", "data"})) && (calls["text"].as_string().find("Rcpp") == std::string::npos),
+          "and that of a model with a function in Python, which has nothing of R or Python in it");
+
     // an error with no front end: the engine's own exception, with its message
     std::string message;
     try
@@ -311,6 +335,12 @@ int main(int argc, char **argv)
       check((library->functions.size() == 2) && (library->functions[1].first == "log_prior_evaluate_log_prior") &&
                 (reinterpret_cast<EvaluateLogDistributionPtr>(library->functions[1].second)(at) == log_prior(at)) && (library->setters.file == NULL),
             "a model hands over its functions by name");
+      std::string called;
+      const std::unique_ptr<ModelLibrary> calls_back = register_model(example_model, call_foreign, &called);
+      Data two;
+      two["y"] = arma::mat(2, 1, arma::fill::value(3.0));
+      check((reinterpret_cast<EvaluateLogLikelihoodPtr>(calls_back->functions.at(2).second)(at, two) == 3.0) && (called == "0:parameters$mu,data"),
+            "a function in another language is called back by the model");
       message.clear();
       try
       {

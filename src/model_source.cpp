@@ -360,17 +360,22 @@ std::vector<std::string> names_between_quotes(const std::string &code)
   return names;
 }
 
-void find_functions(const RecipeValue &value, RecipeValue &functions)
+void find_functions(const RecipeValue &value, RecipeValue &functions, RecipeValue &foreign)
 {
   if (!value.is_list())
     return;
+  if (value.contains("ilike_foreign") || value.contains("ilike_finite_difference"))
+  {
+    foreign.push_back(value);
+    return;
+  }
   if ((value.size() == 2) && value.contains("ilike_function") && value.contains("role"))
   {
     functions.push_back(RecipeValue(std::vector<std::string>{value["ilike_function"].as_string(), value["role"].as_string()}));
     return;
   }
   for (size_t i = 0; i < value.size(); ++i)
-    find_functions(value[i], functions);
+    find_functions(value[i], functions, foreign);
 }
 
 // A number as C++ reads it, back to the same double
@@ -391,6 +396,271 @@ void write_constant(std::string &code, const std::string &name, const RecipeValu
   for (arma::uword i = 0; i < matrix.n_elem; ++i)
     code += "  value(" + std::to_string(i) + ") = " + number_text(matrix[i]) + ";\n";
   code += "  return value;\n}\nstatic const arma::mat ilike_constant_" + name + " = ilike_constant_" + name + "_make();\n\n";
+}
+
+// --- functions in other languages -------------------------------------------------
+
+// Roles that only such functions have, or that C++ functions have in another way: a scoring
+// rule's simulator or generator, which has its noise u as an argument; the noise itself, drawn
+// from a seed; and Jacobians.
+struct ForeignRole
+{
+  const char *result;
+  const char *arguments;
+  const char *also_given; // names that the C++ function makes
+  const char *what;       // what gives the data variables, in messages ("" for another result)
+};
+const std::unordered_map<std::string, ForeignRole> &foreign_roles()
+{
+  static const std::unordered_map<std::string, ForeignRole> roles = {
+    {"simulate_given_data", {"Data", "RandomNumberGenerator &rng, const Parameters &parameters, const Data &data", "", "simulator"}},
+    {"forecast_simulate", {"Data", "RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t", "", "forecast"}},
+    {"generator_simulate", {"Data", "RandomNumberGenerator &rng, const Parameters &parameters", "u", "generator"}},
+    {"generator_simulate_given_data", {"Data", "RandomNumberGenerator &rng, const Parameters &parameters, const Data &data", "u", "generator"}},
+    {"forecast_generator_simulate", {"Data", "RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t", "u", "generator"}},
+    {"generator_jacobian", {"arma::mat", "const std::string &variable, const Parameters &parameters, const arma::colvec &u", "", ""}},
+    {"generator_jacobian_given_data", {"arma::mat", "const std::string &variable, const Parameters &parameters, const arma::colvec &u, const Data &data", "", ""}},
+    {"forecast_jacobian", {"arma::mat", "const std::string &variable, const Parameters &parameters, const arma::colvec &u, const Data &data, int t", "", ""}},
+    {"summary_jacobian", {"arma::mat", "const Data &data", "", ""}},
+    {"generator_noise", {"arma::colvec", "RandomNumberGenerator &rng", "seed", ""}},
+    {"generator_noise_given_data", {"arma::colvec", "RandomNumberGenerator &rng, const Data &data", "seed", ""}},
+    {"forecast_noise", {"arma::colvec", "RandomNumberGenerator &rng, const Data &data, int t", "seed", ""}}
+  };
+  return roles;
+}
+
+// an argument's name, the last word of its declaration
+std::string name_of_argument(const std::string &declaration)
+{
+  size_t start = declaration.size();
+  while ((start > 0) && in_name(declaration[start - 1])) --start;
+  return declaration.substr(start);
+}
+
+// written once in a model that has any
+const char *const foreign_helpers =
+  "// --- functions in other languages: what calls back the program that loaded the model\n"
+  "static void ilike_foreign_call(int function, const ilike::ForeignArgument *arguments, int number_of_arguments, Parameters &results)\n"
+  "{\n"
+  "  if (ilike::model_host().foreign == NULL)\n"
+  "    ilike::stop_in_header(\"this model has functions in other languages, which this program cannot call.\");\n"
+  "  ilike::model_host().foreign(ilike::model_host().context, function, arguments, number_of_arguments, results);\n"
+  "}\n"
+  "static const arma::mat &ilike_foreign_value(int function, const ilike::ForeignArgument *arguments, int number_of_arguments, Parameters &results)\n"
+  "{\n"
+  "  ilike_foreign_call(function, arguments, number_of_arguments, results);\n"
+  "  return static_cast<const Parameters &>(results)[\"\"];\n"
+  "}\n"
+  "static double ilike_foreign_number(int function, const ilike::ForeignArgument *arguments, int number_of_arguments)\n"
+  "{\n"
+  "  Parameters results;\n"
+  "  const arma::mat &value = ilike_foreign_value(function, arguments, number_of_arguments, results);\n"
+  "  if (value.n_elem == 0)\n"
+  "    ilike::stop_in_header(\"a function in another language returned nothing where a number is needed.\");\n"
+  "  return value[0];\n"
+  "}\n";
+
+std::string in_quotes(const std::string &text)
+{
+  std::string out = "\"";
+  for (char c : text)
+    out += ((c == '"') || (c == '\\')) ? std::string("\\") + c : std::string(1, c);
+  return out + "\"";
+}
+
+// The C++ functions that stand for the functions in other languages, and how they are handed over
+struct ForeignCode
+{
+  std::string code;
+  std::string handed;
+  RecipeValue functions = RecipeValue::list();
+};
+
+void hand_over(std::string &handed, const std::string &result, const std::string &arguments, const std::string &function, const std::string &name)
+{
+  handed += "  { " + result + " (*ilike_function)(" + arguments + ") = &::" + function + "; ilike_table->add(ilike_table->into, \"" + name +
+            "\", reinterpret_cast<ilike::ModelFunction>(ilike_function)); }\n";
+}
+
+// the name of the C++ function, by which it is also handed over
+std::string foreign_name(const RecipeValue &placeholder)
+{
+  if (placeholder.contains("cpp_name")) // (one that the generated code calls)
+    return placeholder["cpp_name"].as_string();
+  return "ilike_foreign_" + std::to_string(placeholder["number"].as_int());
+}
+
+void write_foreign_function(const RecipeValue &placeholder, ForeignCode &foreign, RecipeValue &types)
+{
+  const std::string name = foreign_name(placeholder);
+  if (types.contains(name))
+    return;
+  const std::string role = placeholder["role"].as_string(), expression = placeholder["expression"].as_string(), output = placeholder["output"].as_string();
+  const std::vector<std::string> reads = placeholder["arguments"].as_strings();
+  auto refuse = [&](const std::string &what) { ilike::stop("The call " + expression + " (used as " + role + "): " + what); };
+
+  // the objects it reads: of parameters$theta, parameters
+  std::vector<std::string> objects;
+  for (const std::string &read : reads)
+    objects.push_back(read.substr(0, read.find('$')));
+  FunctionForm form;
+  std::string made, what;
+  const auto own = foreign_roles().find(role);
+  if (own != foreign_roles().end())
+  {
+    form.result = own->second.result;
+    form.arguments = own->second.arguments;
+    made = own->second.also_given;
+    what = own->second.what;
+  }
+  else
+  {
+    if (!checked_roles().count(role) || (role == "evaluate_gradient_log_transition_model"))
+      refuse("this function must be written in C++ (cpp::f).");
+    try
+    {
+      form = function_form(role, objects);
+    }
+    catch (const std::exception &e)
+    {
+      refuse(e.what());
+    }
+  }
+
+  // what the call passes, each with its kind (ForeignArgument)
+  std::vector<std::string> given;
+  for (const std::string &argument : between_commas(form.arguments))
+    if (name_of_argument(argument) != "rng")
+      given.push_back(name_of_argument(argument));
+  if (!made.empty())
+    given.push_back(made);
+  std::string passed;
+  for (size_t i = 0; i < reads.size(); ++i)
+  {
+    if (std::find(given.begin(), given.end(), objects[i]) == given.end())
+      refuse("it uses " + objects[i] + ", which a function in this place is not given (it is given " + (given.empty() ? "nothing" : listed(given)) + ").");
+    std::string kind = "p", value = "&" + objects[i];
+    if (reads[i] != objects[i])
+    {
+      kind = "m";
+      value = "&" + objects[i] + "[" + in_quotes(reads[i].substr(objects[i].size() + 1)) + "]";
+    }
+    else if (objects[i].compare(0, 8, "variable") == 0) kind = "s";
+    else if (objects[i] == "u") kind = "v";
+    else if ((objects[i] == "t") || (objects[i] == "seed")) kind = "i";
+    passed += std::string(i ? ", " : "") + "{" + in_quotes(reads[i]) + ", '" + kind + "', " + value + "}";
+  }
+
+  const std::string number = std::to_string(foreign.functions.size()), count = std::to_string(reads.size());
+  const std::string call = "(" + number + ", " + (reads.empty() ? "NULL" : "arguments") + ", " + count;
+  std::string body, wanted, result = form.result;
+  if (role == "generator_noise" || role == "generator_noise_given_data" || role == "forecast_noise")
+    body += "  // (from the run's stream, a whole number below 2^31, as R's set.seed and numpy take)\n"
+            "  const int seed = int(rng() % 2147483647ULL);\n";
+  if (made == "u")
+  {
+    // (the noise given: for a simulation made again, for its gradient; or standard normals drawn elsewhere)
+    body += "  arma::colvec u;\n"
+            "  const arma::mat *replayed = parameters.find_vector(\"ilike_given_noise\");\n"
+            "  if (replayed != NULL)\n    u = arma::vectorise(*replayed);\n  else\n  {\n";
+    const double dimension = placeholder["noise_dimension"].as_double();
+    if (dimension > 0.0)
+      body += "    const arma::mat *normals = parameters.find_vector(\"ilike_standard_normals\");\n"
+              "    if (normals != NULL)\n      u = arma::vectorise(*normals);\n    else\n      u = arma::colvec(rnorm(rng, " + std::to_string(size_t(dimension)) +
+              (placeholder.contains("noise_rows") ? "*data[" + in_quotes(placeholder["noise_rows"].as_string()) + "].n_rows" : std::string()) + "));\n";
+    else
+      body += "    u = ::" + placeholder["noise_function"].as_string() + "(rng" +
+              ((role == "forecast_generator_simulate") ? ", data, t" : ((role == "generator_simulate_given_data") ? ", data" : "")) + ");\n";
+    body += "  }\n";
+  }
+  if (!reads.empty())
+    body += "  const ilike::ForeignArgument arguments[] = {" + passed + "};\n";
+
+  std::vector<std::string> names;
+  if (!what.empty())
+  {
+    // the data variables, several separated by ";": one vector for one, or all by name
+    wanted = "variables";
+    for (size_t start = 0; start <= output.size(); )
+    {
+      const size_t end = std::min(output.find(';', start), output.size());
+      names.push_back(output.substr(start, end - start));
+      start = end + 1;
+    }
+    std::string list;
+    for (const std::string &v : names)
+      list += (list.empty() ? "" : ", ") + in_quotes(v);
+    body += "  Parameters results;\n  ilike_foreign_call" + call + ", results);\n  Data output;\n"
+            "  const arma::mat *alone = results.find_vector(\"\");\n"
+            "  for (const char *name : {" + list + "})\n  {\n"
+            "    const arma::mat *values = (alone != NULL) ? alone : results.find_vector(name);\n" +
+            ((names.size() > 1) ? "    if (alone != NULL)\n      ilike::stop_in_header(\"a " + what + " of several data variables returns them by name (a named list, or a dict in Python).\");\n" : std::string()) +
+            "    if (values == NULL)\n      ilike::stop_in_header(\"the " + what + " gave no values for the data variable \" + std::string(name) + \".\");\n"
+            "    output[name] = *values;\n  }\n" + ((made == "u") ? "  output[\"ilike_noise\"] = u;\n" : "") + "  return output;\n";
+  }
+  else if (form.result == "double")
+  {
+    wanted = "numbers";
+    body += "  return ilike_foreign_number" + call + ");\n";
+  }
+  else if (form.result == "arma::mat")
+  {
+    wanted = "matrix";
+    body += "  Parameters results;\n  return ilike_foreign_value" + call + ", results);\n";
+  }
+  else if ((form.result == "NumericVector") || (form.result == "arma::colvec"))
+  {
+    wanted = "numbers";
+    if (form.result == "NumericVector")
+      result = "std::vector<double>";
+    body += "  Parameters results;\n  return " + std::string((form.result == "NumericVector") ? "ilike::as_numbers" : "arma::vectorise") + "(ilike_foreign_value" + call + ", results));\n";
+  }
+  else if (((form.result == "Data") || (form.result == "Parameters")) && output.empty())
+  {
+    wanted = "named";
+    body += "  Parameters results;\n  ilike_foreign_call" + call + ", results);\n  return results;\n";
+  }
+  else if ((form.result == "Data") || (form.result == "Parameters"))
+  {
+    wanted = "matrix";
+    body += "  Parameters results, output;\n  output[" + in_quotes(output) + "] = ilike_foreign_value" + call + ", results);\n  return output;\n";
+  }
+  else
+    refuse("this function must be written in C++ (cpp::f).");
+
+  // (the expression on lines of its own: see model_source.h)
+  const std::string language = placeholder["ilike_foreign"].as_string();
+  std::string comment = "// " + language + ": ";
+  for (char c : expression)
+    comment += (c == '\n') ? std::string("\n//   ") : std::string(1, (c == '\\') ? '/' : c);
+  foreign.code += comment + "\n" + result + " " + name + "(" + form.arguments + ")\n{\n" + body + "}\n";
+  hand_over(foreign.handed, result, form.arguments, name, name);
+  types.push_back(RecipeValue(double(form.type)), name);
+
+  RecipeValue function = RecipeValue::list();
+  function.push_back(RecipeValue(language), "language");
+  function.push_back(RecipeValue(expression), "expression");
+  function.push_back(RecipeValue(reads), "arguments");
+  function.push_back(RecipeValue(wanted), "wanted");
+  function.push_back(RecipeValue(names), "names");
+  foreign.functions.push_back(function);
+}
+
+// the gradient of such a log density by finite differences (gradient = autodiff), which
+// takes the differences of the C++ function that stands for it
+void write_foreign_gradient(const RecipeValue &placeholder, ForeignCode &foreign, RecipeValue &types)
+{
+  const RecipeValue &log = placeholder["log"];
+  write_foreign_function(log, foreign, types);
+  const std::string name = foreign_name(log) + "_gradient";
+  if (types.contains(name))
+    return;
+  const bool prior = placeholder["ilike_finite_difference"].as_string() == "prior";
+  const std::string arguments = std::string("const std::string &variable,const Parameters &parameters") + (prior ? "" : ",const Data &data");
+  foreign.code += "arma::mat " + name + "(" + arguments + ")\n{\n  return ilike_finite_difference_gradient([&](const Parameters &p) { return " + foreign_name(log) +
+                  "(p" + (prior ? "" : ", data") + "); }, variable, parameters);\n}\n";
+  hand_over(foreign.handed, "arma::mat", arguments, name, name);
+  types.push_back(RecipeValue(0.0), name);
 }
 
 // What the model is told before a run
@@ -423,13 +693,15 @@ std::string handed_over_as(const std::string &function, const std::string &role)
   return function + "_" + role;
 }
 
-FunctionForm function_form(const std::string &role, const std::string &signature)
+namespace
+{
+
+FunctionForm form_of(const std::string &role, const ArgumentsNamed &named)
 {
   const auto found = checked_roles().find(role);
   if (found == checked_roles().end())
     ilike::stop("block is of unknown type. Did you specify an ilike function? If so, include \"ilike::\" before the function name.");
   const Role &rule = found->second;
-  const ArgumentsNamed named = arguments_named(signature);
 
   for (const char *c = rule.refused; *c != '\0'; ++c)
   {
@@ -461,6 +733,27 @@ FunctionForm function_form(const std::string &role, const std::string &signature
     if (named.data)
       form.arguments += ",const Data &data";
   }
+  return form;
+}
+
+}
+
+FunctionForm function_form(const std::string &role, const std::vector<std::string> &names)
+{
+  ArgumentsNamed named;
+  for (const std::string &name : names)
+  {
+    named.parameters = named.parameters || (name == "parameters");
+    named.proposed_parameters = named.proposed_parameters || (name == "proposed_parameters");
+    named.proposal_parameters = named.proposal_parameters || (name == "proposal_parameters");
+    named.data = named.data || (name == "data");
+  }
+  return form_of(role, named);
+}
+
+FunctionForm function_form(const std::string &role, const std::string &signature)
+{
+  const FunctionForm form = form_of(role, arguments_named(signature));
 
   // (otherwise the generated code would fail to compile, with a message of the compiler's)
   std::vector<std::string> given;
@@ -478,17 +771,30 @@ FunctionForm function_form(const std::string &role, const std::string &signature
 
 void add_functions_used(RecipeValue &lowered)
 {
-  RecipeValue functions = RecipeValue::list();
-  find_functions(lowered["recipe"], functions);
+  RecipeValue functions = RecipeValue::list(), foreign = RecipeValue::list();
+  find_functions(lowered["recipe"], functions, foreign);
   if (lowered.contains("algorithms"))
-    find_functions(lowered["algorithms"], functions);
+    find_functions(lowered["algorithms"], functions, foreign);
   lowered.set("functions", functions);
+  lowered.set("foreign", foreign);
   lowered.set("mentioned", RecipeValue(names_between_quotes(lowered["user_code"].as_string())));
 }
 
 RecipeValue model_source(const RecipeValue &lowered, const RecipeValue &constants)
 {
   const std::string user_code = lowered["user_code"].as_string(), generated_code = lowered["generated_code"].as_string();
+
+  RecipeValue types = RecipeValue::list();
+  ForeignCode foreign;
+  if (lowered.contains("foreign") && (lowered["foreign"].size() > 0))
+  {
+    foreign.code = foreign_helpers;
+    for (size_t i = 0; i < lowered["foreign"].size(); ++i)
+      if (lowered["foreign"][i].contains("ilike_finite_difference"))
+        write_foreign_gradient(lowered["foreign"][i], foreign, types);
+      else
+        write_foreign_function(lowered["foreign"][i], foreign, types);
+  }
 
   // the constants used in model statements, which are known when compiling
   std::string constant_code;
@@ -508,7 +814,6 @@ RecipeValue model_source(const RecipeValue &lowered, const RecipeValue &constant
   const std::string all_code = user_code + "\n" + generated_code;
   std::string adapters, handed;
   std::set<std::string> adapted;
-  RecipeValue types = RecipeValue::list();
   const RecipeValue &functions = lowered["functions"];
   for (size_t i = 0; i < functions.size(); ++i)
   {
@@ -549,8 +854,7 @@ RecipeValue model_source(const RecipeValue &lowered, const RecipeValue &constant
         adapters += "static std::vector<double> " + handed_function + "() { return ilike::as_numbers(::" + function + "()); }\n";
       form.result = "std::vector<double>";
     }
-    handed += "  { " + form.result + " (*ilike_function)(" + form.arguments + ") = &::" + handed_function + "; ilike_table->add(ilike_table->into, \"" + name +
-              "\", reinterpret_cast<ilike::ModelFunction>(ilike_function)); }\n";
+    hand_over(handed, form.result, form.arguments, handed_function, name);
   }
 
   // The constants that the author's C++ reads, as parameters["name"]: any mention of a name
@@ -566,13 +870,13 @@ RecipeValue model_source(const RecipeValue &lowered, const RecipeValue &constant
   std::string text = "#include <ilike.h>\n";
   for (const std::string &header : lowered["headers"].as_strings())
     text += "#include <" + header + ">\n";
-  text += "using namespace ilike;\n\n" + user_code + "\n\n" + constant_code + generated_code + "\n\n" + adapters +
+  text += "using namespace ilike;\n\n" + user_code + "\n\n" + constant_code + generated_code + "\n\n" + foreign.code + adapters +
           "// (what ilike looks up when it has loaded the model)\n"
           "extern \"C\" void ilike_model_register(ilike::ModelStamp *ilike_stamp, ilike::ModelTable *ilike_table)\n"
           "{\n"
           "  *ilike_stamp = ilike::model_stamp();\n"
           "  if (ilike_table == NULL) return;\n"
-          "  ilike::model_host() = ilike_table->host;\n" + handed;
+          "  ilike::model_host() = ilike_table->host;\n" + handed + foreign.handed;
   if (!told.empty()) text += constants_setter;
   if (lowered["names_its_file"].as_bool()) text += file_setter;
   if (lowered["solves_odes"].as_bool()) text += ode_setters;
@@ -582,6 +886,7 @@ RecipeValue model_source(const RecipeValue &lowered, const RecipeValue &constant
   source.push_back(text, "text");
   source.push_back(types, "types");
   source.push_back(RecipeValue(told), "constants");
+  source.push_back(foreign.functions, "foreign");
   return source;
 }
 
