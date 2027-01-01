@@ -666,16 +666,11 @@ void check_section_keys(const RecipeValue &model, const std::string &who)
     {"unadjusted_proposal", "move"}, {"smc_kernel", "kernel"}, {"ode_solver", "solver"}, {"dc_tree", "tree"},
     {"enk_likelihood_index", "likelihood"}};
   auto word = [&](const std::string &key) { auto found = words.find(key); return (found == words.end()) ? key : found->second; };
-  // (what the front end's own code read: it puts the names in the recipe that it gives the engine)
-  std::vector<std::string> in_r;
-  if (model.contains("ilike_read_by_front_end"))
-    in_r = model["ilike_read_by_front_end"].as_strings();
-  auto read_in_r = [&](const std::string &key) { return std::find(in_r.begin(), in_r.end(), key) != in_r.end(); };
   std::set<std::string> unread;
   if (!model["ilike_section_keys"].is_null())
     for (const std::string &key : model["ilike_section_keys"].as_strings())
     {
-      if (notes.count(key) || (key.rfind("ilike_", 0) == 0) || model.was_looked_up(key) || read_in_r(key))
+      if (notes.count(key) || (key.rfind("ilike_", 0) == 0) || model.was_looked_up(key))
         continue;
       // (an entry with nothing in it, such as the order of no moves, is not a line)
       if (!model.contains(key) || model[key].is_null() || (model[key].is_vector() && (model[key].size() == 0)))
@@ -694,11 +689,11 @@ void check_section_keys(const RecipeValue &model, const std::string &who)
           read.insert(key);
     // (a sequence line is kept twice, for SMC and for ensemble Kalman inversion: one reader is enough)
     // (a chain holds an annealing at one power: the compiler writes that as an entry of its own, which MCMC reads)
-    const bool sequence_read = read.count("smc_sequence") || read.count("enk_sequence") || read_in_r("smc_sequence") || read_in_r("enk_sequence") ||
+    const bool sequence_read = read.count("smc_sequence") || read.count("enk_sequence") ||
                                model.was_looked_up("ilike_held_annealing");
     for (const std::string &key : set)
     {
-      if (read.count(key) || read_in_r(key) || notes.count(key))
+      if (read.count(key) || notes.count(key))
         continue;
       if (((key == "smc_sequence") || (key == "enk_sequence")) && (sequence_read || unread.count("smc_sequence")))
         continue;

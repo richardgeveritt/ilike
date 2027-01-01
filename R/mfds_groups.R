@@ -4,16 +4,6 @@
 # points for each; stage 2 is MCMC() on the hyperparameters, with the file's
 # moves, on a density made from those points.
 
-# whether a recipe is a hierarchical model for MFDS: Gaussian data with known
-# noise, and a prior that is not one Gaussian because its arguments read
-# parameters
-mfds_is_hierarchical = function(recipe)
-{
-  # ([[ ]]: $mfds would also find mfds_transform)
-  !is.null(recipe[["mfds"]]) && !is.null(recipe[["mfds"]]$prior_reason) && grepl("depends on", recipe[["mfds"]]$prior_reason, fixed = TRUE) &&
-    is.null(recipe[["mfds"]]$simulate_reason)
-}
-
 # the settings of an MFDS section that are not MCMC's
 mfds_own_settings = c("ensemble_members", "number_of_ensemble_members", "iterations", "number_of_iterations", "delta_t", "iterations_to_store", "noise",
                       "tolerance", "correct", "draws", "df", "prior_weight", "working_prior", "number_of_chains", "seed", "grain_size", "parallel")
@@ -34,28 +24,15 @@ mfds_second_stage = function(original, algorithm)
   original
 }
 
-mfds_hierarchical = function(original, algorithm, recipe, constants, results_name, results_path, number_of_ensemble_members, number_of_iterations,
-                             delta_t, tolerance, tolerance_given, noise, draws, df, prior_weight, working_prior, number_of_chains, initial_values, parallel, seed)
+# run: what prepare_run() gave, whose run is stage 1; original: the recipe as compiled
+mfds_hierarchical = function(run, original, algorithm, folder, initial_values)
 {
-  if (identical(noise, "estimated"))
-    stop("MFDS: noise = estimated is not available for a hierarchical model, whose groups are fitted with the known noise.", call. = FALSE)
-  if (is.null(recipe[["mfds"]]$mean))
-    stop("MFDS: a hierarchical model needs Gaussian data with a covariance that depends on no parameter, or on hyperparameters only, but ", recipe[["mfds"]]$noise_reason, ".", call. = FALSE)
-  if (any(vapply(recipe$method, function(m) !is.null(m$enk_shifter) && !grepl("adjustment", paste(unlist(m$enk_shifter$type), collapse = "")), TRUE)))
-    stop("MFDS: the groups of a hierarchical model are moved by the adjustment update: remove the shifter, or use adjustment().", call. = FALSE)
-  if (length(recipe$order_of_mcmc) == 0)
-    stop("MFDS: ", sub(" (a prior with parameters in its arguments is not Gaussian)", "", recipe[["mfds"]]$prior_reason, fixed = TRUE), ", so this is a hierarchical model, whose ",
-         "hyperparameters are sampled by MCMC after the ensemble: give the algorithm section a move for them, e.g. ",
-         "move m = metropolis(mvnorm_rw([mu, tau], [[0.5, 0], [0, 0.5]]), adapt = scaled_am()), and termination = iterations(10000).", call. = FALSE)
-  if (!is.list(working_prior) || (length(working_prior) > 0 && is.null(names(working_prior))))
-    stop("MFDS: working_prior is a named list, e.g. list(theta = c(0, 5)): each parameter's mean and sd (on the log scale for a positive parameter).", call. = FALSE)
-  if (!is.numeric(number_of_chains) || length(number_of_chains) != 1 || number_of_chains < 1 || number_of_chains != round(number_of_chains))
-    stop("MFDS: number_of_chains must be a positive whole number.", call. = FALSE)
-
-  make_results_directory(results_name, results_path)
-  folder = file.path(results_path, results_name)
-  fit = do_mfds_groups(recipe, constants, number_of_ensemble_members, number_of_iterations, delta_t, tolerance, draws, df, prior_weight, working_prior,
-                       if (is.null(initial_values)) list() else initial_values[[1]], seed)
+  draws = run$front_end_part$draws
+  seed = run$front_end_part$seed
+  tolerance = run$front_end_part$tolerance
+  constants = run$constants
+  # (the folder is kept while the run is held: nothing is in it yet)
+  fit = run_prepared(run$run, last = FALSE)
   phi = fit$hyperparameters
   sizes = table(fit$group_sizes)
   message("MFDS: a hierarchical model: ", fit$groups, " group", if (fit$groups > 1) "s", " of ", paste(names(sizes), collapse = " or "), " parameter value",
@@ -80,11 +57,11 @@ mfds_hierarchical = function(original, algorithm, recipe, constants, results_nam
     if (length(fit$improper) > 0)
       stop("MFDS: the prior of ", fit$improper[1], " cannot be simulated (it is improper), so the chains need starting values: ",
            "initial_values = list(list(", paste(phi, "= ...", collapse = ", "), ")).", call. = FALSE)
-    initial_values = do_mfds_groups_start(recipe, constants, number_of_chains, seed + 1)
+    initial_values = fit$starts
   }
   initial_values = lapply(initial_values, function(v) v[phi])
   MCMC(second, algorithm = name, results_name = "hyperparameters", results_path = folder, initial_values = initial_values, constants = constants,
-       parallel = parallel, seed = seed + 2, progress = FALSE)
+       parallel = run$front_end_part$parallel, seed = seed + 2, progress = FALSE)
   chain = load_mcmc_output(file.path(folder, "hyperparameters"))
   chain = chain[as.character(chain$ParameterName) %in% phi, , drop = FALSE]
   key = paste(chain$Chain, chain$Iteration)

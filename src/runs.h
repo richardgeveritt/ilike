@@ -33,10 +33,14 @@ struct FrontEnd
   std::function<StartingValues(double seed)> starting_values;
   // The folder for the results exists: may it be deleted? (Left empty: the run stops.)
   std::function<bool(const std::string &folder)> may_replace;
-  // Values of variables: those at which a model is evaluated, and those held in a run
+  // Values of variables: those at which a model is evaluated (or a search starts), and those
+  // held in a run
   std::function<Parameters()> parameters, held_values;
   // The points from which a continued run starts, one for each particle
   std::function<std::vector<Parameters>()> continue_particles;
+  // Room for an ensemble smoother's members, in the front end's own memory (left empty: they
+  // are only written to the folder)
+  ArrayMaker smoothed_members;
 };
 
 // What the user is told while a run is prepared, in this order, also when it is refused.
@@ -56,6 +60,12 @@ struct RunRequest
   RecipeValue defaults; // the front end's own, for options whose default is not the core's
   size_t number_of_threads = 1;
   bool can_compile_again = true;
+  // The run is only described: no folder is made for it, and what it still lacks (starting
+  // values, moves for a second stage) does not stop it
+  bool to_describe = false;
+  // The section is another method's, which runs this one and has checked its settings: those
+  // that no entry point has are left without a message
+  bool settings_checked = false;
 };
 
 // The folder made for the results of a run. If nothing is in it when this is destroyed,
@@ -85,9 +95,9 @@ struct PreparedRun
   // methods read from the section ("termination", "weights")
   RecipeValue options;
   std::unique_ptr<ResultsFolder> folder;
-  // For a method that makes several runs, each with run(changes): what it needs of the options
-  // and of the recipe (null: one run is all there is to do)
-  RecipeValue several_runs;
+  // For a method of which the front end does a part, such as one that makes several runs: what
+  // that part needs of the options and of the recipe (null: one run is all there is to do)
+  RecipeValue front_end_part;
   // The sequence of an SMC sampler, if it is parameter(..., factors = [...]): whether these are
   // all the factors that change along it is checked by the front end (null: nothing to check)
   RecipeValue sequence_to_check;
@@ -99,9 +109,13 @@ struct PreparedRun
   std::unique_ptr<AdaptationRecord> adaptation_record;
 
   // Runs it. The result is a named list whose first entry is "value" (null: the entry point has
-  // no value, only its folder). changes: a list of what is to be different this time (null: nothing),
-  // for the SMC samplers with MCMC moves: "recipe" (entries to set), "sequence", "target",
-  // "smc_termination", "prefix" (of the results' files) and "add_to_seed".
+  // no value, only its folder); or, for Laplace and the first stage of MFDS for a hierarchical
+  // model, a named list of all that was found. changes: a list of what is to be different this
+  // time (null: nothing):
+  //   SMC samplers with MCMC moves: "recipe" (entries to set), "sequence", "target",
+  //     "smc_termination", "prefix" (of the results' files) and "add_to_seed";
+  //   unbiased_MCMC: "pairs", "cap", "prefix" and "add_to_seed";
+  //   Laplace: "initial_values".
   RecipeValue run(const RecipeValue &changes = RecipeValue()) { return this->runner(changes); }
   std::function<RecipeValue(const RecipeValue &)> runner;
 };

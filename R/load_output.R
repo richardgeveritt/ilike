@@ -918,27 +918,6 @@ padded_output_file <- function(results_directory)
   ""
 }
 
-# (IF4, C421) MCMC(…, store), IS(…, store), SMC_with_MCMC(…, store): the
-# variables written. A variable padded to an indicator's largest value (C314)
-# needs the indicator stored too, so that the loader can mark the entries
-# beyond it as missing.
-set_stored_variables <- function(recipe, store)
-{
-  if (is.null(store))
-    return(recipe)
-  if (is.list(store))
-    store = unlist(store)
-  if (!is.character(store) || length(store) == 0 || any(is.na(store)) || any(store == ""))
-    stop("store is a vector of the names of variables to write (store = c(\"theta\", \"beta\")).", call. = FALSE)
-  for (j in seq_along(recipe$padded_variables))
-    if ((recipe$padded_variables[j] %in% store) && !(recipe$padded_indicators[j] %in% store))
-      stop(paste("store: ", recipe$padded_variables[j], " is stored padded to the largest value of ", recipe$padded_indicators[j],
-                 ", so ", recipe$padded_indicators[j], " must be stored too (the entries beyond its value are marked missing ",
-                 "when loading).", sep = ""), call. = FALSE)
-  recipe$store_variables = unique(store)
-  recipe
-}
-
 # (IF3, C420) MCMC's burn-in and thinning, recorded in the output file for
 # load_mcmc_output (absent in older results: 0 and 1)
 write_mcmc_settings <- function(results_directory, burn_in, thin)

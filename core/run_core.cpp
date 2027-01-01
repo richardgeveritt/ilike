@@ -296,6 +296,31 @@ int main(int argc, char **argv)
       check(run->run()["value"].as_double() == first, "a prepared run can be run again");
       said.clear();
     }
+    // pairs of coupled chains: a termination is refused (each pair runs until its chains meet), and a run
+    // is repeated for other pairs, as the rounds of a budget do
+    {
+      RunRequest request = request_for("unbiased_MCMC", named("pairs", 3.0), named("seed", 1.0));
+      message.clear();
+      try
+      {
+        prepare_run(request, FrontEnd(), said);
+      }
+      catch (const Error &error)
+      {
+        message = error.what();
+      }
+      check(message.find("unbiased_MCMC: the algorithm has a termination") == 0, "pairs of chains refuse a termination");
+      RecipeValue sections = request.recipe["algorithms"], section = sections["a"];
+      section.erase("method");
+      sections.set("a", section);
+      request.recipe.set("algorithms", sections);
+      const auto run = prepare_run(request, FrontEnd(), said);
+      const std::vector<int> times = run->run()["value"].as_ints(), fewer = run->run(named("pairs", 2))["value"].as_ints();
+      request.options.set("pairs", 2.0);
+      check((times.size() == 3) && (fewer == prepare_run(request, FrontEnd(), said)->run()["value"].as_ints()),
+            "three pairs of chains meet, and the same run for two is that prepared for two");
+      said.clear();
+    }
     RecipeValue in_folder = named("seed", 1.0);
     in_folder.push_back("prepared", "results_name");
     in_folder.push_back(folder.string(), "results_path");

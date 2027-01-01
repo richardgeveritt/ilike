@@ -355,6 +355,10 @@ static bool sets(const std::string &setting, const EntryOption &option)
     return false;
   if (setting == option.name)
     return true;
+  // (the other names are the end of this one: most settings are seen at once not to be one of them)
+  if ((setting.size() >= option.name.size()) ||
+      (option.name.compare(option.name.size() - setting.size(), std::string::npos, setting) != 0))
+    return false;
   const std::vector<std::string> names = setting_aliases(option.name);
   return std::find(names.begin(), names.end(), setting) != names.end();
 }

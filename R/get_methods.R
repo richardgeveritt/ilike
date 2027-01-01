@@ -48,8 +48,6 @@ method_parse <- function(input,
 get_method = function(model,method_name)
 {
   output_method = NULL
-  # (noted for check_section_methods: the algorithm that runs asked for this entry)
-  .ilike_env$methods_read = union(.ilike_env$methods_read, method_name)
 
   if ("method" %in% names(model))
   {
@@ -109,7 +107,6 @@ get_smc_sequences = function(model,model_parameters,method_name="smc_sequence")
   {
     if (!(method_name %in% names(method)))
       next
-    .ilike_env$methods_read = union(.ilike_env$methods_read, method_name) # (for check_section_keys)
     block = method[[method_name]]
     if (!all(c("type","variables","parameters") %in% names(block)))
       next
@@ -162,53 +159,11 @@ get_smc_sequences = function(model,model_parameters,method_name="smc_sequence")
   list(sequences = sequences)
 }
 
-# With no sequence given: anneal from the prior (power 0) to the posterior
-# (power 1) in one step. The power is a variable called power, set in every
-# particle, so a model with a variable of that name has to give it another
-# (C5190: its variable was held at the power, and the evidence was wrong).
-default_annealing_sequence = function(recipe)
-{
-  if (isTRUE(recipe$power_is_a_variable))
-    stop("The algorithm section has no sequence, so the likelihood's power is called power, which is also a variable of this model. ",
-         "Give the power another name in the section, for example sequence = annealing(beta, [0, 1]).", call. = FALSE)
-  list(sequences = list(list(builtin = "annealing", arguments = list("power", c(0,1)))))
-}
-
 # The EnK sequences (/***enk_sequence,ilike::annealing(power,c(0,0.5,1))***/),
 # read as the SMC sequences; the C++ registry allows only ilike::annealing.
 get_enk_sequences = function(model,model_parameters)
 {
   get_smc_sequences(model,model_parameters,"enk_sequence")
-}
-
-# (C5210) smc_adapt = ... on the moves of a section run by MCMC(): ignored, with
-# a message, since the same section may be run by SMC. (The settings of choose()
-# are inside its proposal, and choose is refused in MCMC.) The engine does not
-# use it either; taken out here so that write_algorithm() describes the run
-ignore_smc_adapt = function(recipe, who)
-{
-  ignored = FALSE
-  for (kind in move_kinds)
-    for (i in seq_along(recipe[[kind]]))
-    {
-      entry = recipe[[kind]][[i]]
-      if (!is.list(entry))
-        next
-      if (!is.null(entry$smc_adaptor))
-      {
-        recipe[[kind]][[i]]$smc_adaptor = NULL
-        ignored = TRUE
-      }
-      if (is.list(entry$m_elements) && !is.null(entry$m_elements$smc_adapt))
-      {
-        recipe[[kind]][[i]]$m_elements$smc_adapt = NULL
-        ignored = TRUE
-      }
-    }
-  if (ignored)
-    message(who, ": smc_adapt = ... is ignored: it learns from the particles of SMC, and a few chains' starting points are not enough. The moves keep ",
-            "the settings written in the file", if (who == "MCMC") ". To tune a move as its chain runs, use adapt = ..., such as adapt = scaled_am()." else ".")
-  recipe
 }
 
 # TRUE if the recipe, or a recipe nested in it (an algorithmic likelihood's
@@ -222,26 +177,6 @@ recipe_uses_r_functions = function(recipe, note = "uses_r_functions")
     return(TRUE)
   any(vapply(recipe, recipe_uses_r_functions, logical(1), note = note))
 }
-
-# For parallel = TRUE in IS, SMC_with_MCMC and MCMC (dev/plan.md 2.6a, G4):
-# refuse models that call R (R is single-threaded), and pass on the number of
-# threads RcppParallel is set to use (RcppParallel::setThreadOptions).
-prepare_parallel = function(recipe, parallel)
-{
-  # a new run: its start-of-run notes are printed once each (dev/plan.md 3.11)
-  reset_informs()
-  # the number of threads is passed even when parallel = FALSE: an inner
-  # particle filter may be asked to run in parallel (ilike::pf(..., TRUE))
-  recipe$number_of_threads = number_of_threads()
-  if (isTRUE(parallel) && recipe_uses_r_functions(recipe))
-    stop("parallel = TRUE needs a model written in C++ (or with ilike:: built-in functions): this model has functions written in R, Python or Julia, or R expressions, which cannot be called from parallel threads.")
-  if (isTRUE(parallel) && isTRUE(recipe[["cpp_draws_in_r"]]))
-    warning("parallel = TRUE: this model's C++ draws from R's random number generator (such as R::rnorm, or arma::randn), which is not safe ",
-            "to use from several threads, and the results may differ between runs with the same seed. Draw from the generator that ilike ",
-            "gives the function instead, as in rnorm(rng, 0.0, 1.0).", call. = FALSE)
-  recipe
-}
-
 
 # Something the user gave that nothing reads: stops with the message. As the
 # engine's setting_not_read(): the environment variable ILIKE_UNREAD_SETTINGS
@@ -258,9 +193,3 @@ setting_not_read = function(message)
     return(cat(message, "\n", sep = "", file = substring(mode, 8), append = TRUE))
   stop(message, call. = FALSE)
 }
-
-# What the R side of the algorithm functions read of the chosen section (the
-# engine notes its own lookups): asked for by the engine's check_section_keys.
-section_entries_read_in_r = function() as.character(.ilike_env$methods_read)
-# (an entry of the recipe that an R function reads itself, such as the tree of divide-and-conquer SMC)
-note_section_entry_read = function(key) .ilike_env$methods_read = union(.ilike_env$methods_read, key)

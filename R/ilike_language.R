@@ -414,8 +414,8 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
                                     active_subspace_given = TRUE)
     recipe$active_subspace = estimate[c("values", "vectors", "k", "A", "B", "C")]
   }
-  # whether a run draws in R, there or in a file imported (seed_run); its C++ alone is
-  # noted apart, for prepare_parallel()
+  # whether a run draws in R, there or in a file imported (draws_in_r()); its C++ alone is
+  # noted apart, for parallel = TRUE (prepare_threads() in src/runs.cpp)
   # (the notes of imported files are inside the recipe: looked for only if there are any)
   imports = any(grepl("import", texts, fixed = TRUE))
   recipe$cpp_draws_in_r = cpp_draws_in_r(lowered$user_code) || (imports && recipe_uses_r_functions(recipe, "cpp_draws_in_r"))
@@ -643,16 +643,9 @@ prepare_recipe <- function(recipe, algorithm, given_values, transform_allowed = 
   prepared = compiled_as_needed(recipe, given_values, function(recipe, constants, can_compile_again)
     prepare_recipe_in_core(recipe, algorithm, constants, transform_allowed, enk_likelihood_allowed, imports_complete, sets_constants, can_compile_again))
 
-  # what is kept in R: the entries of the section that R's code reads, for the check that
-  # every line of it is read (section_entries_read_in_r), and the models' compiled setters
-  if (prepared$has_section)
-    .ilike_env$methods_read = character(0)
-  if (sets_constants)
-  {
-    if (imports_complete)
-      set_model_state(prepared)
-    note_section_entry_read("ode_solver")
-  }
+  # what is kept in R: the models' compiled setters
+  if (sets_constants && imports_complete)
+    set_model_state(prepared)
   prepared[c("recipe", "constants", "settings")]
 }
 
@@ -754,16 +747,6 @@ refuse_old_parameter_lists <- function(given)
        "which gives every value: the constants of the file, and the values its C++ functions read as parameters[\"name\"] or ",
        "proposal_parameters[\"name\"].", if ("fixed_parameter_list" %in% old)
          " A variable of the model with a distribution is held at a value by giving it in the data section.", call. = FALSE)
-}
-
-# (IF1 (d)) initial values against the declarations of the parameters section
-# (kind, sizes, range), the sizes named by constants taken from the run's
-# constants. Variables not declared, or not given, are not checked.
-check_initial_values <- function(initial_values, declarations, constants)
-{
-  if (length(declarations) > 0)
-    from_core(check_initial_values_in_core(initial_values, declarations, constants))
-  invisible(NULL)
 }
 
 is_module_placeholder <- function(x)

@@ -149,3 +149,99 @@ test_that("SMC() finds the sampler that runs a section, and the samplers check t
   expect_identical(quiet(algorithm = "moves", smc_iterations_to_store = Inf), quiet(algorithm = "moves"))
   expect_error(ilike::SMC(r, algorithm = "moves", number_of_particles = "a"), "SMC_with_MCMC: number_of_particles is one number.", fixed = TRUE)
 })
+
+test_that("the filters and the ensemble methods check their options", {
+  r = ilike::compile(system.file("extdata", "lang_ssm_one_line.ilike", package = "ilike"))
+  quiet = function(f, ...) suppressMessages(f(r, ...))
+  # nothing given for an option is its default, and any large number of steps in memory is all of them (it ended R)
+  expect_identical(quiet(ilike::KF, steady_state = NULL, kf_iterations_to_store = Inf), quiet(ilike::KF))
+  expect_identical(quiet(ilike::PF, number_of_particles = 20, seed = 1, scramble = NULL, smc_iterations_to_store = 1e9), quiet(ilike::PF, number_of_particles = 20, seed = 1))
+  expect_identical(quiet(ilike::EnKF, number_of_ensemble_members = 20, seed = 1, enkf_iterations_to_store = Inf), quiet(ilike::EnKF, number_of_ensemble_members = 20, seed = 1))
+  expect_error(quiet(ilike::KF, kf_iterations_to_store = 0), "KF: kf_iterations_to_store is at least 1.", fixed = TRUE)
+  expect_error(quiet(ilike::PF), "PF: number_of_particles is needed: give it in the call, or particles = ... in the algorithm section.", fixed = TRUE)
+  expect_error(quiet(ilike::PF, number_of_particles = Inf), "PF: number_of_particles is one number.", fixed = TRUE)
+  expect_error(quiet(ilike::EnKF, number_of_ensemble_members = 20, smoother = 1), "EnKF: smoother is TRUE or FALSE.", fixed = TRUE)
+  expect_error(quiet(ilike::EnKF, number_of_ensemble_members = 20, lag = 0.5), "EnKF: lag is a whole number", fixed = TRUE)
+  # the smoothed members are given back, and only when they are asked for
+  smoothed = quiet(ilike::EnKF, number_of_ensemble_members = 20, seed = 1, smoother = TRUE)
+  expect_true(20L %in% dim(attr(smoothed, "smoothed")))
+  expect_null(attributes(quiet(ilike::EnKF, number_of_ensemble_members = 20, seed = 1)))
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  writeLines(c("data { y = 1 }", "model {", "  theta ~ norm(0, 1)", "  y ~ norm(theta, 1)", "}"), f)
+  r = ilike::compile(f)
+  for (g in list(ilike::PF, ilike::EnKF))
+    expect_error(suppressMessages(g(r, 20)), "No ssm provided|is needed", label = "a model without states")
+  expect_error(ilike::KF(r), "No ssm provided: Kalman filter failed.", fixed = TRUE)
+})
+
+test_that("unbiased_MCMC and Laplace: the section's settings, starting values and seeds", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  writeLines(c("data { y = [0.3, 1.1, -0.4, 2.0] }", "model {", "  theta ~ norm(0, 3)", "  tau ~ exp(1)", "  for (i in 1:4) y[i] ~ norm(theta, tau)", "}",
+               "algorithm pairs {", "  move m = metropolis(mvnorm_rw([theta, tau], diag(2)))", "  estimator = unbiased(burn_in = 1, length = 3)", "  length = 5", "  pairs = 2", "}",
+               "algorithm climbs {", "  move m = newton([theta, tau], hessian = model, transform = [log(tau)])", "  termination = iterations(20)", "  draws = 50", "}"), f)
+  r = ilike::compile(f)
+  pairs = function(...) ilike::unbiased_MCMC(r, algorithm = "pairs", seed = 1, ...)
+  # the section's own line comes before the same argument of its estimator, and the call before both
+  a = pairs()
+  expect_identical(c(nrow(a), attr(a, "burn_in"), attr(a, "length")), c(2L, 1L, 5L))
+  expect_identical(attr(pairs(length = 7), "length"), 7L)
+  expect_identical(attr(pairs(length = NULL), "length"), 1L) # (without it, burn_in)
+  expect_error(pairs(workers = 2, budget = 40, pairs = 3), "give pairs, or budget and workers, not both", fixed = TRUE)
+  expect_error(pairs(pairs = 1.5), "unbiased_MCMC: pairs is a whole number, 1 or more.", fixed = TRUE)
+  # with a budget, the first round is the run without one
+  b = pairs(workers = 2, budget = 40)
+  expect_identical(b$MeetingTime[1:2], a$MeetingTime)
+  # one starting value is every chain's; the X chains' and the Y chains' have to be the same set
+  one = list(theta = 0, tau = 1)
+  two = list(theta = 1, tau = 2)
+  expect_identical(pairs(initial_values = list(one)), pairs(initial_values = rep(list(one), 4)))
+  expect_identical(nrow(pairs(initial_values = list(one, two, two, one))), 2L)
+  expect_error(pairs(initial_values = list(one, two, one, two)), "must start from the same values", fixed = TRUE)
+  expect_error(pairs(initial_values = list(one, two)), "one per chain (two per pair)", fixed = TRUE)
+
+  # Laplace started by the section's optimiser, or from values given, finds the same mode
+  climbed = suppressMessages(ilike::Laplace(r, algorithm = "climbs"))
+  given = ilike::Laplace(r, algorithm = "pairs", initial_values = one, draws = 50)
+  expect_equal(climbed$mode, given$mode, tolerance = 1e-6)
+  expect_identical(c(given$variables, given$scale), c("theta", "tau", "auto"))
+  expect_error(ilike::Laplace(r, algorithm = "pairs"), "Laplace: give initial_values", fixed = TRUE)
+  expect_error(ilike::Laplace(r, algorithm = "pairs", initial_values = list(theta = 1)), "Laplace: initial_values has no value for tau.", fixed = TRUE)
+  # a method of several runs that stops before it has written anything leaves no folder behind
+  path = tempfile("runs_")
+  dir.create(path)
+  on.exit(unlink(path, recursive = TRUE), add = TRUE)
+  writeLines(c("data { y = [2.1, 0.3, 1.9] }", "model {", "  mu ~ flat()", "  tau ~ lnorm(0, 1)", "  for (k in 1:3) theta[k] ~ norm(mu, tau)", "  for (k in 1:3) y[k] ~ norm(theta[k], 1)", "}",
+               "algorithm a {", "  move m = metropolis(norm_rw(mu, 1))", "  termination = iterations(10)", "  ensemble_members = 10", "  iterations = 3", "}"), f)
+  expect_error(suppressMessages(ilike::MFDS(f, results_name = "o", results_path = path, seed = 1)), "initial_values has to give a value")
+  expect_identical(list.files(path), character(0))
+  # without a seed it is always the same one; seed = NULL asks for a new one
+  first = function(...) ilike::Laplace(r, algorithm = "pairs", initial_values = one, draws = 50, correct = TRUE, ...)$importance_log_evidence
+  expect_identical(first(), first(seed = 1))
+  expect_false(identical(first(seed = NULL), first(seed = NULL)))
+})
+
+test_that("Laplace on a file without an algorithm section reads the file's constants, not another run's", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  writeLines(c("constants { real s = 2 }", "data { y = 1 }", "model {", "  theta ~ norm(0, 1)", "  factor f = density(log = cpp::ll)", "}", "cpp {",
+               "double ll(const Parameters &parameters, const Data &data) { double d = data[\"y\"][0] - parameters[\"s\"][0]*parameters[\"theta\"][0]; return -0.5*d*d; }", "}"), f)
+  r = ilike::compile(f)
+  # the mode is s/(1 + s^2)
+  mode = function(...) ilike::Laplace(r, initial_values = list(theta = 0), draws = 0, derivatives = "differences", ...)$mode$theta
+  expect_equal(mode(constants = list(s = 3)), 0.3, tolerance = 1e-6)
+  expect_equal(mode(), 0.4, tolerance = 1e-6)
+})
+
+test_that("a run that is only described still makes the helper runs on the way to it", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  # (the compiler does not know that k, written in C++, reads s: a draw from the prior, made by IS(), shows it)
+  writeLines(c("data { y = 1.3 }", "model {", "  a ~ norm(0, 1.2)", "  y ~ norm(a, s)", "  factor k = density(log = cpp::lk)", "}",
+               "algorithm a {", "  sequence = parameter(s, [3, 2, 0.6], factors = [y])", "  move m = metropolis(norm_rw(a, 0.5))", "  particles = 30", "}",
+               "cpp {", "double lk(const Parameters &parameters, const Data &data) { return -parameters[\"s\"][0]*parameters[\"a\"][0]*parameters[\"a\"][0]; }", "}"), f)
+  r = ilike::compile(f)
+  expect_warning(suppressMessages(ilike::SMC(r, seed = 1)), "factor k changes with s but is not in sequence", fixed = TRUE)
+  expect_warning(ilike::write_algorithm(SMC(r, seed = 1)), "factor k changes with s but is not in sequence", fixed = TRUE)
+})

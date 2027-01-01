@@ -156,226 +156,23 @@ unbiased_MCMC = function(recipe,
                          algorithm_parameter_list)
 {
   refuse_old_parameter_lists(names(match.call()))
-  if (is.character(recipe))
-    recipe = compile(filenames = recipe,
-                     constants = constants,
-                     external_packages = external_packages,
-                     julia_bin_dir = julia_bin_dir,
-                     julia_required_libraries = julia_required_libraries,
-                     verify_cpp_function_types = verify_cpp_function_types,
-                     keep_temporary_recipe_code = keep_temporary_recipe_code)
-  else if (!is.list(recipe))
-    stop("recipe must be a compiled ilike recipe, the filename of an ilike file, or a vector of filenames of ilike files.", call. = FALSE)
-
-  prepared = prepare_recipe(recipe, algorithm, constants)
-  recipe = prepared$recipe
-  constants = prepared$constants
-  given = names(match.call())[-1]
-  # estimator = unbiased(burn_in = k, length = l, lag = L) in the section
-  settings = prepared$settings
-  estimator = settings$estimator
-  settings$estimator = NULL
-  if (!is.null(estimator) && !(is.list(estimator) && identical(estimator$type, "unbiased")))
-    stop("unbiased_MCMC: the section's estimator is not unbiased(burn_in = k, length = l, lag = L).", call. = FALSE)
-  if (!is.null(estimator))
-  {
-    for (key in c("burn_in", "length", "lag", "cap"))
-      if (!is.null(estimator[[key]]) && !(key %in% given))
-        assign(key, estimator[[key]])
-  }
-  apply_algorithm_settings("unbiased_MCMC", settings, given, environment())
-
-  whole = function(x, name, lowest)
-  {
-    if ((base::length(x) != 1) || !is.numeric(x) || is.na(x) || (x < lowest) || (x != round(x)))
-      stop(paste0("unbiased_MCMC: ", name, " is a whole number, ", lowest, " or more."), call. = FALSE)
-    as.integer(x)
-  }
-  pairs = whole(pairs, "pairs", 1)
-  burn_in = whole(burn_in, "burn_in", 0)
-  if (is.null(length))
-    length = burn_in
-  length = whole(length, "length", 0)
-  lag = whole(lag, "lag", 1)
-  if (length < burn_in)
-    stop("unbiased_MCMC: length is at least burn_in.", call. = FALSE)
-  if (!is.null(cap))
-  {
-    cap = whole(cap, "cap", 1)
-    if ((cap < length) || (cap <= lag))
-      stop("unbiased_MCMC: cap is at least length and more than lag.", call. = FALSE)
-  }
-  # a budget: each of `workers` workers runs pairs one after another until
-  # their cost reaches the budget (Glynn and Heidelberger)
-  if (!is.null(budget) || !is.null(workers))
-  {
-    if (is.null(budget) || is.null(workers))
-      stop("unbiased_MCMC: budget and workers go together: each worker runs pairs until their total cost reaches the budget.",
-           call. = FALSE)
-    if ((base::length(budget) != 1) || !is.numeric(budget) || is.na(budget) || (budget <= 0))
-      stop("unbiased_MCMC: budget is a positive number (a total cost: steps of one chain's kernel, a coupled step counting as two).",
-           call. = FALSE)
-    workers = whole(workers, "workers", 1)
-    # (a budget in the call overrides pairs from the file; pairs and a budget
-    # from the same place are refused)
-    if (("pairs" %in% given) || (!is.null(settings$pairs) && !("budget" %in% given)))
-      stop("unbiased_MCMC: with a budget the number of pairs is not fixed: give pairs, or budget and workers, not both.", call. = FALSE)
-    if (!is.null(cap))
-      stop("unbiased_MCMC: a cap cannot go with a budget (a pair that would end past its worker's budget is stopped and left out ",
-           "already): remove the cap.", call. = FALSE)
-    if (base::length(initial_values) > 1)
-      stop("unbiased_MCMC: with a budget the number of pairs is not known in advance, so initial_values is one initial value ",
-           "(for every chain).", call. = FALSE)
-  }
-
-  # (UM-28) an annealing sequence in the section: its factors held at each
-  # chain's power, the sequence's variable given in initial_values (which no
-  # move changes); any other sequence is refused
-  annealing = get_smc_sequences(recipe, constants)
-  # (path-sampling.md PS-10) sequence = parameter(s, ...): s held at the value
-  # each pair starts with (both chains the same; no move changes it)
-  if (!is.null(annealing) && (base::length(annealing$sequences) == 1) &&
-      identical(as.character(annealing$sequences[[1]]$builtin), "parameter"))
-  {
-    s_name = as.character(annealing$sequences[[1]]$arguments[[1]])
-    if ((base::length(initial_values) == 0) ||
-        any(vapply(initial_values, function(v) (base::length(v[[s_name]]) == 0) || any(!is.finite(as.numeric(v[[s_name]]))), logical(1))))
-      stop("unbiased_MCMC: the section's sequence = parameter(", s_name, ", ...) is held at the value each pair starts with: give ",
-           s_name, " in initial_values (both chains of a pair at the same value).", call. = FALSE)
-    if (base::length(initial_values) == 2*pairs)
-      for (p in seq_len(pairs))
-        if (!isTRUE(all.equal(as.numeric(initial_values[[2*p - 1]][[s_name]]), as.numeric(initial_values[[2*p]][[s_name]]))))
-          stop("unbiased_MCMC: the two chains of pair ", p, " start at different values of ", s_name, ", which they hold (no move ",
-               "changes it): give both the same value.", call. = FALSE)
-    annealing = NULL
-  }
-  if (!is.null(annealing))
-  {
-    kinds = vapply(annealing$sequences, function(s) as.character(s$builtin), character(1))
-    if (any(!(kinds %in% c("annealing", "tempering"))) || (base::length(kinds) != 1))
-      stop("unbiased_MCMC: the section's sequence is ", paste(kinds, collapse = ", "), "; unbiased MCMC takes one annealing(power, ..., ",
-           "factors = [...]) sequence, whose factors it holds at the power each chain starts with (give power in initial_values).",
-           call. = FALSE)
-    power_name = as.character(annealing$sequences[[1]]$arguments[[1]])
-    if ((base::length(initial_values) == 0) || any(vapply(initial_values, function(v) is.null(v[[power_name]]), logical(1))))
-      stop("unbiased_MCMC: the section anneals its factors (sequence = annealing(", power_name, ", ...)): give the power each chain ",
-           "holds them at in initial_values (", power_name, " = ...; both chains of a pair at the same power), or use ",
-           "path_sampling(), which estimates the evidence from pairs at random powers.", call. = FALSE)
-    for (v in initial_values)
-      if ((base::length(v[[power_name]]) != 1) || !is.numeric(v[[power_name]]) || !is.finite(v[[power_name]]) || (v[[power_name]] < 0))
-        stop("unbiased_MCMC: ", power_name, " in initial_values is a power, a number 0 or more.", call. = FALSE)
-    # the power under a name of its own: the chains are run by the SMC
-    # machinery, whose default sequence sets a variable called power to 1 in
-    # every particle (the power is not a model variable, and is not written)
-    internal = "ilike_unbiased_power"
-    annealing$sequences[[1]]$arguments[[1]] = internal
-    initial_values = lapply(initial_values, function(v) { v[[internal]] = v[[power_name]]; v[[power_name]] = NULL; v })
-    recipe$ilike_held_annealing = annealing
-  }
-
-  # (unbiased-mcmc.md UM-38; Deligiannidis, Jacob, Khribch and Wang 2024, Alg.
-  # 4) tau = 1 possible: both chains start from the move's independent
-  # proposal, and X's first proposal is Y_0
-  if (!(is.logical(tau_one) && (base::length(tau_one) == 1) && !is.na(tau_one)))
-    stop("unbiased_MCMC: tau_one is TRUE or FALSE.", call. = FALSE)
-  # (the variables the move draws are drawn from its proposal at the start;
-  # initial_values give the others, which should be the same in every chain)
-  if (tau_one)
-    recipe$ilike_tau_one = TRUE
-  if (!is.null(get_method(recipe, "mcmc_termination")))
-    stop("unbiased_MCMC: the algorithm has a termination, which unbiased MCMC does not use (each pair runs until its chains meet, ",
-         "and to time length): remove it, or give the estimator's settings with estimator = unbiased(burn_in = ..., length = ..., lag = ...).",
-         call. = FALSE)
-  for (kind in c("saem", "pgd"))
-    if (!is.null(recipe[[kind]]))
-      stop("unbiased_MCMC: this algorithm has ", kind, "(...), which unbiased MCMC does not run.", call. = FALSE)
-
-  recipe = ignore_smc_adapt(recipe, "unbiased_MCMC")
-  recipe = prepare_parallel(recipe, parallel)
-  recipe$show_progress = isTRUE(progress)
-  recipe$progress_counts_iterations = TRUE
-  recipe$write_factor_output = write_factor_output
-  recipe = set_stored_variables(recipe, store)
-  recipe$check_factor_index = FALSE
-  recipe$ilike_bernoulli_factory_allowed = TRUE
-  recipe$ilike_surrogates_allowed = TRUE
-  recipe$mcmc_thin = 1L
-  recipe$mcmc_burn_in = 0L
-
-  if ((base::length(initial_values) > 0) && is.null(budget))
-  {
-    if (base::length(initial_values) == 1)
-      initial_values = rep(initial_values, 2*pairs)
-    else if (base::length(initial_values) != 2*pairs)
-      stop("unbiased_MCMC: initial_values has one initial value (for every chain) or one per chain (two per pair).", call. = FALSE)
-    check_initial_values(initial_values, recipe$declarations, constants)
-    # (UM-28) path_sampling's starts are independent draws from the prior,
-    # which the check cannot tell from chosen values
-    if (!isTRUE(recipe$ilike_starts_are_draws))
-      check_unbiased_starts(initial_values)
-  }
-
-  if (!is.null(budget) && (base::length(initial_values) == 1))
-    check_initial_values(initial_values, recipe$declarations, constants)
-  weights = get_method(recipe, "mcmc_weights")
-  prepared_run("unbiased_MCMC", algorithm = algorithm, settings = prepared$settings, recipe = recipe, constants = constants, algorithm_parameters = list(),
-               fixed = list(), pairs = pairs, burn_in = burn_in, length = length, lag = lag, cap = cap, workers = workers, budget = budget,
-               tau_one = tau_one, initial_values = initial_values, weights = if (is.null(weights)) list() else weights, seed = seed)
-  if (!results_name == "")
-    results_directory = make_results_directory(results_name, results_path)
-  else
-    results_directory = ""
-  seed = seed_run(recipe, seed)
-
-  mcmc_weights_method = get_method(recipe, "mcmc_weights")
-  if (is.null(mcmc_weights_method))
-    mcmc_weights_method = list()
-  # (not used by the pairs, which have their own stopping rule)
-  mcmc_termination_method = list(method = "iterations", values = list("1"))
-
-  if ((results_directory != "") && is.null(budget))
-  {
-    on.exit(write_mcmc_settings(results_directory, 0, 1), add = TRUE)
-    on.exit(write_padded_variables(recipe, results_directory), add = TRUE)
-    on.exit(write_reparameterisation(recipe, results_directory), add = TRUE)
-  }
-
-  # the model's random variables that no move changes (from the file; none
-  # when not known): a pair whose chains start apart in one is refused
-  unmoved = character(0)
-  if (!is.null(recipe$unmoved_variables))
-    unmoved = as.character(unlist(recipe$unmoved_variables))
-  # moves whose proposal the user wrote, without changes = [...]: the check is off
-  if (!is.null(recipe$unknown_changes))
-  {
-    unknown = unique(as.character(unlist(recipe$unknown_changes)))
-    message("unbiased_MCMC: move", if (base::length(unknown) > 1) "s " else " ", paste(unknown, collapse = ", "),
-            " do", if (base::length(unknown) > 1) "" else "es", " not say which variables ",
-            if (base::length(unknown) > 1) "they change" else "it changes",
-            ", so variables that no move changes are not checked (a pair whose chains start apart in one never meets). ",
-            "To check them, give such a move changes = [...], e.g. metropolis(cpp::f, changes = [theta]).")
-  }
-
-  if (!is.null(budget))
-    return(invisible(unbiased_mcmc_budget(recipe, constants, initial_values,
-                                          mcmc_termination_method, mcmc_weights_method, burn_in, length, lag, unmoved,
-                                          workers, budget, parallel, grain_size, results_directory, seed)))
-
-  tau = do_unbiased_mcmc(recipe,
-                         constants,
-                         proposal_constants(recipe, constants),
-                         initial_values,
-                         mcmc_termination_method,
-                         mcmc_weights_method,
-                         pairs,
-                         length,
-                         lag,
-                         unmoved,
-                         if (is.null(cap)) 0L else cap,
-                         parallel,
-                         grain_size,
-                         results_directory,
-                         seed)
+  recipe = compiled_recipe(recipe, constants, external_packages = external_packages, julia_bin_dir = julia_bin_dir,
+                           julia_required_libraries = julia_required_libraries, verify_cpp_function_types = verify_cpp_function_types,
+                           keep_temporary_recipe_code = keep_temporary_recipe_code)
+  run = prepare_run("unbiased_MCMC", recipe, algorithm, options_given(match.call(), environment(), but = "initial_values"),
+                    starting_values = if (!missing(initial_values)) function(seed) initial_values,
+                    also_described = function(run, d) list(initial_values = d$options$initial_values))
+  results_directory = run$results_directory
+  part = run$front_end_part # (the settings, checked)
+  burn_in = part$burn_in
+  length = part$length
+  lag = part$lag
+  cap = part$cap
+  if (!is.null(part$budget))
+    return(invisible(unbiased_mcmc_budget(run)))
+  if (results_directory != "")
+    on.exit(write_pairs_settings(run, results_directory), add = TRUE)
+  tau = run_prepared(run$run)
 
   result = data.frame(Pair = seq_along(tau),
                       MeetingTime = as.integer(tau),
@@ -407,10 +204,15 @@ unbiased_MCMC = function(recipe,
 # a round is capped where the richest worker's budget would end: a pair
 # that has not met by then would end past its worker's budget and is left
 # out anyway, and the cap does not change the pairs that meet before it.
-unbiased_mcmc_budget <- function(recipe, constants, initial_values, mcmc_termination_method,
-                                 mcmc_weights_method, burn_in, length, lag, unmoved, workers, budget, parallel, grain_size,
-                                 results_directory, seed)
+unbiased_mcmc_budget <- function(run)
 {
+  results_directory = run$results_directory
+  part = run$front_end_part
+  burn_in = part$burn_in
+  length = part$length
+  lag = part$lag
+  workers = part$workers
+  budget = part$budget
   base = if (results_directory != "") dirname(results_directory) else ""
   # the largest end time a pair can have with cost at most rem
   max_end = function(rem)
@@ -434,17 +236,9 @@ unbiased_mcmc_budget <- function(recipe, constants, initial_values, mcmc_termina
       dir.create(round_folder)
       round_directory = file.path(round_folder, "ilike")
     }
-    starts = if (base::length(initial_values) == 1) rep(initial_values, 2*n) else list()
-    tau = do_unbiased_mcmc(recipe, constants, proposal_constants(recipe, constants), starts, mcmc_termination_method,
-                           mcmc_weights_method, n, length, lag, unmoved, round_cap, parallel, grain_size, round_directory,
-                           seed + (round - 1)*2^36)
+    tau = run_prepared(run$run, list(pairs = n, cap = round_cap, prefix = round_directory, add_to_seed = (round - 1)*2^36), last = FALSE)
     if (round_directory != "")
-    {
-      write_mcmc_settings(round_directory, 0, 1)
-      write_padded_variables(recipe, round_directory)
-      write_reparameterisation(recipe, round_directory)
-    }
-    tau = as.integer(tau)
+      write_pairs_settings(run, round_directory)
     pair_cost = unbiased_cost(tau, length, lag, if (round_cap > 0L) round_cap else NULL)
     # a worker's first pair is always kept; a later one if it ends within the budget
     kept = (round == 1L) | (!is.na(tau) & (cost[who] + pair_cost <= budget))
@@ -467,31 +261,16 @@ unbiased_mcmc_budget <- function(recipe, constants, initial_values, mcmc_termina
   result
 }
 
-# The cost of each pair: the number of steps of one chain's kernel, a coupled
-# step counted as two; a pair stopped at the cap (tau NA) ran to the cap.
-# (UM-27.1) The X chains' starting values and the Y chains' must be the same
-# values, in any order across pairs. The estimator telescopes: averaged over
-# pairs, E[H] = m_k + sum_j (m_(k + jL) - m'_(k + (j - 1)L)), where m_t is the
-# average over pairs of E[h(X_t)] and m'_t that of E[h(Y_t)]. With the same
-# starting values m' = m, the sum telescopes to pi(h) exactly; with different
-# ones it does not, and the estimate (and the coupling bounds) are biased.
-check_unbiased_starts <- function(initial_values)
+# What the loaders of chains need to know of the pairs, all of whose states are stored
+write_pairs_settings <- function(run, results_directory)
 {
-  if (base::length(initial_values) < 2)
-    return(invisible(NULL))
-  key = vapply(initial_values, function(v) {
-    v = v[order(names(v))]
-    paste(deparse(lapply(v, function(e) if (is.numeric(e)) as.numeric(e) else e), control = "digits17"), collapse = "")
-  }, character(1))
-  is_x = rep(c(TRUE, FALSE), base::length(key)/2)
-  if (!identical(sort(key[is_x]), sort(key[!is_x])))
-    stop("unbiased_MCMC: the X chains and the Y chains must start from the same values (in any order across pairs), or the ",
-         "estimate is biased. Give one initial value for every chain; or, to start from draws x_1, ..., x_n of your own, start ",
-         "the X chain of pair p at x_p and its Y chain at another pair's draw (e.g. x_(p + 1), and x_1 for the last pair).",
-         call. = FALSE)
-  invisible(NULL)
+  write_mcmc_settings(results_directory, 0, 1)
+  write_padded_variables(run$recipe, results_directory)
+  write_reparameterisation(run$recipe, results_directory)
 }
 
+# The cost of each pair: the number of steps of one chain's kernel, a coupled
+# step counted as two; a pair stopped at the cap (tau NA) ran to the cap.
 unbiased_cost <- function(tau, l, L, cap)
 {
   end = tau

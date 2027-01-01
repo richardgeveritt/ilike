@@ -34,57 +34,9 @@ KF = function(recipe,
                          algorithm_parameter_list)
 {
   refuse_old_parameter_lists(names(match.call()))
-  # a new run: its start-of-run notes are printed once each (dev/plan.md 3.11)
-  reset_informs()
-  if (is.character(recipe))
-    recipe = compile(filenames = recipe,
-                     constants = constants,
-                     external_packages = external_packages,
-                     julia_bin_dir = julia_bin_dir,
-                     julia_required_libraries = julia_required_libraries,
-                     verify_cpp_function_types = verify_cpp_function_types,
-                     keep_temporary_recipe_code = keep_temporary_recipe_code)
-  else if (!is.list(recipe))
-    stop('"Receipe" argument must be either a compiled ilike recipe, the filename of an ilike file, or a vector of filenames of ilike files.')
-
-  # a recipe in the ilike language: the algorithm to run, and the constants
-  # with the file's defaults (dev/ilike-language.md)
-  prepared = prepare_recipe(recipe, algorithm, constants)
-  recipe = prepared$recipe
-  constants = prepared$constants
-  apply_algorithm_settings("KF", prepared$settings, names(match.call())[-1], environment())
-  # bridges = B (steps of the state between observations) is the particle
-  # filter's: the Kalman filter takes one step per observation interval and never read
-  # it, so a section with it ran as if it were not there
-  if (!is.null(recipe$bridges))
-    stop("KF: bridges is a setting of the particle filter (PF) only; the Kalman filter takes one step of the transition per observation interval (ssm(..., predictions_per_update = ...) sets how many predictions it makes between updates).", call. = FALSE)
-
-  if (!results_name == "")
-    results_directory = make_results_directory(results_name,results_path)
-  else
-    results_directory = ""
-
-  # Sort filter method.
-  filter_method = get_method(recipe,"ssm")
-
-  if (is.null(filter_method))
-  {
-    stop("No ssm provided: Kalman filter failed.")
-  }
-
-  #filter_method = list()
-
-  #browser()
-
-  # (write_algorithm() stops here, and describes the run from these)
-  prepared_run("KF", algorithm = algorithm, settings = prepared$settings, recipe = recipe, constants = constants,
-               algorithm_parameters = list(), fixed = list(), steady_state = steady_state, seed = NULL)
-
-  return(do_kalman_filter(recipe,
-                          constants,
-                          proposal_constants(recipe, constants),
-                          kf_iterations_to_store,
-                          write_to_file_at_each_iteration,
-                          results_directory,
-                          steady_state))
+  recipe = compiled_recipe(recipe, constants, external_packages = external_packages, julia_bin_dir = julia_bin_dir,
+                           julia_required_libraries = julia_required_libraries, verify_cpp_function_types = verify_cpp_function_types,
+                           keep_temporary_recipe_code = keep_temporary_recipe_code)
+  run = prepare_run("KF", recipe, algorithm, options_given(match.call(), environment()))
+  run_prepared(run$run)
 }

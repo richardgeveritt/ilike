@@ -52,94 +52,9 @@ EnKF = function(recipe,
                                   fixed_parameter_list)
 {
   refuse_old_parameter_lists(names(match.call()))
-  # a new run: its start-of-run notes are printed once each (dev/plan.md 3.11)
-  reset_informs()
-
-  if (is.character(recipe))
-    recipe = compile(filenames = recipe,
-                     constants = constants,
-                     external_packages = external_packages,
-                     julia_bin_dir = julia_bin_dir,
-                     julia_required_libraries = julia_required_libraries,
-                     verify_cpp_function_types = verify_cpp_function_types,
-                     keep_temporary_recipe_code = keep_temporary_recipe_code)
-  else if (!is.list(recipe))
-    stop('"Receipe" argument must be either a compiled ilike recipe, the filename of an ilike file, or a vector of filenames of ilike files.')
-
-  # a recipe in the ilike language: the algorithm to run, and the constants
-  # with the file's defaults (dev/ilike-language.md)
-  prepared = prepare_recipe(recipe, algorithm, constants, enk_likelihood_allowed = TRUE)
-  recipe = prepared$recipe
-  constants = prepared$constants
-  apply_algorithm_settings("EnKF", prepared$settings, names(match.call())[-1], environment())
-  # bridges = B (steps of the state between observations) is the particle
-  # filter's: the ensemble Kalman filter takes one step per observation interval and never read
-  # it, so a section with it ran as if it were not there
-  if (!is.null(recipe$bridges))
-    stop("EnKF: bridges is a setting of the particle filter (PF) only; the ensemble Kalman filter takes one step of the transition per observation interval (ssm(..., predictions_per_update = ...) sets how many predictions it makes between updates).", call. = FALSE)
-  # parallel = TRUE: refuse models that call R; pass the number of threads
-  recipe = prepare_parallel(recipe, parallel)
-
-  if (!results_name == "")
-    results_directory = make_results_directory(results_name,results_path)
-  else
-    results_directory = ""
-
-  seed_given = !is.null(seed)
-  seed = seed_run(recipe, seed)
-
-  # Sort filter method.
-  # (dev/algorithms/kalman.md QM-5) each observation's density
-  recipe$enk_estimator = as.character(estimator)
-  # (dev/algorithms/kalman.md QM-4) the members' random numbers
-  recipe$enk_random_numbers = as.character(random_numbers)
-  recipe$enk_scramble = as.character(scramble)
-  # (dev/algorithms/kalman.md QM-13) the ensemble Kalman smoother
-  if (!is.logical(smoother) || (length(smoother) != 1) || is.na(smoother))
-    stop("EnKF: smoother is TRUE or FALSE.", call. = FALSE)
-  if (!is.numeric(lag) || (length(lag) != 1) || (lag < 0) || (lag != round(lag)))
-    stop("EnKF: lag is a whole number, at least 0 (0: the smoother updates every earlier time).", call. = FALSE)
-  recipe$enk_smoother = smoother
-  recipe$enk_smoother_lag = lag
-
-  filter_method = get_method(recipe,"ssm")
-
-  if (is.null(filter_method))
-  {
-    stop("No ssm provided: ensemble Kalman filter failed.")
-  }
-
-  # # The indices of the factors used as likelihoods in the EnK method.
-  # enk_likelihood_index_method = get_method(recipe,"enk_likelihood_index")
-  #
-  # if (is.null(enk_likelihood_index_method))
-  # {
-  #   enk_likelihood_index_method = list()
-  # }
-  #
-  # # EnK shifter method.
-  # enk_shifter_method = get_method(recipe,"enki_shifter")
-  #
-  # # Method for shifting the ensemble.
-  # if (is.null(enk_shifter_method))
-  # {
-  #   print("No method set for shifting ensemble in EnK: defaulting to stochastic approach.")
-  #   enk_shifter_method = list(method='stochastic')
-  # }
-
-  # (write_algorithm() stops here, and describes the run from these)
-  prepared_run("EnKF", algorithm = algorithm, settings = prepared$settings, recipe = recipe, constants = constants,
-               algorithm_parameters = list(), fixed = list(), number_of_particles = number_of_ensemble_members,
-               estimator = estimator, random_numbers = random_numbers, smoother = smoother, lag = lag, seed = if (seed_given) seed else NULL)
-
-  return(do_ensemble_kalman_filter(recipe,
-                                   constants,
-                                   proposal_constants(recipe, constants),
-                                   number_of_ensemble_members,
-                                   enkf_iterations_to_store,
-                                   write_to_file_at_each_iteration,
-                                   parallel,
-                                   grain_size,
-                                   results_directory,
-                                   seed))
+  recipe = compiled_recipe(recipe, constants, external_packages = external_packages, julia_bin_dir = julia_bin_dir,
+                           julia_required_libraries = julia_required_libraries, verify_cpp_function_types = verify_cpp_function_types,
+                           keep_temporary_recipe_code = keep_temporary_recipe_code)
+  run = prepare_run("EnKF", recipe, algorithm, options_given(match.call(), environment()))
+  run_prepared(run$run)
 }

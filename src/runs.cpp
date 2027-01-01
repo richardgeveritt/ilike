@@ -72,15 +72,16 @@ public:
   Options(const RunRequest &request, const RecipeValue &settings, bool ignore_unknown)
     : who(request.entry), given(request.options), values(RecipeValue::list())
   {
-    for (const std::string &name : this->given.names())
+    const std::vector<EntryOption> &known = entry_point(this->who).options;
+    for (size_t i = 0; i < this->given.size(); ++i)
     {
-      const std::vector<EntryOption> &known = entry_point(this->who).options;
+      const std::string &name = this->given.name_of(i);
       if (std::none_of(known.begin(), known.end(), [&](const EntryOption &o) { return o.name == name; }))
         ilike::stop(this->who + " has no option called " + name + ".");
     }
     const std::vector<std::string> names = settings.names();
     const std::vector<std::string> set = names.empty() ? names : options_set_by_section(this->who, names, this->given.names(), ignore_unknown);
-    for (const EntryOption &option : entry_point(this->who).options)
+    for (const EntryOption &option : known)
     {
       const RecipeValue *value = request.defaults.contains(option.name) ? &request.defaults[option.name] : &option.default_value;
       if (this->given.contains(option.name))
@@ -91,8 +92,11 @@ public:
       }
       else
         for (size_t i = 0; i < set.size(); ++i)
-          if (set[i] == option.name)
-            value = &settings[names[i]];
+          if (set[i] == option.name) // (the last, if there are several)
+          {
+            value = &settings[i];
+            this->in_section.push_back(option.name);
+          }
       if (option.needed && value->is_null())
         this->missing.push_back(option.name);
       this->values.push_back(*value, option.name);
@@ -110,6 +114,12 @@ public:
   }
 
   bool in_call(const char *name) const { return this->given.contains(name); }
+  // given a value, in the call or in the section
+  bool has_been_given(const char *name) const
+  {
+    return !entry_of(this->given, name).is_null() ||
+           (!this->in_call(name) && (std::find(this->in_section.begin(), this->in_section.end(), name) != this->in_section.end()));
+  }
   const RecipeValue &all() const { return this->values; }
   void set(const char *name, const RecipeValue &value) { this->values.set(name, value); }
 
@@ -121,6 +131,14 @@ public:
       ilike::stop(this->who + ": " + name + " is one number.");
     return value.as_double();
   }
+  // one number, which may be infinite (a limit that is always met)
+  double number_or_infinity(const char *name) const
+  {
+    const RecipeValue &value = (*this)[name];
+    if (value.is_numeric() && (value.size() == 1) && std::isinf(value.as_double()))
+      return value.as_double();
+    return this->number(name);
+  }
   // a number of things, without what is after the point (infinite: as many as there are)
   size_t count(const char *name) const
   {
@@ -131,6 +149,12 @@ public:
     if (value < 0.0)
       ilike::stop(this->who + ": " + name + " is a number, 0 or more.");
     return size_t(value);
+  }
+  // a number of things that are made: not infinite
+  size_t finite_count(const char *name) const
+  {
+    this->number(name);
+    return this->count(name);
   }
   // a number of steps kept in memory: at least one. (More than a run has are as good as all of
   // them; very large numbers, for which the engine cannot make room, end the program.)
@@ -147,6 +171,23 @@ public:
     if (!value.is_numeric() || (value.size() != 1) || std::isnan(value.as_double()))
       ilike::stop(this->who + ": " + name + " is TRUE or FALSE.");
     return value.as_bool();
+  }
+  // true or false, and not a number
+  bool logical(const char *name, const std::string &message) const
+  {
+    const RecipeValue &value = (*this)[name];
+    if ((value.kind() != RecipeValue::Kind::Logical) || (value.size() != 1) || (value.ints()[0] == missing_integer))
+      ilike::stop(message);
+    return value.as_bool();
+  }
+  // a number in an interval, without its ends; the message is the caller's
+  double between(const char *name, double lowest, double highest, const std::string &message) const
+  {
+    const RecipeValue &value = (*this)[name];
+    if (!value.is_numeric() || (value.kind() == RecipeValue::Kind::Logical) || (value.size() != 1) ||
+        !((value.as_double() > lowest) && (value.as_double() < highest)))
+      ilike::stop(message);
+    return value.as_double();
   }
   // whether it is exactly true: anything else is false
   bool is_true(const char *name) const
@@ -175,7 +216,7 @@ private:
 
   std::string who;
   RecipeValue given, values;
-  std::vector<std::string> missing;
+  std::vector<std::string> missing, in_section;
 };
 
 // ---- what the entry points share
@@ -474,6 +515,11 @@ struct Preparation
 
   void make_folder(const Options &options)
   {
+    if (this->request.to_describe)
+    {
+      this->output.folder.reset(new ResultsFolder());
+      return;
+    }
     const RecipeValue &path = options["results_path"];
     this->output.folder.reset(new ResultsFolder(options.text("results_name"), path.is_null() ? "." : options.text("results_path"),
                                                 this->front_end.may_replace));
@@ -483,7 +529,8 @@ struct Preparation
   {
     if (!given.is_null() && (!given.is_numeric() || (given.kind() == RecipeValue::Kind::Logical) || (given.size() != 1) || !std::isfinite(given.as_double())))
       ilike::stop("seed is one whole number.");
-    const double seed = given.is_null() ? double(default_seed()) : given.as_double();
+    const RecipeValue &new_seed = entry_of(this->request.defaults, "new_seed"); // (for comparisons)
+    const double seed = !given.is_null() ? given.as_double() : !new_seed.is_null() ? new_seed.as_double() : double(default_seed());
     if (this->front_end.seed_chosen)
       this->front_end.seed_chosen(seed);
     return seed;
@@ -555,10 +602,7 @@ void prepare_mcmc(Preparation &p)
   p.note_what_is_read();
   Options options(p.request, settings, false);
 
-  const RecipeValue &check_chains = options["check_chains"];
-  if ((check_chains.kind() != RecipeValue::Kind::Logical) || (check_chains.size() != 1) || (check_chains.ints()[0] == missing_integer))
-    ilike::stop("check_chains must be TRUE or FALSE.");
-  if (check_chains.as_bool() && options.text("results_name").empty())
+  if (options.logical("check_chains", "check_chains must be TRUE or FALSE.") && options.text("results_name").empty())
     ilike::stop("MCMC: check_chains = TRUE reads the results back, so it needs a results_name.");
   p.ignore_smc_adapt();
   const bool parallel = options.flag("parallel");
@@ -876,7 +920,7 @@ void prepare_smc_with_mcmc(Preparation &p)
       several.push_back(p.output.options[name], name);
     several.push_back(run.tree, "tree");
     several.push_back(moves_use_particles(recipe), "adapts");
-    p.output.several_runs = several;
+    p.output.front_end_part = several;
   }
   run.iterations_to_store = options.steps("smc_iterations_to_store");
   run.write_each = options.flag("write_to_file_at_each_iteration");
@@ -943,6 +987,758 @@ void prepare_smc_marginal(Preparation &p)
                      prefix = p.output.folder->prefix(), seed, weighting, termination, weights](const RecipeValue &) {
     return do_smc_marginal(recipe, constants, proposal_parameters(constants, recipe), particles, sequence, target, smc_termination, to_store,
                            write_each, prefix, size_t(seed), weighting, termination, weights);
+  };
+}
+
+// A filter needs a state space model. bridges = B (steps of the state between observations) is the
+// particle filter's: the two Kalman filters take one step per observation interval
+void check_filter(Preparation &p, const std::string &filter)
+{
+  if (p.method("ssm").is_null())
+    ilike::stop("No ssm provided: " + filter + " failed.");
+}
+void refuse_bridges(Preparation &p, const std::string &filter)
+{
+  if (!entry_of(p.recipe(), "bridges").is_null())
+    ilike::stop(p.who() + ": bridges is a setting of the particle filter (PF) only; the " + filter + " takes one step of the transition per observation "
+                "interval (ssm(..., predictions_per_update = ...) sets how many predictions it makes between updates).");
+}
+
+void prepare_particle_filter(Preparation &p)
+{
+  if (!p.prepare_the_recipe())
+    return;
+  p.note_what_is_read();
+  const Options options(p.request, p.output.prepared.settings, false);
+  const bool parallel = options.flag("parallel");
+  p.prepare_threads(parallel);
+  RecipeValue &recipe = p.recipe();
+  recipe.set("show_progress", options.is_true("progress"));
+  recipe.set("write_factor_output", options.flag("write_factor_output"));
+  recipe.set("pf_random_numbers", options.text("random_numbers")); // (sequential quasi-Monte Carlo when "rqmc")
+  recipe.set("pf_scramble", options.text("scramble"));
+  p.make_folder(options);
+  const double seed = p.settle_seed(options["seed"]);
+  check_filter(p, "particle filter");
+
+  p.output.options = options.all();
+  p.output.runner = [recipe, constants = p.output.prepared.constants, particles = options.finite_count("number_of_particles"),
+                     to_store = options.steps("smc_iterations_to_store"), write_each = options.flag("write_to_file_at_each_iteration"), parallel,
+                     grain_size = options.count("grain_size"), prefix = p.output.folder->prefix(), seed](const RecipeValue &) {
+    return do_particle_filter(recipe, constants, proposal_parameters(constants, recipe), particles, to_store, write_each, parallel, grain_size, prefix, size_t(seed));
+  };
+}
+
+RecipeValue one_value(double value)
+{
+  RecipeValue result = RecipeValue::list();
+  result.push_back(value, "value");
+  return result;
+}
+
+void prepare_kalman_filter(Preparation &p)
+{
+  reset_informs();
+  if (!p.prepare_the_recipe())
+    return;
+  p.note_what_is_read();
+  const Options options(p.request, p.output.prepared.settings, false);
+  refuse_bridges(p, "Kalman filter");
+  p.make_folder(options);
+  check_filter(p, "Kalman filter");
+
+  p.output.options = options.all();
+  p.output.runner = [recipe = p.recipe(), constants = p.output.prepared.constants, to_store = options.steps("kf_iterations_to_store"),
+                     write_each = options.flag("write_to_file_at_each_iteration"), prefix = p.output.folder->prefix(),
+                     steady_state = options.number_or_infinity("steady_state")](const RecipeValue &) {
+    return one_value(do_kalman_filter(recipe, constants, proposal_parameters(constants, recipe), to_store, write_each, prefix, steady_state));
+  };
+}
+
+void prepare_ensemble_kalman_filter(Preparation &p)
+{
+  PreparationOptions allowed;
+  allowed.likelihood_allowed = true;
+  if (!p.prepare_the_recipe(allowed))
+    return;
+  p.note_what_is_read();
+  const Options options(p.request, p.output.prepared.settings, false);
+  refuse_bridges(p, "ensemble Kalman filter");
+  const bool parallel = options.flag("parallel");
+  p.prepare_threads(parallel);
+  p.make_folder(options);
+  const double seed = p.settle_seed(options["seed"]);
+  RecipeValue &recipe = p.recipe();
+  recipe.set("enk_estimator", options.text("estimator")); // (each observation's density)
+  recipe.set("enk_random_numbers", options.text("random_numbers"));
+  recipe.set("enk_scramble", options.text("scramble"));
+  recipe.set("enk_smoother", options.logical("smoother", "EnKF: smoother is TRUE or FALSE."));
+  recipe.set("enk_smoother_lag", options.whole("lag", 0.0, "EnKF: lag is a whole number, at least 0 (0: the smoother updates every earlier time)."));
+  check_filter(p, "ensemble Kalman filter");
+
+  p.output.options = options.all();
+  p.output.runner = [recipe, constants = p.output.prepared.constants, members = options.finite_count("number_of_ensemble_members"),
+                     to_store = options.steps("enkf_iterations_to_store"), write_each = options.flag("write_to_file_at_each_iteration"), parallel,
+                     grain_size = options.count("grain_size"), prefix = p.output.folder->prefix(), seed,
+                     smoothed = p.front_end.smoothed_members](const RecipeValue &) {
+    // (with nowhere else to put them, the smoothed members are let go when the run ends)
+    std::vector<double> room;
+    const ArrayMaker own = [&room](const std::vector<size_t> &sizes, const std::vector<std::string> &) {
+      room.resize(sizes[0] * sizes[1] * sizes[2]);
+      return room.data();
+    };
+    return one_value(do_ensemble_kalman_filter(recipe, constants, proposal_parameters(constants, recipe), members, to_store, write_each, parallel,
+                                               grain_size, prefix, size_t(seed), smoothed ? smoothed : own));
+  };
+}
+
+void prepare_ensemble_inversion(Preparation &p)
+{
+  PreparationOptions allowed;
+  allowed.transform_allowed = true;
+  allowed.likelihood_allowed = true;
+  if (!p.prepare_the_recipe(allowed))
+    return;
+  p.note_what_is_read();
+  Options options(p.request, p.output.prepared.settings, false);
+  const bool parallel = options.flag("parallel");
+  p.prepare_threads(parallel);
+  p.make_folder(options);
+  const double seed = p.settle_seed(options["seed"]);
+
+  RecipeValue termination = p.method("mcmc_termination");
+  if (termination.is_null())
+  {
+    p.message("No MCMC termination method provided: using default of 1 iteration.");
+    termination = method_with("iterations", "1");
+  }
+  RecipeValue target = p.method("adaptive_target");
+  if (target.is_null())
+  {
+    p.message("No method set for adaptive sequence of target distributions in EnK: defaulting to moving directly from one distribution to another.");
+    target = RecipeValue::list();
+    target.push_back("positive", "method");
+  }
+  RecipeValue sequence = p.sequences("enk_sequence");
+  if (sequence.is_null())
+  {
+    p.message("No EnK sequence set. Defaulting to moving directly from prior to posterior.");
+    sequence = p.default_annealing();
+  }
+  const RecipeValue enk_termination = p.method_or_none("enk_termination"), weights = p.method_or_none("mcmc_weights");
+  const std::string estimator = options.text("estimator"); // (of the evidence)
+  RecipeValue &recipe = p.recipe();
+  recipe.set("enk_estimator", estimator);
+
+  options.set("termination", termination);
+  options.set("weights", weights);
+  options.set("sequence", sequence);
+  options.set("target", target);
+  options.set("enk_termination", enk_termination);
+  p.output.options = options.all();
+  p.output.runner = [recipe, constants = p.output.prepared.constants, members = options.finite_count("number_of_ensemble_members"), termination, weights, sequence, target,
+                     enk_termination, to_store = options.steps("enki_iterations_to_store"), write_each = options.flag("write_to_file_at_each_iteration"), parallel,
+                     grain_size = options.count("grain_size"), prefix = p.output.folder->prefix(), seed, estimator](const RecipeValue &) {
+    RecipeValue result = one_value(do_enki(recipe, constants, proposal_parameters(constants, recipe), members, termination, weights, sequence, target,
+                                           enk_termination, to_store, write_each, parallel, grain_size, prefix, size_t(seed)));
+    if (estimator != "product")
+      result.push_back(estimator, "estimator");
+    return result;
+  };
+}
+
+// ---- pairs of coupled chains
+
+// Whether two values of a variable are the same, up to rounding (a mean relative difference of 1.5e-8)
+bool nearly_equal(const std::vector<double> &a, const std::vector<double> &b)
+{
+  if (a.size() != b.size())
+    return false;
+  double size = 0.0, difference = 0.0;
+  for (size_t i = 0; i < a.size(); ++i)
+    if (a[i] != b[i])
+    {
+      size += std::abs(a[i]);
+      difference += std::abs(a[i] - b[i]);
+    }
+  const double tolerance = 1.5e-8;
+  return (difference == 0.0) || ((size > tolerance) ? (difference / size <= tolerance) : (difference <= tolerance));
+}
+
+// The X chains' starting values and the Y chains' must be the same values, in any order across
+// pairs. The estimator telescopes: averaged over pairs, E[H] = m_k + sum_j (m_(k + jL) - m'_(k + (j - 1)L)),
+// where m_t is the average over pairs of E[h(X_t)] and m'_t that of E[h(Y_t)]. With the same starting
+// values m' = m, and the sum is pi(h) exactly; with different ones it is not, and the estimate (and
+// the coupling bounds) are biased.
+void check_unbiased_starts(const RecipeValue &starts)
+{
+  std::vector<std::string> keys[2]; // (of the X chains and of the Y chains)
+  for (size_t i = 0; i < starts.size(); ++i)
+  {
+    std::vector<std::string> parts;
+    for (size_t k = 0; starts[i].is_list() && (k < starts[i].size()); ++k)
+    {
+      const RecipeValue &value = starts[i][k];
+      std::string part = starts[i].name_of(k) + '\0';
+      if (value.is_numeric())
+        for (const double number : value.as_doubles())
+        {
+          const double x = number + 0.0; // (-0 is 0)
+          part.append(reinterpret_cast<const char *>(&x), sizeof(x));
+        }
+      else
+        part += value.to_json();
+      parts.push_back(part);
+    }
+    std::sort(parts.begin(), parts.end());
+    std::string key;
+    for (const std::string &part : parts)
+      key += std::to_string(part.size()) + ":" + part;
+    keys[i % 2].push_back(key);
+  }
+  for (std::vector<std::string> &k : keys)
+    std::sort(k.begin(), k.end());
+  if (keys[0] != keys[1])
+    ilike::stop("unbiased_MCMC: the X chains and the Y chains must start from the same values (in any order across pairs), or the "
+                "estimate is biased. Give one initial value for every chain; or, to start from draws x_1, ..., x_n of your own, start "
+                "the X chain of pair p at x_p and its Y chain at another pair's draw (e.g. x_(p + 1), and x_1 for the last pair).");
+}
+
+// A sequence in the section of pairs of chains, which hold its variable at the value that each pair
+// starts with (no move changes it). For annealing, the power under a name of its own, and the sequence
+// with that name, are returned: the chains are run by the SMC machinery, whose default sequence sets a
+// variable called power to 1 in every particle (the power is not a model variable, and is not written).
+struct HeldPower
+{
+  std::string given, name; // (the same value under the two names; empty: there is none)
+};
+HeldPower hold_the_sequence(Preparation &p, const RecipeValue &starts, size_t pairs)
+{
+  HeldPower power;
+  RecipeValue annealing = p.sequences("smc_sequence");
+  if (annealing.is_null())
+    return power;
+  const RecipeValue sequences = annealing["sequences"];
+  std::string kinds;
+  for (size_t i = 0; i < sequences.size(); ++i)
+    kinds += (i == 0 ? "" : ", ") + sequences[i]["builtin"].as_string();
+  auto variable = [&]() { return sequences[0]["arguments"][0].as_string(); };
+  if (kinds == "parameter")
+  {
+    const std::string s = variable();
+    bool good = starts.size() > 0;
+    for (size_t i = 0; i < starts.size(); ++i)
+    {
+      const RecipeValue &value = entry_of(starts[i], s.c_str());
+      good = good && value.is_numeric() && (value.size() > 0);
+      if (good)
+        for (const double x : value.as_doubles())
+          good = good && std::isfinite(x);
+    }
+    if (!good)
+      ilike::stop("unbiased_MCMC: the section's sequence = parameter(" + s + ", ...) is held at the value each pair starts with: give " + s +
+                  " in initial_values (both chains of a pair at the same value).");
+    for (size_t i = 0; (starts.size() == 2 * pairs) && (i < pairs); ++i)
+      if (!nearly_equal(starts[2 * i][s].as_doubles(), starts[2 * i + 1][s].as_doubles()))
+        ilike::stop("unbiased_MCMC: the two chains of pair " + std::to_string(i + 1) + " start at different values of " + s +
+                    ", which they hold (no move changes it): give both the same value.");
+    return power;
+  }
+  if ((kinds != "annealing") && (kinds != "tempering"))
+    ilike::stop("unbiased_MCMC: the section's sequence is " + kinds + "; unbiased MCMC takes one annealing(power, ..., factors = [...]) sequence, whose factors it "
+                "holds at the power each chain starts with (give power in initial_values).");
+  power.given = variable();
+  bool all = starts.size() > 0;
+  for (size_t i = 0; i < starts.size(); ++i)
+    all = all && !entry_of(starts[i], power.given.c_str()).is_null();
+  if (!all)
+    ilike::stop("unbiased_MCMC: the section anneals its factors (sequence = annealing(" + power.given + ", ...)): give the power each chain holds them at in "
+                "initial_values (" + power.given + " = ...; both chains of a pair at the same power), or use path_sampling(), which estimates the evidence from "
+                "pairs at random powers.");
+  for (size_t i = 0; i < starts.size(); ++i)
+  {
+    const RecipeValue &value = starts[i][power.given];
+    if (!value.is_numeric() || (value.kind() == RecipeValue::Kind::Logical) || (value.size() != 1) || !std::isfinite(value.as_double()) || (value.as_double() < 0.0))
+      ilike::stop("unbiased_MCMC: " + power.given + " in initial_values is a power, a number 0 or more.");
+  }
+  power.name = "ilike_unbiased_power";
+  RecipeValue sequence = sequences[0], arguments = sequence["arguments"], changed = sequences;
+  arguments.replace(0, power.name);
+  sequence.set("arguments", arguments);
+  changed.replace(0, sequence);
+  annealing.set("sequences", changed);
+  p.recipe().set("ilike_held_annealing", annealing);
+  return power;
+}
+
+void prepare_unbiased_mcmc(Preparation &p)
+{
+  const std::string who = "unbiased_MCMC: ";
+  if (!p.prepare_the_recipe())
+    return;
+  p.note_what_is_read();
+  // estimator = unbiased(burn_in = k, length = l, lag = L) in the section: its arguments come
+  // before the section's other lines, which replace them
+  const RecipeValue of_section = p.output.prepared.settings, &estimator = entry_of(of_section, "estimator");
+  RecipeValue settings = RecipeValue::list();
+  if (!estimator.is_null())
+  {
+    const RecipeValue &type = entry_of(estimator, "type");
+    if (!type.is_string() || (type.size() != 1) || (type.as_string() != "unbiased"))
+      ilike::stop(who + "the section's estimator is not unbiased(burn_in = k, length = l, lag = L).");
+    for (const char *name : {"burn_in", "length", "lag", "cap"})
+      if (!entry_of(estimator, name).is_null())
+        settings.push_back(estimator[name], name);
+  }
+  for (size_t i = 0; i < of_section.size(); ++i)
+    if (of_section.name_of(i) != "estimator")
+      settings.push_back(of_section[i], of_section.name_of(i));
+  Options options(p.request, settings, false);
+
+  auto whole = [&](const char *name, int lowest) {
+    const double value = options.whole(name, lowest, who + name + " is a whole number, " + std::to_string(lowest) + " or more.");
+    if (value > double(std::numeric_limits<int>::max()))
+      ilike::stop(who + name + " is too large.");
+    options.set(name, int(value));
+    return int(value);
+  };
+  const int pairs = whole("pairs", 1), burn_in = whole("burn_in", 0);
+  if (options["length"].is_null())
+    options.set("length", burn_in);
+  const int length = whole("length", 0), lag = whole("lag", 1);
+  if (length < burn_in)
+    ilike::stop(who + "length is at least burn_in.");
+  int cap = 0; // (none)
+  if (!options["cap"].is_null())
+  {
+    cap = whole("cap", 1);
+    if ((cap < length) || (cap <= lag))
+      ilike::stop(who + "cap is at least length and more than lag.");
+  }
+  const StartingValues start = p.front_end.starting_values ? p.front_end.starting_values(0.0) : StartingValues();
+  RecipeValue starts = start.values.is_list() ? start.values : RecipeValue::list();
+  // a budget: each of `workers` workers runs pairs one after another until their cost reaches it
+  const bool budgeted = !options["budget"].is_null();
+  if (budgeted || !options["workers"].is_null())
+  {
+    if (!budgeted || options["workers"].is_null())
+      ilike::stop(who + "budget and workers go together: each worker runs pairs until their total cost reaches the budget.");
+    options.between("budget", 0.0, std::numeric_limits<double>::infinity(),
+                    who + "budget is a positive number (a total cost: steps of one chain's kernel, a coupled step counting as two).");
+    whole("workers", 1);
+    // (a budget in the call replaces the file's pairs; pairs and a budget from the same place are refused)
+    if (options.has_been_given("pairs") && (options.in_call("pairs") || !options.in_call("budget")))
+      ilike::stop(who + "with a budget the number of pairs is not fixed: give pairs, or budget and workers, not both.");
+    if (cap > 0)
+      ilike::stop(who + "a cap cannot go with a budget (a pair that would end past its worker's budget is stopped and left out already): remove the cap.");
+    if (starts.size() > 1)
+      ilike::stop(who + "with a budget the number of pairs is not known in advance, so initial_values is one initial value (for every chain).");
+  }
+
+  const HeldPower power = hold_the_sequence(p, starts, size_t(pairs));
+  if (!power.name.empty())
+    for (size_t i = 0; i < starts.size(); ++i)
+    {
+      RecipeValue values = starts[i];
+      const RecipeValue value = values[power.given];
+      values.erase(power.given);
+      values.set(power.name, value);
+      starts.replace(i, values);
+    }
+  RecipeValue &recipe = p.recipe();
+  // a meeting at time 1 possible: both chains start from the move's independent proposal, and X's
+  // first proposal is Y_0. (The variables that the move draws are drawn from its proposal at the
+  // start; the starting values give the others, which should be the same in every chain.)
+  if (options.logical("tau_one", who + "tau_one is TRUE or FALSE."))
+    recipe.set("ilike_tau_one", true);
+  if (!p.method("mcmc_termination").is_null())
+    ilike::stop(who + "the algorithm has a termination, which unbiased MCMC does not use (each pair runs until its chains meet, and to time length): "
+                "remove it, or give the estimator's settings with estimator = unbiased(burn_in = ..., length = ..., lag = ...).");
+  for (const std::string kind : {"saem", "pgd"})
+    if (!entry_of(recipe, kind.c_str()).is_null())
+      ilike::stop(who + "this algorithm has " + kind + "(...), which unbiased MCMC does not run.");
+
+  p.ignore_smc_adapt();
+  const bool parallel = options.flag("parallel");
+  p.prepare_threads(parallel);
+  recipe.set("show_progress", options.is_true("progress"));
+  recipe.set("progress_counts_iterations", true);
+  recipe.set("write_factor_output", options.flag("write_factor_output"));
+  p.store_variables(options["store"]);
+  recipe.set("check_factor_index", false);
+  recipe.set("ilike_bernoulli_factory_allowed", true);
+  recipe.set("ilike_surrogates_allowed", true);
+  recipe.set("mcmc_thin", 1);
+  recipe.set("mcmc_burn_in", 0);
+
+  if (starts.size() > 0)
+  {
+    if (!budgeted && (starts.size() != 1) && (starts.size() != 2 * size_t(pairs)))
+      ilike::stop(who + "initial_values has one initial value (for every chain) or one per chain (two per pair).");
+    check_initial_values(starts, entry_of(recipe, "declarations"), p.output.prepared.constants);
+    // (path_sampling()'s starts are independent draws from the prior, which cannot be told from chosen values)
+    const RecipeValue &draws = entry_of(recipe, "ilike_starts_are_draws");
+    if ((starts.size() > 1) && !((draws.kind() == RecipeValue::Kind::Logical) && (draws.size() == 1) && draws.as_bool()))
+      check_unbiased_starts(starts);
+  }
+  const RecipeValue weights = p.method_or_none("mcmc_weights");
+  p.make_folder(options);
+  const double seed = p.settle_seed(options["seed"]);
+
+  // the model's random variables that no move changes (from the file; none when not known): a pair
+  // whose chains start apart in one is refused
+  auto texts = [&](const char *name) {
+    std::vector<std::string> found;
+    const std::function<void(const RecipeValue &)> take = [&](const RecipeValue &x) {
+      for (size_t i = 0; x.is_list() && (i < x.size()); ++i)
+        take(x[i]);
+      if (x.is_string())
+        for (const std::string &text : x.strings())
+          found.push_back(text);
+    };
+    take(entry_of(recipe, name));
+    return found;
+  };
+  // moves whose proposal the user wrote, without changes = [...]: the check is off
+  std::vector<std::string> unknown;
+  for (const std::string &name : texts("unknown_changes"))
+    if (std::find(unknown.begin(), unknown.end(), name) == unknown.end())
+      unknown.push_back(name);
+  if (!unknown.empty())
+  {
+    const bool several = unknown.size() > 1;
+    std::string names;
+    for (const std::string &name : unknown)
+      names += (names.empty() ? "" : ", ") + name;
+    p.message(who + "move" + (several ? "s " : " ") + names + " do" + (several ? "" : "es") + " not say which variables " + (several ? "they change" : "it changes") +
+              ", so variables that no move changes are not checked (a pair whose chains start apart in one never meets). "
+              "To check them, give such a move changes = [...], e.g. metropolis(cpp::f, changes = [theta]).");
+  }
+
+  options.set("initial_values", starts);
+  options.set("weights", weights);
+  p.output.options = options.all();
+  // (what is made of the meeting times, and the rounds of a run with a budget)
+  p.output.front_end_part = RecipeValue::list();
+  for (const char *name : {"pairs", "burn_in", "length", "lag", "cap", "workers", "budget"})
+    p.output.front_end_part.push_back(options[name], name);
+  p.output.runner = [recipe, constants = p.output.prepared.constants, number_of_starts = starts.size(), points = start.points, power,
+                     // (not used by the pairs, which have their own stopping rule)
+                     termination = method_with("iterations", "1"), weights, pairs, length, lag, unmoved = texts("unmoved_variables"), cap, parallel,
+                     grain_size = options.count("grain_size"), prefix = p.output.folder->prefix(), seed](const RecipeValue &changes) {
+    const size_t pairs_now = changes.contains("pairs") ? changes["pairs"].as_size_t() : size_t(pairs);
+    const auto starting_points = [&]() {
+      std::vector<Parameters> output = (number_of_starts > 0) ? points() : std::vector<Parameters>();
+      output.reserve(2 * pairs_now);
+      while ((number_of_starts == 1) && (output.size() < 2 * pairs_now))
+        output.push_back(output[0].deep_copy());
+      for (Parameters &values : output)
+        if (!power.name.empty())
+        {
+          const arma::mat value = values[power.given];
+          values.erase_variable(power.given);
+          values[power.name] = value;
+        }
+      return output;
+    };
+    RecipeValue result = RecipeValue::list();
+    result.push_back(RecipeValue::integers(do_unbiased_mcmc(
+                         recipe, constants, proposal_parameters(constants, recipe), number_of_starts > 0, starting_points, termination, weights, pairs_now, size_t(length), size_t(lag),
+                         unmoved, changes.contains("cap") ? changes["cap"].as_size_t() : size_t(cap), parallel, grain_size,
+                         changes.contains("prefix") ? changes["prefix"].as_string() : prefix,
+                         size_t(seed + (changes.contains("add_to_seed") ? changes["add_to_seed"].as_double() : 0.0)))),
+                     "value");
+    return result;
+  };
+}
+
+// ---- mean-field and Gaussian approximations
+
+bool contains_text(const RecipeValue &x, const std::string &text)
+{
+  if (x.is_string())
+    for (const std::string &s : x.strings())
+      if (s.find(text) != std::string::npos)
+        return true;
+  for (size_t i = 0; x.is_list() && (i < x.size()); ++i)
+    if (contains_text(x[i], text))
+      return true;
+  return false;
+}
+
+// MFDS for a hierarchical model: Gaussian data with known noise, and a prior that is not one Gaussian
+// because its arguments read parameters. Its first stage is run here: every group of parameters is
+// fitted with a wide working prior, and points are kept for each. The second, chains for the
+// hyperparameters on a density made of those points, is the front end's.
+void prepare_hierarchical_mfds(Preparation &p, Options &options, const RecipeValue &start_values, const std::function<std::vector<Parameters>()> &start_points,
+                               double delta_t, double tolerance, double iterations, double members)
+{
+  RecipeValue &recipe = p.recipe();
+  const double draws = options["draws"].as_double(), df = options["df"].as_double(), prior_weight = options["prior_weight"].as_double();
+  const RecipeValue mfds = recipe["mfds"], working = options["working_prior"];
+  const bool started = start_values.is_list() && (start_values.size() > 0);
+  const double seed = p.settle_seed(options["seed"]);
+  if (!p.request.to_describe)
+  {
+    if (options["noise"].as_string() == "estimated")
+      ilike::stop("MFDS: noise = estimated is not available for a hierarchical model, whose groups are fitted with the known noise.");
+    if (entry_of(mfds, "mean").is_null())
+      ilike::stop("MFDS: a hierarchical model needs Gaussian data with a covariance that depends on no parameter, or on hyperparameters only, but " +
+                  entry_of(mfds, "noise_reason").as_string() + ".");
+    const RecipeValue &methods = entry_of(recipe, "method");
+    for (size_t i = 0; methods.is_list() && (i < methods.size()); ++i)
+      if (!entry_of(methods[i], "enk_shifter").is_null() && !contains_text(entry_of(methods[i]["enk_shifter"], "type"), "adjustment"))
+        ilike::stop("MFDS: the groups of a hierarchical model are moved by the adjustment update: remove the shifter, or use adjustment().");
+    if (entry_of(recipe, "order_of_mcmc").size() == 0)
+    {
+      std::string reason = mfds["prior_reason"].as_string();
+      const std::string aside = " (a prior with parameters in its arguments is not Gaussian)";
+      const size_t at = reason.find(aside);
+      if (at != std::string::npos)
+        reason.erase(at, aside.size());
+      ilike::stop("MFDS: " + reason + ", so this is a hierarchical model, whose hyperparameters are sampled by MCMC after the ensemble: give the algorithm "
+                  "section a move for them, e.g. move m = metropolis(mvnorm_rw([mu, tau], [[0.5, 0], [0, 0.5]]), adapt = scaled_am()), and "
+                  "termination = iterations(10000).");
+    }
+    bool good = working.is_list();
+    for (size_t i = 0; good && (i < working.size()); ++i)
+      good = working[i].is_numeric() && !working.name_of(i).empty();
+    if (!good)
+      ilike::stop("MFDS: working_prior is a named list, e.g. list(theta = c(0, 5)): each parameter's mean and sd (on the log scale for a positive parameter).");
+  }
+  const double chains = options.whole("number_of_chains", 1.0, "MFDS: number_of_chains must be a positive whole number.");
+  p.make_folder(options);
+
+  options.set("hierarchical", true);
+  p.output.options = options.all();
+  RecipeValue part = RecipeValue::list();
+  for (const char *name : {"hierarchical", "draws", "tolerance", "parallel"})
+    part.push_back(options[name], name);
+  part.push_back(seed, "seed");
+  p.output.front_end_part = part;
+  p.output.runner = [recipe, constants = p.output.prepared.constants, members, iterations, delta_t, tolerance, draws, df, prior_weight, working, started,
+                     start_points, chains, seed](const RecipeValue &) {
+    RecipeValue working_values = RecipeValue::list();
+    for (size_t i = 0; i < working.size(); ++i)
+      working_values.push_back(working[i].as_doubles(), working.name_of(i));
+    RecipeValue fit = do_mfds_groups(recipe, constants, size_t(members), size_t(iterations), delta_t, tolerance, size_t(draws), df, prior_weight, working_values, started,
+                                     [&]() { return started ? start_points()[0] : Parameters(); }, size_t(seed));
+    // where the chains of the second stage start, if that was not given and the prior can be simulated
+    if (!started && (entry_of(fit, "improper").size() == 0))
+      fit.push_back(do_mfds_groups_start(recipe, constants, size_t(chains), size_t(seed + 1.0)), "starts");
+    return fit;
+  };
+}
+
+void prepare_mfds(Preparation &p)
+{
+  reset_informs();
+  PreparationOptions allowed;
+  allowed.transform_allowed = true;
+  if (!p.prepare_the_recipe(allowed))
+    return;
+  p.note_what_is_read();
+  Options options(p.request, p.output.prepared.settings, false);
+  const RecipeValue &name = entry_of(p.request.options, "results_name");
+  if (name.is_null() || (name.is_string() && (name.size() == 1) && name.as_string().empty()))
+    ilike::stop("MFDS: results_name is needed (the ensembles are the output).");
+  const double delta_t = options.between("delta_t", 0.0, 1.0, "MFDS: delta_t must be a number between 0 and 1.");
+  const RecipeValue noise_given = options["noise"];
+  const std::string noise = (noise_given.is_string() && (noise_given.size() == 1)) ? noise_given.as_string() : "";
+  if ((noise != "auto") && (noise != "known") && (noise != "estimated"))
+    ilike::stop("MFDS: noise must be auto, known or estimated.");
+  // the stopping rule: with a tolerance, or when no number of iterations is given
+  const double infinity = std::numeric_limits<double>::infinity();
+  const bool tolerance_given = !options["tolerance"].is_null();
+  if (tolerance_given)
+    options.between("tolerance", 0.0, infinity, "MFDS: tolerance must be a positive number.");
+  else
+    options.set("tolerance", options["number_of_iterations"].is_null() ? 0.01 : 0.0);
+  const double tolerance = options["tolerance"].as_double();
+  if (options["number_of_iterations"].is_null())
+    options.set("number_of_iterations", 1000.0);
+  const double iterations = options.whole("number_of_iterations", 1.0, "MFDS: number_of_iterations must be a positive whole number.");
+  const double members = options.whole("number_of_ensemble_members", 2.0, "MFDS: number_of_ensemble_members must be a whole number of at least 2.");
+  const RecipeValue &grain_given = options["grain_size"]; // (infinite: all the members in one chunk)
+  if (!grain_given.is_real() || (grain_given.size() != 1) || (grain_given.as_double() != std::numeric_limits<double>::infinity()))
+    options.whole("grain_size", 1.0, "MFDS: grain_size must be a positive whole number.");
+  const size_t grain_size = options.count("grain_size");
+  const bool correct = options.is_true("correct"), draws_given = options.has_been_given("draws");
+  RecipeValue &recipe = p.recipe();
+  const bool own_transform = !entry_of(recipe, "mfds_transform").is_null();
+  options.set("tolerance_given", tolerance_given);
+  options.set("correct", correct);
+  options.set("draws_given", draws_given);
+  options.set("shifter", p.method("enk_shifter"));
+
+  // a hierarchical model: another method
+  const RecipeValue mfds = entry_of(recipe, "mfds");
+  if (!mfds.is_null() && contains_text(entry_of(mfds, "prior_reason"), "depends on") && entry_of(mfds, "simulate_reason").is_null())
+  {
+    if (own_transform)
+      ilike::stop("MFDS: transform = cpp::f is not available for a hierarchical model.");
+    if (correct)
+      ilike::stop("MFDS: correct = TRUE is not needed for a hierarchical model: its answer does not rest on MFDS's approximation, which only places the points.");
+    options.whole("draws", 10.0, "MFDS: draws must be a whole number of at least 10.");
+    if (!draws_given)
+      options.set("draws", 1000.0);
+    const std::string message = "MFDS: df is a positive number, and prior_weight a proportion from 0 to less than 1.";
+    if (!(options["df"].is_real() && (options["df"].size() == 1) && (options["df"].as_double() == infinity)))
+      options.between("df", 0.0, infinity, message);
+    options.between("prior_weight", -std::numeric_limits<double>::min(), 1.0, message);
+    const StartingValues start = p.front_end.starting_values ? p.front_end.starting_values(0.0) : StartingValues();
+    prepare_hierarchical_mfds(p, options, start.values, start.points, delta_t, tolerance, iterations, members);
+    return;
+  }
+  if (options["working_prior"].size() > 0)
+    ilike::stop("MFDS: working_prior is for hierarchical models, and this model's prior has fixed arguments.");
+  // transform = cpp::f gives the file's prior another meaning than elsewhere, so no other algorithm
+  // can correct the run
+  if (correct)
+  {
+    if (own_transform)
+      ilike::stop("MFDS: correct = TRUE is not available with transform = cpp::f, with which the file's prior is that of the Gaussian before "
+                  "the transformation: write the transformation as a deterministic node (u ~ norm(0, 1), theta <- exp(u)) instead.");
+    const RecipeValue &language = entry_of(recipe, "language");
+    if (!language.is_string() || (language.as_string() != "ilike"))
+      ilike::stop("MFDS: correct = TRUE needs a recipe in the ilike language.");
+    options.whole("draws", 1.0, "MFDS: draws must be a positive whole number.");
+  }
+  const bool parallel = options.flag("parallel");
+  p.prepare_threads(parallel);
+  p.make_folder(options);
+  const double seed = p.settle_seed(options["seed"]);
+
+  p.output.options = options.all();
+  // (the correction, by importance sampling, and the note on the folder that the transformation was the user's)
+  RecipeValue part = RecipeValue::list();
+  part.push_back(own_transform, "own_transform");
+  for (const char *option : {"correct", "draws", "df", "prior_weight", "parallel"})
+    part.push_back(options[option], option);
+  part.push_back(seed + (iterations + 2.0) * (members + 1.0), "next_seed"); // (after those of the run)
+  p.output.front_end_part = part;
+  p.output.runner = [recipe, constants = p.output.prepared.constants, members, iterations, delta_t, to_store = std::max(size_t(2), options.steps("iterations_to_store")),
+                     prefix = p.output.folder->prefix(), seed, parallel, grain_size, noise, tolerance, tolerance_given](const RecipeValue &) {
+    do_enkmfds(recipe, constants, size_t(members), size_t(iterations), delta_t, to_store, prefix, size_t(seed), parallel, grain_size, noise, tolerance, tolerance_given);
+    return RecipeValue();
+  };
+}
+
+// Whether every move of a section is an optimiser (a section written for MCMC is not one of them)
+bool all_moves_optimise(const RecipeValue &section)
+{
+  const std::string kind = "_proposal";
+  size_t moves = 0;
+  for (size_t i = 0; i < section.size(); ++i)
+  {
+    const std::string &name = section.name_of(i);
+    if ((name.size() < kind.size()) || (name.compare(name.size() - kind.size(), kind.size(), kind) != 0))
+      continue;
+    if ((name != "unadjusted_proposal") || !section[i].is_list())
+      return false;
+    for (size_t k = 0; k < section[i].size(); ++k, ++moves)
+    {
+      const RecipeValue &type = entry_of(entry_of(section[i][k], "unadjusted_proposal"), "type");
+      const std::string found = type.is_string() ? type.as_string() : "";
+      if ((found != "sgd") && (found != "adam") && (found != "newton") && (found != "lbfgs"))
+        return false;
+    }
+  }
+  return moves > 0;
+}
+
+void prepare_laplace(Preparation &p)
+{
+  const RecipeValue &given = p.request.recipe, &language = entry_of(given, "language"), &laplace = entry_of(given, "laplace");
+  if (!language.is_string() || (language.as_string() != "ilike"))
+    ilike::stop("Laplace: a recipe in the ilike language is needed.");
+  if (!entry_of(laplace, "variables").is_string())
+    ilike::stop("Laplace: the model has no parameters with distributions.");
+  // (the search moved a parameter that takes whole numbers between them, or stopped at the point given)
+  const RecipeValue &discrete = entry_of(laplace, "discrete");
+  if (discrete.size() > 0)
+  {
+    const std::string name = discrete.is_list() ? discrete.name_of(0) : "";
+    ilike::stop("Laplace: " + name + " is discrete (" + discrete[0].as_string() + "), so the posterior has no Gaussian approximation in it. Sum it out (integrate " + name +
+                " with enumeration, for a finite number of values), give it as data, or use MCMC or SMC.");
+  }
+  p.warn_flat_evidence("Laplace");
+  PreparationOptions allowed;
+  allowed.transform_allowed = true;
+  if (!p.prepare_the_recipe(allowed))
+    return;
+  Options options(p.request, p.output.prepared.settings, p.request.settings_checked);
+  const RecipeValue transform_given = options["transform"];
+  const std::string transform = (transform_given.is_string() && (transform_given.size() == 1)) ? transform_given.as_string() : "";
+  if ((transform != "auto") && (transform != "none"))
+    ilike::stop("Laplace: transform is \"auto\" or \"none\".");
+  // the scale: as the call says; or as the section's transform = ... does (auto, none, or a list); or auto
+  std::string scale = transform;
+  const RecipeValue &no_transform = entry_of(p.recipe(), "algorithm_transform_none");
+  if (!options.in_call("transform"))
+  {
+    if (!entry_of(p.recipe(), "algorithm_transform").is_null())
+      scale = "section";
+    else if ((no_transform.kind() == RecipeValue::Kind::Logical) && (no_transform.size() == 1) && no_transform.as_bool())
+      scale = "none";
+  }
+  if ((scale == "none") && !entry_of(laplace, "transform").is_null())
+    p.warning("Laplace: transform = none puts the Gaussian on the model's scale, where some parameters are bounded: "
+              "draws outside their supports have no density (with correct = TRUE their weights are not finite).");
+
+  // optimiser moves in the section: their optimum is the start. The front end runs them first
+  const int number = chosen_section(given, p.request.section);
+  const RecipeValue &sections = entry_of(given, "algorithms");
+  const std::string section = ((number >= 0) && sections.is_list() && (size_t(number) < sections.size())) ? sections.name_of(size_t(number)) : "";
+  const bool optimisers = !section.empty() && all_moves_optimise(sections[number]);
+  const std::vector<std::string> variables = laplace["variables"].strings();
+  auto check_start = [variables](const std::vector<std::string> &names) {
+    std::string lacking;
+    for (const std::string &name : variables)
+      if (std::find(names.begin(), names.end(), name) == names.end())
+        lacking += (lacking.empty() ? "" : ", ") + name;
+    if (!lacking.empty())
+      ilike::stop("Laplace: initial_values has no value for " + lacking + ".");
+  };
+  const RecipeValue start = options["initial_values"];
+  if (!optimisers && !p.request.to_describe)
+  {
+    if (start.is_null())
+      ilike::stop("Laplace: give initial_values (where the search for the mode starts), or optimiser moves in the algorithm section.");
+    check_start(start.names());
+  }
+  const bool correct = options.is_true("correct"), parallel = options.is_true("parallel");
+  p.prepare_threads(parallel);
+  p.make_folder(options);
+  // (seed = NULL asks for a new seed, here too, where the default is one seed)
+  const bool new_seed = options.in_call("seed") && entry_of(p.request.options, "seed").is_null();
+  const double seed = p.settle_seed(new_seed ? RecipeValue() : options["seed"]);
+  const double tolerance = options.number_or_infinity("tolerance");
+
+  options.set("scale", scale);
+  options.set("correct", correct);
+  options.set("optimisers", optimisers);
+  p.output.options = options.all();
+  RecipeValue part = RecipeValue::list();
+  part.push_back(optimisers, "optimisers");
+  part.push_back(section, "section");
+  part.push_back(tolerance, "tolerance");
+  part.push_back(seed, "seed");
+  p.output.front_end_part = part;
+  p.output.runner = [recipe = p.recipe(), constants = p.output.prepared.constants, initial_values = p.front_end.parameters, start, check_start, variables, scale, tolerance,
+                     iterations = options.finite_count("max_iterations"), draws = options.finite_count("draws"), correct, parallel, grain_size = options.count("grain_size"),
+                     prefix = p.output.folder->prefix(), seed, derivatives = options.text("derivatives")](const RecipeValue &changes) {
+    const bool changed = changes.contains("initial_values");
+    if (changed)
+      check_start(changes["initial_values"].names());
+    RecipeValue result = do_laplace(recipe, constants, [&]() { return proposal_parameters(constants, recipe); },
+                                    [&]() {
+                                      return changed ? parameters_of(changes["initial_values"]) : initial_values ? initial_values() : parameters_of(start);
+                                    }, variables, scale, tolerance, iterations, draws,
+                                    correct, parallel, grain_size, prefix, size_t(seed), derivatives);
+    result.push_back(variables, "variables");
+    result.push_back(scale, "scale"); // (for a proposal fitted to it)
+    return result;
   };
 }
 
@@ -1022,6 +1818,20 @@ std::unique_ptr<PreparedRun> prepare_run(const RunRequest &request, const FrontE
     prepare_smc_with_mcmc(preparation);
   else if (request.entry == "SMC_marginal")
     prepare_smc_marginal(preparation);
+  else if (request.entry == "PF")
+    prepare_particle_filter(preparation);
+  else if (request.entry == "KF")
+    prepare_kalman_filter(preparation);
+  else if (request.entry == "EnKF")
+    prepare_ensemble_kalman_filter(preparation);
+  else if (request.entry == "IENKI")
+    prepare_ensemble_inversion(preparation);
+  else if (request.entry == "unbiased_MCMC")
+    prepare_unbiased_mcmc(preparation);
+  else if (request.entry == "MFDS")
+    prepare_mfds(preparation);
+  else if (request.entry == "Laplace")
+    prepare_laplace(preparation);
   else if (request.entry == "evaluate_log")
     prepare_evaluation(preparation);
   else

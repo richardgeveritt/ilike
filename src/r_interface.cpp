@@ -217,16 +217,6 @@ SEXP prepare_recipe_in_core(const Rcpp::List &recipe, SEXP section, SEXP constan
   return with_told(output, told);
 }
 
-// [[Rcpp::export]]
-SEXP check_initial_values_in_core(const Rcpp::List &initial_values, SEXP declarations, SEXP constants)
-{
-  return or_refusal([&]() -> SEXP {
-    KeptObjects objects(R_XLEN_T_MAX); // (their ranges are checked)
-    ilike::check_initial_values(objects.take(initial_values), value_from_R(declarations), objects.take(constants));
-    return R_NilValue;
-  });
-}
-
 // The entry points and their options (entry_points.h).
 // [[Rcpp::export]]
 SEXP entry_points_table()
@@ -257,17 +247,19 @@ struct HeldRun
 {
   std::unique_ptr<ilike::PreparedRun> run;
   Rcpp::List recipe;
+  std::shared_ptr<Rcpp::RObject> smoothed; // (an array that a run of EnKF may make; empty for the others)
 };
 
 // options: those given in the call, by name; defaults: R's own for the others. calls: functions
 // that R is asked for, or NULL: seed_chosen(seed), starting_values(seed), may_replace(folder).
-// values: those of the variables at which a model is evaluated. describe: what write_algorithm()
-// needs is given back too. (rng = false: R's random state is left to the functions called, which
+// values: those of the variables at which a model is evaluated, or where a search starts. describe:
+// the run is only described: what write_algorithm() needs is given back. settings_checked: as in
+// RunRequest. (rng = false: R's random state is left to the functions called, which
 // set it and put it back. Rcpp would write its own copy over it at the end.)
 // [[Rcpp::export(rng = false)]]
 SEXP prepare_run_in_core(const std::string &entry, const Rcpp::List &recipe, SEXP section, SEXP constants, const Rcpp::List &options,
                          const Rcpp::List &defaults, const Rcpp::List &calls, SEXP values, int number_of_threads,
-                         bool can_compile_again, bool describe)
+                         bool can_compile_again, bool describe, bool settings_checked)
 {
   std::vector<ilike::Told> told;
   const Rcpp::RObject output = or_refusal([&]() -> SEXP {
@@ -285,6 +277,8 @@ SEXP prepare_run_in_core(const std::string &entry, const Rcpp::List &recipe, SEX
     request.defaults = take(defaults);
     request.number_of_threads = size_t(number_of_threads);
     request.can_compile_again = can_compile_again;
+    request.to_describe = describe;
+    request.settings_checked = settings_checked;
 
     ilike::FrontEnd front_end;
     Rcpp::RObject start; // (the starting values, once R has been asked)
@@ -312,6 +306,19 @@ SEXP prepare_run_in_core(const std::string &entry, const Rcpp::List &recipe, SEX
     if (recipe.containsElementNamed("continue_particles") && (TYPEOF(recipe["continue_particles"]) == VECSXP))
       front_end.continue_particles = [points = Rcpp::List(recipe["continue_particles"])]() { return ilike::make_initial_points(points); };
 
+    std::shared_ptr<Rcpp::RObject> smoothed;
+    if (entry == "EnKF")
+    {
+      smoothed = std::make_shared<Rcpp::RObject>();
+      front_end.smoothed_members = [smoothed](const std::vector<size_t> &sizes, const std::vector<std::string> &names) {
+        Rcpp::NumericVector members(sizes[0] * sizes[1] * sizes[2]);
+        *smoothed = members;
+        members.attr("dim") = Rcpp::IntegerVector::create(int(sizes[0]), int(sizes[1]), int(sizes[2]));
+        members.attr("dimnames") = Rcpp::List::create(R_NilValue, R_NilValue, Rcpp::wrap(names));
+        return &members[0];
+      };
+    }
+
     std::unique_ptr<ilike::PreparedRun> run = ilike::prepare_run(request, front_end, told);
     const ilike::PreparedRecipe &prepared = run->prepared;
     if (!prepared.compile_again.empty())
@@ -334,14 +341,18 @@ SEXP prepare_run_in_core(const std::string &entry, const Rcpp::List &recipe, SEX
         Rcpp::Named("ode_solvers") = ode_solvers_to_R(prepared.ode_solvers), Rcpp::Named("description") = to_describe);
     if (run->over_data)
       result["over_data"] = true;
-    if (!run->several_runs.is_null())
-      result["several_runs"] = Rcpp::RObject(recipe_to_R(run->several_runs));
+    if (!run->front_end_part.is_null())
+    {
+      result["front_end_part"] = Rcpp::RObject(recipe_to_R(run->front_end_part));
+      if (entry == "MFDS") // (the runs that follow are given the same)
+        result["constants"] = Rcpp::RObject(objects.give(prepared.constants));
+    }
     if (!run->sequence_to_check.is_null())
     {
       result["sequence_to_check"] = Rcpp::RObject(recipe_to_R(run->sequence_to_check));
       result["seed"] = run->seed;
     }
-    result["run"] = Rcpp::XPtr<HeldRun>(new HeldRun{std::move(run), recipe}, true);
+    result["run"] = Rcpp::XPtr<HeldRun>(new HeldRun{std::move(run), recipe, smoothed}, true);
     return result;
   });
   return with_told(output, told);
@@ -363,6 +374,22 @@ SEXP run_prepared(SEXP prepared, SEXP changes = R_NilValue, bool last = true)
   const RecipeValue result = run.run(Rf_isNull(changes) ? RecipeValue() : value_from_R(changes));
   if (result.is_null())
     return R_NilValue;
+  if (result.name_of(0) != "value") // (all that was found, by name)
+  {
+    Rcpp::List found = recipe_to_R(result);
+    if (result.contains("importance_log_evidence")) // (a number with attributes)
+      found["importance_log_evidence"] = result_to_R(result["importance_log_evidence"]);
+    return found;
+  }
+  if (!result[0].is_real()) // (the meeting times of pairs of chains)
+    return recipe_to_R(result[0]);
+  if (held->smoothed && !held->smoothed->isNULL())
+  {
+    Rcpp::NumericVector value = Rcpp::wrap(result[0].reals());
+    value.attr("smoothed") = *held->smoothed;
+    *held->smoothed = R_NilValue;
+    return value;
+  }
   // (a value with nothing beside it, as evaluate_log() gives: no need of what is below, which takes
   // as long as some evaluations)
   if ((result.size() == 1) && !run.adaptation_record)
@@ -380,6 +407,14 @@ SEXP run_prepared(SEXP prepared, SEXP changes = R_NilValue, bool last = true)
     made["restored_shifts"] = numbers;
   }
   return result_to_R(result, {"components", "models", "nodes"}, made);
+}
+
+// Lets go of a prepared run that is not made again (R would only do so when it next tidies its
+// memory): its folder is removed if nothing was written.
+// [[Rcpp::export(rng = false)]]
+void release_prepared(SEXP prepared)
+{
+  Rcpp::XPtr<HeldRun>(prepared)->run.reset();
 }
 
 // Which of the SMC samplers runs a section (smc_weighting() in runs.h). weighting: as given, or NULL.
@@ -485,28 +520,6 @@ double mirror_default_target(int d)
 // order of the function's arguments, but for those that only some runs read.
 
 // [[Rcpp::export]]
-Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
-                                     const Rcpp::List &algorithm_parameter_list_R, const Rcpp::List &initial_values,
-                                     const Rcpp::List &mcmc_termination_method_R,
-                                     const Rcpp::List &mcmc_weights_method_R, size_t number_of_pairs,
-                                     size_t length, size_t lag,
-                                     const std::vector<std::string> &unmoved_variables,
-                                     size_t cap,
-                                     bool parallel_in, size_t grain_size_in,
-                                     const std::string &results_name_in, size_t seed)
-{
-  const RecipeValue model = recipe_from_R(model_R);
-  const RecipeValue parameters = recipe_from_R(parameters_R);
-  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
-  const RecipeValue mcmc_termination_method = recipe_from_R(mcmc_termination_method_R);
-  const RecipeValue mcmc_weights_method = recipe_from_R(mcmc_weights_method_R);
-  return Rcpp::wrap(ilike::do_unbiased_mcmc(
-      model, parameters, algorithm_parameters, initial_values.size() > 0,
-      [&]() { return ilike::make_initial_points(initial_values); }, mcmc_termination_method, mcmc_weights_method,
-      number_of_pairs, length, lag, unmoved_variables, cap, parallel_in, grain_size_in, results_name_in, seed));
-}
-
-// [[Rcpp::export]]
 Rcpp::DataFrame do_dc_tree(const Rcpp::List &model_R, const Rcpp::List &parameters_R, size_t seed)
 {
   const RecipeValue model = recipe_from_R(model_R);
@@ -521,107 +534,6 @@ Rcpp::DataFrame do_dc_tree_given(const Rcpp::List &model_R, const Rcpp::List &pa
   const RecipeValue parameters = recipe_from_R(parameters_R);
   const Parameters given = ilike::list_to_parameters(given_R);
   return table_to_R(ilike::do_dc_tree_given(model, parameters, given, seed));
-}
-
-// [[Rcpp::export]]
-double
-do_enki(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
-        const Rcpp::List &algorithm_parameter_list_R, size_t number_of_ensemble_members,
-        const Rcpp::List &mcmc_termination_method_R, const Rcpp::List &mcmc_weights_method_R,
-        const Rcpp::List &enk_sequencer_method_R, const Rcpp::List &adaptive_target_method_R,
-        const Rcpp::List &enk_termination_method_R, size_t enk_iterations_to_store,
-        bool write_to_file_at_each_iteration, bool parallel_in,
-        size_t grain_size_in, const std::string &results_name_in, size_t seed)
-{
-  const RecipeValue model = recipe_from_R(model_R);
-  const RecipeValue parameters = recipe_from_R(parameters_R);
-  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
-  const RecipeValue mcmc_termination_method = recipe_from_R(mcmc_termination_method_R);
-  const RecipeValue mcmc_weights_method = recipe_from_R(mcmc_weights_method_R);
-  const RecipeValue enk_sequencer_method = recipe_from_R(enk_sequencer_method_R);
-  const RecipeValue adaptive_target_method = recipe_from_R(adaptive_target_method_R);
-  const RecipeValue enk_termination_method = recipe_from_R(enk_termination_method_R);
-  return ilike::do_enki(
-      model, parameters, algorithm_parameters, number_of_ensemble_members, mcmc_termination_method,
-      mcmc_weights_method, enk_sequencer_method, adaptive_target_method, enk_termination_method,
-      enk_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed);
-}
-
-// [[Rcpp::export]]
-void do_enkmfds(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
-                size_t number_of_ensemble_members, size_t number_of_iterations,
-                double delta_t, size_t iterations_to_store,
-                const std::string &results_name_in, size_t seed,
-                bool parallel_in, size_t grain_size_in,
-                const std::string &noise, double tolerance, bool tolerance_given)
-{
-  const RecipeValue model = recipe_from_R(model_R);
-  const RecipeValue parameters = recipe_from_R(parameters_R);
-  ilike::do_enkmfds(
-      model, parameters, number_of_ensemble_members, number_of_iterations, delta_t, iterations_to_store,
-      results_name_in, seed, parallel_in, grain_size_in, noise, tolerance, tolerance_given);
-}
-
-// [[Rcpp::export]]
-double do_kalman_filter(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
-                        const Rcpp::List &algorithm_parameter_list_R,
-                        size_t kf_iterations_to_store,
-                        bool write_to_file_at_each_iteration,
-                        const std::string &results_name_in,
-                        double steady_state)
-{
-  const RecipeValue model = recipe_from_R(model_R);
-  const RecipeValue parameters = recipe_from_R(parameters_R);
-  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
-  return ilike::do_kalman_filter(
-      model, parameters, algorithm_parameters, kf_iterations_to_store, write_to_file_at_each_iteration,
-      results_name_in, steady_state);
-}
-
-// The smoothed members are written straight into R's memory.
-// [[Rcpp::export]]
-Rcpp::NumericVector do_ensemble_kalman_filter(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
-                                 const Rcpp::List &algorithm_parameter_list_R,
-                                 size_t number_of_ensemble_members,
-                                 size_t enk_iterations_to_store,
-                                 bool write_to_file_at_each_iteration,
-                                 bool parallel_in, size_t grain_size_in,
-                                 const std::string &results_name_in, size_t seed)
-{
-  const RecipeValue model = recipe_from_R(model_R);
-  const RecipeValue parameters = recipe_from_R(parameters_R);
-  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
-  Rcpp::RObject smoothed;
-  Rcpp::NumericVector result = Rcpp::NumericVector::create(ilike::do_ensemble_kalman_filter(
-      model, parameters, algorithm_parameters, number_of_ensemble_members, enk_iterations_to_store,
-      write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed,
-      [&](const std::vector<size_t> &sizes, const std::vector<std::string> &names) {
-        Rcpp::NumericVector members(sizes[0]*sizes[1]*sizes[2]);
-        smoothed = members;
-        members.attr("dim") = Rcpp::IntegerVector::create(int(sizes[0]), int(sizes[1]), int(sizes[2]));
-        members.attr("dimnames") = Rcpp::List::create(R_NilValue, R_NilValue, Rcpp::wrap(names));
-        return members.begin();
-      }));
-  if (!smoothed.isNULL())
-    result.attr("smoothed") = smoothed;
-  return result;
-}
-
-// [[Rcpp::export]]
-Rcpp::NumericVector do_particle_filter(const Rcpp::List &model_R, const Rcpp::List &parameters_R,
-                          const Rcpp::List &algorithm_parameter_list_R,
-                          size_t number_of_particles,
-                          size_t smc_iterations_to_store,
-                          bool write_to_file_at_each_iteration,
-                          bool parallel_in, size_t grain_size_in,
-                          const std::string &results_name_in, size_t seed)
-{
-  const RecipeValue model = recipe_from_R(model_R);
-  const RecipeValue parameters = recipe_from_R(parameters_R);
-  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
-  return result_to_R(ilike::do_particle_filter(
-      model, parameters, algorithm_parameters, number_of_particles, smc_iterations_to_store,
-      write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed));
 }
 
 // [[Rcpp::export]]
@@ -858,26 +770,6 @@ Rcpp::NumericVector do_recipe_factor_index(const Rcpp::List &holder)
 // ---- Laplace and INLA (algorithm_interface.cpp)
 
 // [[Rcpp::export]]
-Rcpp::List do_laplace(const Rcpp::List &model_R, const Rcpp::List &model_parameters_R,
-                      const Rcpp::List &algorithm_parameter_list_R, const Rcpp::List &initial_R,
-                      const std::vector<std::string> &variables, const std::string &transform_source,
-                      double tolerance, size_t max_iterations, size_t draws, bool correct,
-                      bool parallel_in, size_t grain_size_in, const std::string &results_name_in, size_t seed,
-                      const std::string &derivatives)
-{
-  const RecipeValue model = value_from_R(model_R);
-  const RecipeValue model_parameters = value_from_R(model_parameters_R);
-  const RecipeValue result = ilike::do_laplace(
-      model, model_parameters, values_of(algorithm_parameter_list_R), values_of(initial_R), variables,
-      transform_source, tolerance, max_iterations, draws, correct, parallel_in, grain_size_in, results_name_in, seed,
-      derivatives);
-  Rcpp::List out = recipe_to_R(result);
-  if (result.contains("importance_log_evidence")) // (a number with attributes)
-    out["importance_log_evidence"] = result_to_R(result["importance_log_evidence"]);
-  return out;
-}
-
-// [[Rcpp::export]]
 Rcpp::List do_inla_points(const Rcpp::List &model_R, const Rcpp::List &model_parameters_R,
                           const Rcpp::List &algorithm_parameter_list_R, const Rcpp::List &initial_R,
                           const std::vector<std::string> &variables, const std::string &transform_source,
@@ -898,26 +790,6 @@ Rcpp::List do_inla_points(const Rcpp::List &model_R, const Rcpp::List &model_par
 }
 
 // ---- MFDS for a hierarchical model (mfds_groups.cpp)
-
-// working: a named list, each variable's mean and sd. start: a named list of
-// starting values, converted only in the runs that read them, so that a value
-// of the wrong type is refused in those runs only.
-// [[Rcpp::export]]
-Rcpp::List do_mfds_groups(const Rcpp::List &model_R, const Rcpp::List &parameters_R, size_t number_of_ensemble_members,
-                          size_t number_of_iterations, double delta_t, double tolerance, size_t points, double df,
-                          double prior_weight, const Rcpp::List &working, const Rcpp::List &start, size_t seed)
-{
-  RecipeValue working_values = RecipeValue::list();
-  if (working.size() > 0)
-  {
-    const std::vector<std::string> names = Rcpp::as<std::vector<std::string>>(working.names());
-    for (size_t w = 0; w < names.size(); ++w)
-      working_values.push_back(Rcpp::as<std::vector<double>>(working[w]), names[w]);
-  }
-  return recipe_to_R(ilike::do_mfds_groups(recipe_from_R(model_R), recipe_from_R(parameters_R), number_of_ensemble_members,
-                                           number_of_iterations, delta_t, tolerance, points, df, prior_weight, working_values,
-                                           start.size() > 0, [&]() { return ilike::list_to_parameters(start); }, seed));
-}
 
 // The log target of the second stage, as a likelihood function of a recipe.
 // [[Rcpp::export]]

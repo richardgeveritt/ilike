@@ -1819,7 +1819,7 @@ write_algorithm <- function(call, format = c("latex", "markdown"), file = NULL, 
   captured = function(prepared_call)
   {
     before = .ilike_env$describing
-    .ilike_env$describing = TRUE # (prepare_run() gives back what is described)
+    .ilike_env$describing = runs # (prepare_run() gives back what is described, and nothing is run)
     on.exit(.ilike_env$describing <- before)
     withRestarts({
       withCallingHandlers(suppressMessages(eval(prepared_call, caller)),

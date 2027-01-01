@@ -106,6 +106,9 @@ test_that("store chooses the variables written by MCMC, IS and SMC", {
   x = ilike::load_smc_output("st_smc_all"); y = ilike::load_smc_output("st_smc_some")
   expect_identical(y$Value, x$Value[x$ParameterName == "s"])
   # a variable padded to an indicator's largest value needs the indicator too
-  expect_error(ilike:::set_stored_variables(list(padded_variables = "x", padded_indicators = "k"), "x"), "so k must be stored too")
+  padded = recipe
+  padded$padded_variables = "b"
+  padded$padded_indicators = "s"
+  expect_error(ilike::MCMC(padded, results_name = "", initial_values = start, algorithm = "mcmc", store = "b"), "so s must be stored too")
   expect_error(ilike::MCMC(recipe, results_name = "", initial_values = start, algorithm = "mcmc", store = 3), "store is a vector of the names")
 })

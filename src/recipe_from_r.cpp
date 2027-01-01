@@ -98,11 +98,6 @@ RecipeValue recipe_from_R(SEXP x)
   // set: the names looked up in it are noted, for check_section_keys)
   if (recipe.is_list() && recipe.contains("ilike_section_keys"))
   {
-    // (and the entries that the package's R code read itself, which it has
-    // noted by now: R code runs before the engine is called, not during it)
-    Rcpp::Environment package = Rcpp::Environment::namespace_env("ilike");
-    Rcpp::Function read = package["section_entries_read_in_r"];
-    recipe.set("ilike_read_by_front_end", RecipeValue(Rcpp::as<std::vector<std::string>>(read())));
     recipe.track_lookups();
     // (and in each method entry: {smc_sequence: ...}, {mcmc_termination: ...}, ...)
     if (recipe.contains("method") && recipe["method"].is_list())

@@ -1,5 +1,5 @@
 # The seed of a run: the default (src/run_preparation.cpp), and R's own generator, which a run sets
-# from its seed only when the model draws in R (seed_run() in R/utils.R).
+# from its seed only when the model draws in R (prepare_run() in R/entry_points.R).
 
 model_file = function(..., env = parent.frame())
 {
@@ -21,11 +21,11 @@ test_that("the default seed is a whole number below 2^53, another at each call",
 })
 
 test_that("a seed that is not one number is refused", {
-  recipe = list(draws_in_r = FALSE)
+  recipe = ilike::compile(system.file("extdata", "lang_ssm_one_line.ilike", package = "ilike"))
+  run = function(seed) suppressMessages(as.numeric(ilike::PF(recipe, number_of_particles = 5, seed = seed)))
   for (seed in list("a", "5", NA, NA_real_, TRUE, Inf, NaN, c(1, 2), numeric(0), list(1)))
-    expect_error(ilike:::seed_run(recipe, seed), "seed is one whole number.", fixed = TRUE)
-  expect_identical(ilike:::seed_run(recipe, 5), 5)
-  expect_identical(ilike:::seed_run(recipe, 5L), 5L)
+    expect_error(run(seed), "seed is one whole number.", fixed = TRUE)
+  expect_identical(run(5), run(5L))
 })
 
 test_that("C++ that draws from R's generator is told from C++ that draws from ilike's", {
@@ -78,8 +78,10 @@ test_that("a run leaves R's generator as it was, unless the model draws in R", {
     recipe = with_cpp(draw)
     expect_true(recipe$draws_in_r && recipe$cpp_draws_in_r && !recipe$uses_r_functions, label = draw)
     expect_identical(value(recipe, 1), value(recipe, 2), label = draw)
-    expect_warning(ilike:::prepare_parallel(recipe, TRUE), "draws from R's random number generator", fixed = TRUE)
-    expect_silent(ilike:::prepare_parallel(recipe, FALSE))
+    # (one importance point: nothing is shared between threads)
+    one = function(parallel) suppressMessages(as.numeric(ilike::IS(recipe, number_of_importance_points = 1, seed = 4, parallel = parallel)))
+    expect_warning(one(TRUE), "draws from R's random number generator", fixed = TRUE)
+    expect_silent(one(FALSE))
   }
   expect_false(with_cpp("rnorm(rng, 0.0, 1.0)")$draws_in_r)
 })

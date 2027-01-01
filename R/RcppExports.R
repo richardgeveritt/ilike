@@ -13,10 +13,6 @@ prepare_recipe_in_core <- function(recipe, section, constants_given, transform_a
     .Call(`_ilike_prepare_recipe_in_core`, recipe, section, constants_given, transform_allowed, likelihood_allowed, imports_complete, sets_constants, can_compile_again)
 }
 
-check_initial_values_in_core <- function(initial_values, declarations, constants) {
-    .Call(`_ilike_check_initial_values_in_core`, initial_values, declarations, constants)
-}
-
 entry_points_table <- function() {
     .Call(`_ilike_entry_points_table`)
 }
@@ -29,12 +25,16 @@ options_set_by_section <- function(entry, settings, given, ignore_unknown) {
     .Call(`_ilike_options_set_by_section`, entry, settings, given, ignore_unknown)
 }
 
-prepare_run_in_core <- function(entry, recipe, section, constants, options, defaults, calls, values, number_of_threads, can_compile_again, describe) {
-    .Call(`_ilike_prepare_run_in_core`, entry, recipe, section, constants, options, defaults, calls, values, number_of_threads, can_compile_again, describe)
+prepare_run_in_core <- function(entry, recipe, section, constants, options, defaults, calls, values, number_of_threads, can_compile_again, describe, settings_checked) {
+    .Call(`_ilike_prepare_run_in_core`, entry, recipe, section, constants, options, defaults, calls, values, number_of_threads, can_compile_again, describe, settings_checked)
 }
 
 run_prepared <- function(prepared, changes = NULL, last = TRUE) {
     .Call(`_ilike_run_prepared`, prepared, changes, last)
+}
+
+release_prepared <- function(prepared) {
+    invisible(.Call(`_ilike_release_prepared`, prepared))
 }
 
 smc_weighting_in_core <- function(recipe, section, weighting) {
@@ -93,36 +93,12 @@ mirror_default_target <- function(d) {
     .Call(`_ilike_mirror_default_target`, d)
 }
 
-do_unbiased_mcmc <- function(model_R, parameters_R, algorithm_parameter_list_R, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_pairs, length, lag, unmoved_variables, cap, parallel_in, grain_size_in, results_name_in, seed) {
-    .Call(`_ilike_do_unbiased_mcmc`, model_R, parameters_R, algorithm_parameter_list_R, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_pairs, length, lag, unmoved_variables, cap, parallel_in, grain_size_in, results_name_in, seed)
-}
-
 do_dc_tree <- function(model_R, parameters_R, seed) {
     .Call(`_ilike_do_dc_tree`, model_R, parameters_R, seed)
 }
 
 do_dc_tree_given <- function(model_R, parameters_R, given_R, seed) {
     .Call(`_ilike_do_dc_tree_given`, model_R, parameters_R, given_R, seed)
-}
-
-do_enki <- function(model_R, parameters_R, algorithm_parameter_list_R, number_of_ensemble_members, mcmc_termination_method_R, mcmc_weights_method_R, enk_sequencer_method_R, adaptive_target_method_R, enk_termination_method_R, enk_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed) {
-    .Call(`_ilike_do_enki`, model_R, parameters_R, algorithm_parameter_list_R, number_of_ensemble_members, mcmc_termination_method_R, mcmc_weights_method_R, enk_sequencer_method_R, adaptive_target_method_R, enk_termination_method_R, enk_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed)
-}
-
-do_enkmfds <- function(model_R, parameters_R, number_of_ensemble_members, number_of_iterations, delta_t, iterations_to_store, results_name_in, seed, parallel_in, grain_size_in, noise, tolerance, tolerance_given) {
-    invisible(.Call(`_ilike_do_enkmfds`, model_R, parameters_R, number_of_ensemble_members, number_of_iterations, delta_t, iterations_to_store, results_name_in, seed, parallel_in, grain_size_in, noise, tolerance, tolerance_given))
-}
-
-do_kalman_filter <- function(model_R, parameters_R, algorithm_parameter_list_R, kf_iterations_to_store, write_to_file_at_each_iteration, results_name_in, steady_state) {
-    .Call(`_ilike_do_kalman_filter`, model_R, parameters_R, algorithm_parameter_list_R, kf_iterations_to_store, write_to_file_at_each_iteration, results_name_in, steady_state)
-}
-
-do_ensemble_kalman_filter <- function(model_R, parameters_R, algorithm_parameter_list_R, number_of_ensemble_members, enk_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed) {
-    .Call(`_ilike_do_ensemble_kalman_filter`, model_R, parameters_R, algorithm_parameter_list_R, number_of_ensemble_members, enk_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed)
-}
-
-do_particle_filter <- function(model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, smc_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed) {
-    .Call(`_ilike_do_particle_filter`, model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, smc_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed)
 }
 
 do_particle_filter_with_policy <- function(model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, A_R, b_R, c_R, seed) {
@@ -177,16 +153,8 @@ do_recipe_factor_index <- function(holder) {
     .Call(`_ilike_do_recipe_factor_index`, holder)
 }
 
-do_laplace <- function(model_R, model_parameters_R, algorithm_parameter_list_R, initial_R, variables, transform_source, tolerance, max_iterations, draws, correct, parallel_in, grain_size_in, results_name_in, seed, derivatives) {
-    .Call(`_ilike_do_laplace`, model_R, model_parameters_R, algorithm_parameter_list_R, initial_R, variables, transform_source, tolerance, max_iterations, draws, correct, parallel_in, grain_size_in, results_name_in, seed, derivatives)
-}
-
 do_inla_points <- function(model_R, model_parameters_R, algorithm_parameter_list_R, initial_R, variables, transform_source, points_z, seed, draws_per_point, simplified_elements, simplified_required, check_draws, check_method, check_moves, check_rho, simplified_cutoff) {
     .Call(`_ilike_do_inla_points`, model_R, model_parameters_R, algorithm_parameter_list_R, initial_R, variables, transform_source, points_z, seed, draws_per_point, simplified_elements, simplified_required, check_draws, check_method, check_moves, check_rho, simplified_cutoff)
-}
-
-do_mfds_groups <- function(model_R, parameters_R, number_of_ensemble_members, number_of_iterations, delta_t, tolerance, points, df, prior_weight, working, start, seed) {
-    .Call(`_ilike_do_mfds_groups`, model_R, parameters_R, number_of_ensemble_members, number_of_iterations, delta_t, tolerance, points, df, prior_weight, working, start, seed)
 }
 
 do_mfds_groups_target <- function() {

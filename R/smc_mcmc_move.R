@@ -93,9 +93,9 @@ SMC_with_MCMC = function(recipe,
       if (isTRUE(run$over_data))
         write_data_record(run$recipe, run$results_directory) # (which continue_SMC checks the recipe's data against)
     }, add = TRUE)
-  if (is.null(run$several_runs))
+  if (is.null(run$front_end_part))
     return(run_prepared(run$run))
-  if (isTRUE(run$several_runs$unbiased)) nested_sampling_twice(run) else smc_rounds(run)
+  if (isTRUE(run$front_end_part$unbiased)) nested_sampling_twice(run) else smc_rounds(run)
 }
 
 # (path-sampling.md PS-15) a parameter sequence's factors = [...] that leaves out a factor reading s:
@@ -114,7 +114,7 @@ check_run_sequence = function(run, algorithm, constants, who)
 # whose evidence estimate is unbiased (arXiv-1805.03924, remark 2)
 nested_sampling_twice = function(run)
 {
-  several = run$several_runs
+  several = run$front_end_part
   if (!identical(as.numeric(several$rounds), 1))
     stop("SMC_with_MCMC: unbiased = TRUE (nested sampling) and rounds are not available together.", call. = FALSE)
   sequence = several$sequence
@@ -177,7 +177,7 @@ round_adaptation_map = function(previous_schedule, previous_cess, n, recorded, v
 # design in dev/algorithms/smc.md OA2): see the rounds argument
 smc_rounds = function(run)
 {
-  several = run$several_runs
+  several = run$front_end_part
   rounds = several$rounds
   round_growth = several$round_growth
   number_of_particles = several$number_of_particles
@@ -342,7 +342,6 @@ dc_tree = function(recipe,
   warn_flat_evidence(prepared$recipe, "SMC_with_MCMC")
   recipe = prepared$recipe
   recipe$dc_tree = dc_tree_of(recipe)
-  note_section_entry_read("dc_tree") # (read here, for check_section_keys)
   if (is.null(recipe$dc_tree))
     stop("dc_tree: the algorithm section has no tree = ....", call. = FALSE)
   table = do_dc_tree(recipe, prepared$constants, seed)

@@ -62,93 +62,38 @@ Laplace = function(recipe,
                    algorithm_parameter_list)
 {
   refuse_old_parameter_lists(names(match.call()))
-  reset_informs()
-  if (is.character(recipe))
-    recipe = compile(filenames = recipe, constants = constants)
-  if (!identical(recipe$language, "ilike"))
-    stop("Laplace: a recipe in the ilike language is needed.")
-  if (is.null(recipe$laplace) || is.null(recipe$laplace$variables))
-    stop("Laplace: the model has no parameters with distributions.")
-  refuse_discrete_gaussian(recipe, "Laplace")
-  warn_flat_evidence(recipe, "Laplace")
-  original = recipe
-  has_section = length(recipe$algorithms) > 0
-  prepared = if (has_section) prepare_recipe(recipe, algorithm, constants, transform_allowed = TRUE) else
-    list(recipe = recipe, constants = constants, settings = list())
-  # (called by INLA, the section may hold INLA's settings, which INLA has checked: taken if Laplace has them, else left)
-  apply_algorithm_settings("Laplace", prepared$settings, names(match.call())[-1], environment(),
-                           unknown = if (isTRUE(.ilike_env$laplace_for_inla)) "ignore" else "refuse")
+  recipe = compiled_recipe(recipe, constants)
+  # (the same recipe with only the section's moves, for the search that MCMC() runs: without Laplace's own settings)
+  moves_only = function(section)
+  {
+    moves = recipe
+    moves$algorithms[[section]]$settings[c("draws", "correct", "tolerance", "max_iterations")] = NULL
+    moves$algorithms[[section]]$algorithm_transform = NULL
+    moves$algorithms[[section]]$algorithm_transform_none = NULL
+    moves
+  }
+  settings_checked = isTRUE(.ilike_env$laplace_for_inla) # (called by INLA, whose settings the section may hold: INLA has checked them)
   .ilike_env$laplace_for_inla = NULL
-  transform = as.character(transform)
-  if (!(transform %in% c("auto", "none")))
-    stop("Laplace: transform is \"auto\" or \"none\".")
-  # the scale: the argument if given; else the section's transform = … (auto,
-  # none or a list, as for IENKI); else auto
-  transform_source = transform
-  if (!("transform" %in% names(match.call())))
+  run = prepare_run("Laplace", recipe, algorithm, options_given(match.call(), environment(), but = setdiff(names(match.call()), names(formals()))),
+                    values = initial_values, settings_checked = settings_checked,
+                    also_described = function(run, d)
+                      list(for_moves = if (d$options$optimisers) moves_only(run$front_end_part$section), section = run$front_end_part$section, initial_values = initial_values))
+  part = run$front_end_part
+  changes = NULL
+  if (part$optimisers)
   {
-    if (!is.null(prepared$recipe[["algorithm_transform"]]))
-      transform_source = "section"
-    else if (isTRUE(prepared$recipe[["algorithm_transform_none"]]))
-      transform_source = "none"
-  }
-  variables = as.character(recipe$laplace$variables)
-  if ((transform_source == "none") && !is.null(recipe$laplace$transform))
-    warning("Laplace: transform = none puts the Gaussian on the model's scale, where some parameters are bounded: ",
-            "draws outside their supports have no density (with correct = TRUE their weights are not finite).", call. = FALSE)
-
-  # optimiser moves in the section: their optimum is the start
-  optimisers_only = FALSE
-  for_moves = NULL
-  name = NULL
-  if (has_section)
-  {
-    name = if (is.null(algorithm)) names(recipe$algorithms)[1] else algorithm
-    section = recipe$algorithms[[name]]
-    # only when every move is an optimiser (a section written for MCMC is ignored here)
-    kinds = grep("_proposal$", names(section), value = TRUE)
-    optimisers_only = (length(kinds) > 0) && all(sapply(kinds, function(kind) all(sapply(section[[kind]], function(entry) {
-      proposal = entry[[kind]]
-      (kind == "unadjusted_proposal") && is.list(proposal) && !is.null(proposal$type) && (proposal$type %in% c("sgd", "adam", "newton", "lbfgs"))
-    }))))
-    if (optimisers_only)
-    {
-      # the moves run by MCMC: without Laplace's own settings
-      for_moves = original
-      for_moves$algorithms[[name]]$settings[c("draws", "correct", "tolerance", "max_iterations")] = NULL
-      for_moves$algorithms[[name]]$algorithm_transform = NULL
-      for_moves$algorithms[[name]]$algorithm_transform_none = NULL
-    }
-  }
-  # (write_algorithm() stops here, before the optimisers are run)
-  prepared_run("Laplace", algorithm = algorithm, settings = prepared$settings, recipe = prepared$recipe, constants = prepared$constants, algorithm_parameters = list(),
-               optimisers = optimisers_only, for_moves = for_moves, section = name, initial_values = initial_values, scale = transform_source, tolerance = tolerance,
-               max_iterations = max_iterations, draws = draws, correct = isTRUE(correct), derivatives = as.character(derivatives), seed = seed)
-  if (optimisers_only)
-  {
-    m = maximise(for_moves, initial_values = if (is.null(initial_values)) list() else list(initial_values),
-                 algorithm = name, constants = constants, seed = seed, ...)
+    m = maximise(moves_only(part$section), initial_values = if (is.null(initial_values)) list() else list(initial_values),
+                 algorithm = part$section, constants = constants, seed = part$seed, ...)
     start = m$optimum[[which.max(m$objective)]]
-    initial_values = if (is.null(initial_values)) start else utils::modifyList(initial_values, start)
+    changes = list(initial_values = if (is.null(initial_values)) start else utils::modifyList(initial_values, start))
+    set_state_again(run, recipe, part$seed) # (that was a run of its own)
   }
-  if (is.null(initial_values))
-    stop("Laplace: give initial_values (where the search for the mode starts), or optimiser moves in the algorithm section.")
-  missing = setdiff(variables, names(initial_values))
-  if (length(missing) > 0)
-    stop(paste0("Laplace: initial_values has no value for ", paste(missing, collapse = ", "), "."))
-
-  results_directory = if (results_name == "") "" else make_results_directory(results_name, results_path)
-  seed = seed_run(prepared$recipe, seed)
-  out = do_laplace(prepared$recipe, prepared$constants, proposal_constants(prepared$recipe, prepared$constants), initial_values, variables,
-                   transform_source, tolerance, as.integer(max_iterations), as.integer(draws), isTRUE(correct),
-                   isTRUE(parallel), as.integer(grain_size), results_directory, seed, as.character(derivatives))
-  out$variables = variables
-  out$scale = transform_source # (for fit_proposal)
+  out = run_prepared(run$run, changes)
   # a column vector for each variable (as the starting values), not a one-column matrix
   out$mode = lapply(out$mode, function(v) if (is.matrix(v) && (ncol(v) == 1)) as.numeric(v) else v)
   if (!isTRUE(out$converged))
     warning(paste0("Laplace: Newton's method stopped with gradient norm ", signif(out$gradient_norm, 3),
-                   " (tolerance ", tolerance, "): the Gaussian is at the point reached."), call. = FALSE)
+                   " (tolerance ", part$tolerance, "): the Gaussian is at the point reached."), call. = FALSE)
   out
 }
 

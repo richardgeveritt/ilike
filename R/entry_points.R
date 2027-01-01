@@ -32,13 +32,15 @@ apply_algorithm_settings <- function(entry, settings, given, env, unknown = "ref
   invisible(NULL)
 }
 
-# A run of an entry point: prepared here, and run by run_prepared(). (The entry points that have
-# not moved yet prepare theirs by themselves.)
+# A run of an entry point: prepared here, and run by run_prepared(). (INLA() prepares its own.)
 #
 # entry: its name in the core; recipe: compiled; options: the arguments given in the call, by name
 # (options_given()); starting_values, values: functions that give them, called when they are needed.
-# check: a function of the prepared run, called before it is described or run. frame: the function that runs it, whose end reports differential equations without a solution.
-prepare_run <- function(entry, recipe, algorithm, options, starting_values = NULL, values = NULL, check = NULL, frame = parent.frame())
+# check: a function of the prepared run, called before it is described or run. also_described: a function
+# of the run and its description, giving more of what write_algorithm() needs. settings_checked: the
+# section is another method's, which has checked its settings. frame: the function that runs it, whose end reports differential equations without a solution.
+prepare_run <- function(entry, recipe, algorithm, options, starting_values = NULL, values = NULL, check = NULL, also_described = NULL,
+                        settings_checked = FALSE, frame = parent.frame())
 {
   if (!isTRUE(getOption("ilike.mixture_gaussian", TRUE)))
     recipe$mixture_gaussian = FALSE # (internal, for tests: as in prepare_recipe())
@@ -54,15 +56,15 @@ prepare_run <- function(entry, recipe, algorithm, options, starting_values = NUL
   if (is.numeric(options$results_name) && !anyNA(options$results_name))
     options$results_name = as.character(options$results_name)
   defaults = list(progress = getOption("ilike.progress", interactive()), results_path = if (!is.null(options$results_name)) getwd(),
-                  seed = .ilike_env$frozen_seed) # (NULL but in a comparison of two versions, for runs without a seed)
-  describe = isTRUE(.ilike_env$describing)
+                  new_seed = .ilike_env$frozen_seed) # (NULL but in a comparison of two versions, for runs without a seed)
+  describe = !is.null(.ilike_env$describing) && (entry %in% .ilike_env$describing) # (others are made on the way to it, and are run)
   threads = number_of_threads()
   run = compiled_as_needed(recipe, constants, function(recipe, constants, can_compile_again)
     prepare_run_in_core(entry, recipe, algorithm, constants, options, defaults,
                         list(seed_chosen = if (draws_in_r(recipe)) function(seed) set.seed(r_seed(seed)),
                              starting_values = starting_values,
                              may_replace = if (interactive()) may_replace_results),
-                        values, threads, can_compile_again, describe))
+                        values, threads, can_compile_again, describe, settings_checked))
   run$recipe = run$recipe_used
   set_model_state(run)
   if (!is.null(check))
@@ -71,11 +73,23 @@ prepare_run <- function(entry, recipe, algorithm, options, starting_values = NUL
   {
     d = run$description
     # (write_algorithm() stops here, and describes the run from these)
-    prepared_run(entry, algorithm = algorithm, settings = d$settings, recipe = d$recipe, constants = d$constants, algorithm_parameters = list(),
-                 fixed = if (entry == "IS") d$recipe$held_values else list(),
-                 number_of_particles = if (entry == "IS") d$options$number_of_importance_points else d$options$number_of_particles,
-                 options = d$options, initial_values = d$initial_values, frame = frame)
+    number = d$options[["number_of_particles"]]
+    for (name in c("number_of_importance_points", "number_of_ensemble_members"))
+      if (is.null(number))
+        number = d$options[[name]]
+    described = list(entry, algorithm = algorithm, settings = d$settings, recipe = d$recipe, constants = d$constants, algorithm_parameters = list(),
+                     fixed = if (entry == "IS") d$recipe$held_values else list(), number_of_particles = number, options = d$options, initial_values = d$initial_values,
+                     frame = frame)
+    if (!is.null(also_described))
+    {
+      also = also_described(run, d)
+      described[names(also)] = also
+    }
+    do.call(prepared_run, described)
   }
+  # (a run that may be made several times is held until the function that runs it ends, with its folder)
+  if (!is.null(run$front_end_part) && (run$results_directory != ""))
+    do.call("on.exit", list(as.call(list(release_prepared, run$run)), add = TRUE), envir = frame)
   if (length(run$ode_solvers) > 0)
     watch_odes(unique(vapply(run$ode_solvers, function(s) s[[1]], character(1))), frame)
   run
@@ -112,6 +126,14 @@ set_model_state <- function(prepared)
   set_run_constants(prepared$constant_setters, prepared$read_constants)
   for (s in prepared$ode_solvers)
     do.call(.ilike_env$ode_setters[[s[[1]]]], s[-1])
+}
+
+# The same once more, after another run was made between the preparation of this one and its start
+set_state_again <- function(run, recipe, seed)
+{
+  set_model_state(run)
+  if (draws_in_r(recipe))
+    set.seed(r_seed(seed))
 }
 
 # The arguments given in a call of an entry function, by name, but for those that are not

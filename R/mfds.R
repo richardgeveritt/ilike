@@ -83,128 +83,29 @@ MFDS = function(recipe,
                 model_parameter_list)
 {
   refuse_old_parameter_lists(names(match.call()))
-  # a new run: its start-of-run notes are printed once each (dev/plan.md 3.11)
-  reset_informs()
-
-  if (is.character(recipe))
-    recipe = compile(filenames = recipe,
-                     constants = constants,
-                     external_packages = external_packages,
-                     julia_bin_dir = julia_bin_dir,
-                     julia_required_libraries = julia_required_libraries,
-                     verify_cpp_function_types = verify_cpp_function_types,
-                     keep_temporary_recipe_code = keep_temporary_recipe_code)
-  else if (!is.list(recipe))
-    stop('"recipe" must be a compiled ilike recipe, or the file name(s) of ilike files.')
-
-  # a recipe in the ilike language: the algorithm to run, and the constants
-  # with the file's defaults (dev/ilike-language.md)
-  original = recipe
-  prepared = prepare_recipe(recipe, algorithm, constants, transform_allowed = TRUE)
-  recipe = prepared$recipe
-  constants = prepared$constants
-  apply_algorithm_settings("MFDS", prepared$settings, names(match.call())[-1], environment())
-  draws_given = !missing(draws) || !is.null(prepared$settings$draws)
-
-  if (missing(results_name) || (results_name == ""))
-    stop("MFDS: results_name is needed (the ensembles are the output).")
-  if (!is.numeric(delta_t) || (length(delta_t) != 1) || (delta_t <= 0) || (delta_t >= 1))
-    stop("MFDS: delta_t must be a number between 0 and 1.")
-  if (!is.character(noise) || (length(noise) != 1) || !(noise %in% c("auto", "known", "estimated")))
-    stop("MFDS: noise must be auto, known or estimated.")
-  # (MS, dev/algorithms/kalman.md) the stopping rule: with a tolerance, or
-  # when no number of iterations is given
-  tolerance_given = !is.null(tolerance)
-  if (tolerance_given && (!is.numeric(tolerance) || (length(tolerance) != 1) || !is.finite(tolerance) || (tolerance <= 0)))
-    stop("MFDS: tolerance must be a positive number.")
-  if (!tolerance_given)
-    tolerance = if (is.null(number_of_iterations)) 0.01 else 0
-  if (is.null(number_of_iterations))
-    number_of_iterations = 1000
-  if (!is.numeric(number_of_iterations) || (number_of_iterations < 1) ||
-      (number_of_iterations != round(number_of_iterations)))
-    stop("MFDS: number_of_iterations must be a positive whole number.")
-  if (!is.numeric(number_of_ensemble_members) || (number_of_ensemble_members < 2) ||
-      (number_of_ensemble_members != round(number_of_ensemble_members)))
-    stop("MFDS: number_of_ensemble_members must be a whole number of at least 2.")
-  if (!is.numeric(grain_size) || (length(grain_size) != 1) || (grain_size < 1) || (grain_size != round(grain_size)))
-    stop("MFDS: grain_size must be a positive whole number.")
-  # (MH, dev/algorithms/kalman.md) a hierarchical model: another method
-  if (mfds_is_hierarchical(recipe))
-  {
-    if (!is.null(recipe$mfds_transform))
-      stop("MFDS: transform = cpp::f is not available for a hierarchical model.")
-    if (isTRUE(correct))
-      stop("MFDS: correct = TRUE is not needed for a hierarchical model: its answer does not rest on MFDS's approximation, which only places the points.")
-    if (!is.numeric(draws) || (length(draws) != 1) || (draws < 10) || (draws != round(draws)))
-      stop("MFDS: draws must be a whole number of at least 10.")
-    if (!is.numeric(df) || (length(df) != 1) || is.na(df) || (df <= 0) || !is.numeric(prior_weight) || (length(prior_weight) != 1) || is.na(prior_weight) ||
-        (prior_weight < 0) || (prior_weight >= 1))
-      stop("MFDS: df is a positive number, and prior_weight a proportion from 0 to less than 1.")
-    # (write_algorithm() stops here: nothing may be run or written before this)
-    prepared_run("MFDS", algorithm = algorithm, settings = prepared$settings, recipe = recipe, constants = constants, algorithm_parameters = list(),
-                 number_of_particles = number_of_ensemble_members, hierarchical = TRUE, original = original, number_of_iterations = number_of_iterations,
-                 delta_t = delta_t, tolerance = tolerance, tolerance_given = tolerance_given, noise = noise, draws = if (draws_given) draws else 1000,
-                 draws_given = draws_given, df = df, prior_weight = prior_weight, working_prior = working_prior, number_of_chains = number_of_chains,
-                 initial_values = initial_values, shifter = get_method(recipe, "enk_shifter"), seed = seed)
-    seed = seed_run(recipe, seed)
-    return(mfds_hierarchical(original, algorithm, recipe, constants, results_name, results_path, number_of_ensemble_members, number_of_iterations,
-                             delta_t, tolerance, tolerance_given, noise, if (draws_given) draws else 1000, df, prior_weight, working_prior, number_of_chains,
-                             initial_values, parallel, seed))
-  }
-  if (length(working_prior) > 0)
-    stop("MFDS: working_prior is for hierarchical models, and this model's prior has fixed arguments.")
-  # (MP, dev/algorithms/kalman.md) transform = cpp::f gives the file's prior
-  # another meaning than elsewhere, so no other algorithm can correct the run
-  own_transform = !is.null(recipe$mfds_transform)
-  if (isTRUE(correct))
-  {
-    if (own_transform)
-      stop("MFDS: correct = TRUE is not available with transform = cpp::f, with which the file's prior is that of the Gaussian before ",
-           "the transformation: write the transformation as a deterministic node (u ~ norm(0, 1), theta <- exp(u)) instead.")
-    if (!identical(recipe$language, "ilike"))
-      stop("MFDS: correct = TRUE needs a recipe in the ilike language.")
-    if (!is.numeric(draws) || (length(draws) != 1) || (draws < 1) || (draws != round(draws)))
-      stop("MFDS: draws must be a positive whole number.")
-  }
-  # parallel = TRUE: refuse models that call R; pass the number of threads
-  recipe = prepare_parallel(recipe, parallel)
-
-  prepared_run("MFDS", algorithm = algorithm, settings = prepared$settings, recipe = recipe, constants = constants, algorithm_parameters = list(),
-               fixed = list(), number_of_particles = number_of_ensemble_members, number_of_iterations = number_of_iterations,
-               delta_t = delta_t, noise = noise, tolerance = tolerance, tolerance_given = tolerance_given, correct = isTRUE(correct), draws = draws, df = df,
-               prior_weight = prior_weight,
-               shifter = get_method(recipe, "enk_shifter"), seed = seed)
-
-  results_directory = make_results_directory(results_name, results_path)
-
-  seed = seed_run(recipe, seed)
-
-  do_enkmfds(recipe,
-             constants,
-             number_of_ensemble_members,
-             number_of_iterations,
-             delta_t,
-             max(2, iterations_to_store),
-             results_directory,
-             seed,
-             isTRUE(parallel),
-             grain_size,
-             noise,
-             tolerance,
-             tolerance_given)
-
+  recipe = compiled_recipe(recipe, constants, external_packages = external_packages, julia_bin_dir = julia_bin_dir,
+                           julia_required_libraries = julia_required_libraries, verify_cpp_function_types = verify_cpp_function_types,
+                           keep_temporary_recipe_code = keep_temporary_recipe_code)
+  run = prepare_run("MFDS", recipe, algorithm, options_given(match.call(), environment(), but = "initial_values"),
+                    starting_values = if (!missing(initial_values)) function(seed) initial_values,
+                    also_described = function(run, d) if (isTRUE(d$options$hierarchical)) list(original = recipe, initial_values = d$initial_values))
   folder = file.path(results_path, results_name)
-  if (own_transform)
+  part = run$front_end_part
+  if (isTRUE(part$hierarchical))
+    return(mfds_hierarchical(run, recipe, algorithm, folder, initial_values))
+
+  run_prepared(run$run)
+  if (part$own_transform)
     file.create(file.path(folder, own_transform_file))
-  if (!isTRUE(correct))
+  if (!part$correct)
     return(invisible(folder))
 
   # the model alone, with the fitted proposal; its random numbers after MFDS's
-  original$algorithms = list()
-  evidence = tryCatch(IS(original, results_name = "corrected", results_path = folder, number_of_importance_points = draws,
-                         proposal = fit_proposal(folder, df = df, prior_weight = prior_weight), constants = constants,
-                         parallel = parallel, seed = seed + (number_of_iterations + 2)*(number_of_ensemble_members + 1), progress = FALSE),
+  draws = part$draws
+  recipe$algorithms = list()
+  evidence = tryCatch(IS(recipe, results_name = "corrected", results_path = folder, number_of_importance_points = draws,
+                         proposal = fit_proposal(folder, df = part$df, prior_weight = part$prior_weight), constants = run$constants,
+                         parallel = part$parallel, seed = part$next_seed, progress = FALSE),
                       error = function(e) stop("MFDS: the ensembles are in ", folder, ", but correct = TRUE failed: ", conditionMessage(e), call. = FALSE))
   # (MA) the correction is only as good as its weights
   points = load_smc_output(file.path(folder, "corrected"))

@@ -50,74 +50,9 @@ PF = function(recipe,
                            fixed_parameter_list)
 {
   refuse_old_parameter_lists(names(match.call()))
-
-  if (is.character(recipe))
-    recipe = compile(filenames = recipe,
-                     constants = constants,
-                     external_packages = external_packages,
-                     julia_bin_dir = julia_bin_dir,
-                     julia_required_libraries = julia_required_libraries,
-                     verify_cpp_function_types = verify_cpp_function_types,
-                     keep_temporary_recipe_code = keep_temporary_recipe_code)
-  else if (!is.list(recipe))
-    stop('"Receipe" argument must be either a compiled ilike recipe, the filename of an ilike file, or a vector of filenames of ilike files.')
-
-  # a recipe in the ilike language: the algorithm to run, and the constants
-  # with the file's defaults (dev/ilike-language.md)
-  prepared = prepare_recipe(recipe, algorithm, constants)
-  recipe = prepared$recipe
-  constants = prepared$constants
-  apply_algorithm_settings("PF", prepared$settings, names(match.call())[-1], environment())
-
-  # parallel = TRUE: refuse models that call R; pass the number of threads
-  recipe = prepare_parallel(recipe, parallel)
-  # progress bar for this run (read in C++, apply_output_options)
-  recipe$show_progress = isTRUE(progress)
-
-  # Read in C++ (apply_output_options).
-  recipe$write_factor_output = write_factor_output
-  # Read in C++ (sequential quasi-Monte Carlo when "rqmc").
-  recipe$pf_random_numbers = as.character(random_numbers)
-  recipe$pf_scramble = as.character(scramble)
-
-  if (!results_name == "")
-    results_directory = make_results_directory(results_name,results_path)
-  else
-    results_directory = ""
-
-  seed_given = !is.null(seed)
-  seed = seed_run(recipe, seed)
-
-  # Sort filter method.
-  filter_method = get_method(recipe,"ssm")
-
-  if (is.null(filter_method))
-  {
-    stop("No ssm provided: particle filter failed.")
-  }
-
-  # # Adaptive resampling method.
-  # adaptive_resampling_method = get_method(recipe,"adaptive_resampling")
-  #
-  # if (is.null(adaptive_resampling_method))
-  # {
-  #   print("No method set for adaptive resampling: defaulting to resampling whenever the ESS drops below the number of particles.")
-  #   adaptive_resampling_method = list(method='ess',values=as.list(paste(number_of_particles)))
-  # }
-
-  # (write_algorithm() stops here, and describes the run from these)
-  prepared_run("PF", algorithm = algorithm, settings = prepared$settings, recipe = recipe, constants = constants,
-               algorithm_parameters = list(), fixed = list(), number_of_particles = number_of_particles,
-               random_numbers = random_numbers, seed = if (seed_given) seed else NULL)
-
-  return(do_particle_filter(recipe,
-                            constants,
-                            proposal_constants(recipe, constants),
-                            number_of_particles,
-                            smc_iterations_to_store,
-                            write_to_file_at_each_iteration,
-                            parallel,
-                            grain_size,
-                            results_directory,
-                            seed))
+  recipe = compiled_recipe(recipe, constants, external_packages = external_packages, julia_bin_dir = julia_bin_dir,
+                           julia_required_libraries = julia_required_libraries, verify_cpp_function_types = verify_cpp_function_types,
+                           keep_temporary_recipe_code = keep_temporary_recipe_code)
+  run = prepare_run("PF", recipe, algorithm, options_given(match.call(), environment()))
+  run_prepared(run$run)
 }
