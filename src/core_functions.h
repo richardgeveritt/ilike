@@ -41,6 +41,7 @@ RecipeValue generated_function_value(const RecipeValue &compiled, bool string, b
 RecipeValue mfds_moments(const RecipeValue &model, const RecipeValue &constants);
 RecipeValue ilike_language_lower(const std::vector<std::string> &texts, const std::vector<std::string> &file_names,
                                  const RecipeValue &constant_values);
+// (and model_source.h: from what this gives to the C++ to compile)
 
 // algorithm_interface.cpp: the runs. Values that are converted only in some runs, or
 // late in one, are given by functions, so that a value of the wrong type is refused

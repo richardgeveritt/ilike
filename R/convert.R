@@ -1,7 +1,7 @@
 # Converting recipes from the old .ilike format to the ilike language
-# (dev/ilike-language.md section 5; dev/plan.md 3.14, I3c). The old parser
-# reads the files in a record-only mode, so that the blocks are grouped and
-# numbered exactly as compile() groups and numbers them; the groups are then
+# (dev/ilike-language.md section 5; dev/plan.md 3.14, I3c). The old format's
+# parser reads the files (read_old_format()), so that the blocks are grouped and
+# numbered exactly as compile() grouped and numbered them; the groups are then
 # written in the language. The C++ code is copied unchanged.
 
 #' Convert a recipe from the old .ilike format to the ilike language
@@ -42,11 +42,8 @@ convert_ilike_file <- function(filenames, output, overwrite = FALSE)
     if (is_ilike_language_text(paste(readLines(f, warn = FALSE), collapse = "\n")))
       stop(paste("The file ", f, " is already in the ilike language.", sep = ""))
 
-  # the old parser, recording the blocks instead of compiling them
-  .ilike_env$recorded_blocks = list()
-  on.exit(.ilike_env$recorded_blocks <- NULL, add = TRUE)
-  records = compile(filenames)
-  .ilike_env$recorded_blocks = NULL
+  # the old format's own reader
+  records = read_old_format(filenames)
 
   # helper files with the recipe files' base names (.R, .py, .jl), which the
   # old format loads: copied next to the output and imported

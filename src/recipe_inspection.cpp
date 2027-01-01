@@ -3,6 +3,7 @@
 #include "core_functions.h"
 #include "hooks.h"
 #include "ilike_language.h"
+#include "model_source.h"
 #include "recipe_internal.h"
 #include <algorithm>
 #include <sstream>
@@ -120,5 +121,7 @@ RecipeValue ilike::ilike_language_lower(const std::vector<std::string> &texts, c
   RecipeValue trees = RecipeValue::list();
   for (size_t i = 0; i < texts.size(); ++i)
     trees.push_back(parse_ilike_language(texts[i], file_names[i]));
-  return lower_ilike_language(trees, constant_values);
+  RecipeValue lowered = lower_ilike_language(trees, constant_values);
+  add_functions_used(lowered);
+  return lowered;
 }

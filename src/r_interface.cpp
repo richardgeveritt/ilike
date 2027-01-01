@@ -5,6 +5,7 @@
 
 #include <RcppArmadillo.h>
 #include "model_library.h"
+#include "model_source.h"
 #include "builtin_registry.h"
 #include "core_functions.h"
 #include "entry_points.h"
@@ -509,6 +510,23 @@ SEXP ilike_language_lower(const std::vector<std::string> &texts, const std::vect
 std::string ilike_find_cpp_function_signature(const std::string &code, const std::string &name)
 {
   return ilike::find_cpp_function_signature(code, name);
+}
+
+// The C++ of a lowered model file (model_source.h), but for what R adds to it. lowered:
+// the entries of ilike_language_lower()'s result that it reads; constants: the values of
+// model_constants.
+// [[Rcpp::export]]
+SEXP model_source(SEXP lowered, SEXP constants)
+{
+  return recipe_to_R(ilike::model_source(recipe_from_R(lowered), recipe_from_R(constants)));
+}
+
+// How a function is called in a role: its result, its arguments and the number of its form
+// [[Rcpp::export]]
+Rcpp::List function_form(const std::string &role, const std::string &signature)
+{
+  const ilike::FunctionForm form = ilike::function_form(role, signature);
+  return Rcpp::List::create(Rcpp::Named("result") = form.result, Rcpp::Named("arguments") = form.arguments, Rcpp::Named("type") = double(form.type));
 }
 
 // The registry of built-ins (dev/plan.md 3.14, I2), for builtin_table().

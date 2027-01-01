@@ -81,6 +81,14 @@ ilike_find_cpp_function_signature <- function(code, name) {
     .Call(`_ilike_ilike_find_cpp_function_signature`, code, name)
 }
 
+model_source <- function(lowered, constants) {
+    .Call(`_ilike_model_source`, lowered, constants)
+}
+
+function_form <- function(role, signature) {
+    .Call(`_ilike_function_form`, role, signature)
+}
+
 builtin_registry_table <- function() {
     .Call(`_ilike_builtin_registry_table`)
 }

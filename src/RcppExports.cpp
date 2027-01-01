@@ -262,6 +262,30 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// model_source
+SEXP model_source(SEXP lowered, SEXP constants);
+RcppExport SEXP _ilike_model_source(SEXP loweredSEXP, SEXP constantsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type lowered(loweredSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type constants(constantsSEXP);
+    rcpp_result_gen = Rcpp::wrap(model_source(lowered, constants));
+    return rcpp_result_gen;
+END_RCPP
+}
+// function_form
+Rcpp::List function_form(const std::string& role, const std::string& signature);
+RcppExport SEXP _ilike_function_form(SEXP roleSEXP, SEXP signatureSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const std::string& >::type role(roleSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type signature(signatureSEXP);
+    rcpp_result_gen = Rcpp::wrap(function_form(role, signature));
+    return rcpp_result_gen;
+END_RCPP
+}
 // builtin_registry_table
 SEXP builtin_registry_table();
 RcppExport SEXP _ilike_builtin_registry_table() {
@@ -928,6 +952,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_is_ilike_language_text", (DL_FUNC) &_ilike_is_ilike_language_text, 1},
     {"_ilike_ilike_language_lower", (DL_FUNC) &_ilike_ilike_language_lower, 3},
     {"_ilike_ilike_find_cpp_function_signature", (DL_FUNC) &_ilike_ilike_find_cpp_function_signature, 2},
+    {"_ilike_model_source", (DL_FUNC) &_ilike_model_source, 2},
+    {"_ilike_function_form", (DL_FUNC) &_ilike_function_form, 2},
     {"_ilike_builtin_registry_table", (DL_FUNC) &_ilike_builtin_registry_table, 0},
     {"_ilike_recipe_json", (DL_FUNC) &_ilike_recipe_json, 1},
     {"_ilike_bound_builtin_call", (DL_FUNC) &_ilike_bound_builtin_call, 5},

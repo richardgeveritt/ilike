@@ -17,6 +17,7 @@
 #include "entry_points.h"
 #include "ilike_hdf5_utils.h"
 #include "model_library.h"
+#include "model_source.h"
 #include "runs.h"
 
 #include <cmath>
@@ -246,8 +247,25 @@ int main(int argc, char **argv)
     check(lowered["generated_code"].as_string().find("ilike_model_log_likelihood_y") != std::string::npos,
           "a model file is parsed and its C++ written");
 
+    // the whole of it, as it is compiled, with the functions checked and handed over by name
+    const RecipeValue source = model_source(lowered, RecipeValue::list());
+    check((source["text"].as_string().find("extern \"C\" void ilike_model_register(") != std::string::npos) &&
+              (source["text"].as_string().find("Rcpp") == std::string::npos) && (source["types"].size() > 1),
+          "the C++ of a model is written whole, with " + std::to_string(source["types"].size()) + " functions handed over and nothing of R");
+
     // an error with no front end: the engine's own exception, with its message
     std::string message;
+    try
+    {
+      model_source(ilike_language_lower({"model { prior p = density(log = cpp::f) }\ncpp {\ndouble f(const Data &data) { return 0.0; }\n}"}, {"wrong.ilike"}, RecipeValue()),
+                   RecipeValue::list());
+    }
+    catch (const Error &error)
+    {
+      message = error.what();
+    }
+    check(message == "cpp::f (used as evaluate_log_prior): using variables from data not possible in a prior.", "a function that does not fit its use is refused: " + message);
+    message.clear();
     try
     {
       ilike_language_lower({"model { mu ~ norm(0, }"}, {"wrong.ilike"}, RecipeValue());

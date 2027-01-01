@@ -3,13 +3,8 @@
 
 # (0.0.3.3) the old-format originals are kept in extdata/old_format for the
 # converter's tests; the language files (lang_*.ilike) are in extdata
-# the old parser (a developer option since 0.0.3.3), for the runs the
-# converted recipes are compared with
-old_compile = function(...) {
-  old = options(ilike.old_format = "parse")
-  on.exit(options(old), add = TRUE)
-  ilike::compile(...)
-}
+# (the runs they are compared with are those of the old format's own parser, as
+# stored numbers: helper-old-format.R)
 
 conv_ext = function(f) vapply(f, function(one) {
   old = system.file("extdata", "old_format", one, package = "ilike")
@@ -33,44 +28,36 @@ conv_mcmc = function(recipe, name, start, ...)
 
 test_that("converted recipes give the same MCMC runs (factor names, sweeps, weights, adaptors)", {
   skip_on_cran()
-  sets = list(list(c("test_gaussian_posterior.ilike", "test_m_proposal_prior.ilike"), list(theta = 1)),
-              list(c("test_gaussian_posterior_two_params.ilike", "test_gibbs_m_proposal.ilike"), list(theta1 = 1, theta2 = 1)),
-              list(c("test_gaussian_posterior_two_params.ilike", "test_gibbs_mh_proposal_langevin.ilike"), list(theta1 = 1, theta2 = 1)),
-              list(c("test_gaussian_posterior.ilike", "test_sweep_stochastic.ilike"), list(theta = 1)),
-              list(c("test_gaussian_posterior.ilike", "test_mh_proposal.ilike"), list(theta = 1)))
+  sets = list(list(c("test_gaussian_posterior.ilike", "test_m_proposal_prior.ilike"), list(theta = 1),
+                   10000, c(0.22761125374180180, 0.68729790977733862, 0.49873048548820709, 0.49873048548820709), 0.26667284042368367, 9842.200313967418),
+              list(c("test_gaussian_posterior_two_params.ilike", "test_gibbs_m_proposal.ilike"), list(theta1 = 1, theta2 = 1),
+                   20000, c(0.227611253741801800, 1.459686656035536823, 0.039043829452670265, 1.459686656035536823), 0.70318216030874736, 19712.981611943949),
+              list(c("test_gaussian_posterior_two_params.ilike", "test_gibbs_mh_proposal_langevin.ilike"), list(theta1 = 1, theta2 = 1),
+                   20000, c(0.227611253741801800, 1.459686656035536823, 0.039043829452670265, 1.459686656035536823), 1.149311222180752, 19829.415714229373),
+              list(c("test_gaussian_posterior.ilike", "test_sweep_stochastic.ilike"), list(theta = 1),
+                   10000, c(1.45968665603553682, 1.45968665603553682, -0.43231451917114572, 0.10953538765925297), 0.6842657760120392, 10060.576726120378),
+              list(c("test_gaussian_posterior.ilike", "test_mh_proposal.ilike"), list(theta = 1),
+                   10000, c(0.22761125374180180, 0.68729790977733862, 0.49873048548820709, 0.49873048548820709), 0.28511920174906236, 10027.030597604271))
   for (k in seq_along(sets))
   {
-    files = sets[[k]][[1]]
-    expect_identical(conv_mcmc(conv_compile(files), paste0("conv_new_", k), sets[[k]][[2]]),
-                     conv_mcmc(suppressMessages(old_compile(conv_ext(files))), paste0("conv_old_", k), sets[[k]][[2]]),
-                     label = paste(files, collapse = " + "))
+    s = sets[[k]]
+    expect_stored_chain(conv_mcmc(conv_compile(s[[1]]), paste0("conv_new_", k), s[[2]]), s[[3]], s[[4]], s[[5]], s[[6]], label = paste(s[[1]], collapse = " + "))
   }
 })
 
 test_that("converted SMC, state-space and nested recipes give the same results", {
   skip_on_cran()
-  smc = function(recipe, name)
-  {
-    on.exit(unlink(name, recursive = TRUE), add = TRUE)
-    ilike::SMC_with_MCMC(recipe, results_name = name, number_of_particles = 200, smc_iterations_to_store = 100, seed = 1)
-  }
-  files = c("test_gaussian_posterior.ilike", "test_smc_annealing_factor.ilike")
-  expect_identical(smc(conv_compile(files), "conv_smc_new"), smc(suppressMessages(old_compile(conv_ext(files))), "conv_smc_old"))
-  expect_identical(ilike::KF(conv_compile("test_kf_linear_gaussian.ilike")),
-                   ilike::KF(suppressMessages(old_compile(conv_ext("test_kf_linear_gaussian.ilike")))))
-  nested = function(recipe, name)
-  {
-    on.exit(unlink(name, recursive = TRUE), add = TRUE)
-    ilike::IS(recipe, results_name = name, number_of_importance_points = 50, seed = 1)
-  }
-  expect_identical(nested(conv_compile("test_algorithmic_pf.ilike"), "conv_nested_new"),
-                   nested(suppressMessages(old_compile(conv_ext("test_algorithmic_pf.ilike"))), "conv_nested_old"))
+  on.exit(unlink(c("conv_smc", "conv_nested"), recursive = TRUE), add = TRUE)
+  smc = ilike::SMC_with_MCMC(conv_compile(c("test_gaussian_posterior.ilike", "test_smc_annealing_factor.ilike")), results_name = "conv_smc",
+                             number_of_particles = 200, smc_iterations_to_store = 100, seed = 1)
+  expect_equal(as.numeric(smc), -1.2766366202043233, tolerance = 1e-8)
+  expect_equal(as.numeric(ilike::KF(conv_compile("test_kf_linear_gaussian.ilike"))), -6.7252595994282398, tolerance = 1e-12)
+  nested = ilike::IS(conv_compile("test_algorithmic_pf.ilike"), results_name = "conv_nested", number_of_importance_points = 50, seed = 1)
+  expect_equal(as.numeric(nested), -6.5202646858121049, tolerance = 1e-8)
   # constants p1, p2 given by position, as in the old format
-  pl = list(c(1, 1), diag(2))
-  files = c("test_gaussian_posterior_vector.ilike", "test_imh_proposal_mvnorm_2d.ilike")
-  expect_identical(conv_mcmc(conv_compile(files), "conv_pl_new", list(theta = c(1, 1)), constants = pl),
-                   conv_mcmc(suppressMessages(old_compile(conv_ext(files), constants = pl)), "conv_pl_old",
-                             list(theta = c(1, 1)), constants = pl))
+  expect_stored_chain(conv_mcmc(conv_compile(c("test_gaussian_posterior_vector.ilike", "test_imh_proposal_mvnorm_2d.ilike")), "conv_pl_new",
+                                list(theta = c(1, 1)), constants = list(c(1, 1), diag(2))),
+                      20000, c(0.22761125374180180, 1.68776857695501725, 0.40395976730949668, 0.81143257571086846), 0.80474680058365455, 19866.518512873212)
 })
 
 test_that("the converter writes readable files and refuses what the language cannot express", {

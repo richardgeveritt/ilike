@@ -1,5 +1,5 @@
 # Functions in other languages (dev/ilike-language.md, I5): r::, py::, jl::
-# calls and code sections; and old files read through the converter (L-8).
+# calls and code sections; and the test models converted from the old format.
 
 foreign_ext = function(f) system.file("extdata", f, package = "ilike")
 
@@ -10,19 +10,12 @@ foreign_mcmc = function(recipe, name)
   ilike::load_mcmc_output(name)$Value
 }
 
-old_parser = function(files, ...)
-{
-  old = options(ilike.old_format = "parse")
-  on.exit(options(old), add = TRUE)
-  suppressMessages(ilike::compile(system.file("extdata", "old_format", files, package = "ilike"), ...))
-}
-
 test_that("R calls and an r section give the same runs as the old format's R expressions", {
   skip_on_cran()
   new = ilike::compile(foreign_ext("lang_rforms.ilike"))
   expect_true(new$uses_r_functions)
-  old = old_parser(c("test_rforms_gaussian_posterior.ilike", "test_rforms_mh_proposal.ilike"))
-  expect_identical(foreign_mcmc(new, "foreign_new"), foreign_mcmc(old, "foreign_old"))
+  expect_stored_chain(foreign_mcmc(new, "foreign_new"), 10000, c(0.37354618925766758, 0.55718951347974988, -0.27843909893029728, 1.31684170320749416),
+                      1.4753483925896478, 9880.0600534410496)
 })
 
 test_that("Python functions imported from a file give the same value as in the old format", {
@@ -45,24 +38,22 @@ test_that("constants used in calls to other languages need values when compiling
   expect_equal(ilike::evaluate_log(recipe, parameters = list(theta = 0.5)), truth, tolerance = 1e-10)
 })
 
-test_that("old files read through the converter give the same results as the old parser", {
+test_that("the converted test models give the results of the old format's parser", {
   skip_on_cran()
-  sets = list(c("test_gaussian_posterior.ilike", "test_m_proposal_norm_rw.ilike"),
-              c("test_gaussian_posterior_two_params.ilike", "test_gibbs_m_proposal.ilike"),
-              c("test_rforms_gaussian_posterior.ilike", "test_rforms_mh_proposal.ilike"))
+  sets = list(list(c("test_gaussian_posterior.ilike", "test_m_proposal_norm_rw.ilike"), list(theta = 1),
+                   10000, c(0.98909161124212441, 1.47761639923950328, 1.00093350871039632, 0.81414473616237892), 1.130767051796324, 9919.355693897156),
+              list(c("test_gaussian_posterior_two_params.ilike", "test_gibbs_m_proposal.ilike"), list(theta1 = 1, theta2 = 1),
+                   20000, c(0.98909161124212441, 1.48852478799737886, 0.51240872071301757, 1.30173601544936135), 0.43305920381315094, 20030.995345844512),
+              list(c("test_rforms_gaussian_posterior.ilike", "test_rforms_mh_proposal.ilike"), list(theta = 1),
+                   10000, c(0.37354618925766758, 0.55718951347974988, -0.27843909893029728, 1.31684170320749416), 1.4753483925896478, 9880.0600534410496))
   for (k in seq_along(sets))
   {
-    start = if (k == 2) list(theta1 = 1, theta2 = 1) else if (k == 3) list("theta" = 1) else list(theta = 1)
-    run = function(recipe, name)
-    {
-      on.exit(unlink(name, recursive = TRUE), add = TRUE)
-      ilike::MCMC(recipe, results_name = name, initial_values = list(start), seed = 1)
-      ilike::load_mcmc_output(name)$Value
-    }
-    converted = suppressMessages(ilike::compile(foreign_ext(sets[[k]])))
-    expect_identical(converted$language, "ilike")
-    expect_identical(run(converted, paste0("via_converter_", k)), run(old_parser(sets[[k]]), paste0("via_parser_", k)),
-                     label = paste(sets[[k]], collapse = " + "))
+    s = sets[[k]]
+    converted = suppressMessages(ilike::compile(foreign_ext(s[[1]])))
+    name = paste0("via_converter_", k)
+    ilike::MCMC(converted, results_name = name, initial_values = list(s[[2]]), seed = 1)
+    expect_stored_chain(ilike::load_mcmc_output(name)$Value, s[[3]], s[[4]], s[[5]], s[[6]], label = paste(s[[1]], collapse = " + "))
+    unlink(name, recursive = TRUE)
   }
 })
 

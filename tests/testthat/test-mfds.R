@@ -1,21 +1,17 @@
 # MFDS (Huang, Huang, Reich & Stuart, arXiv-2204.04386; dev/plan.md 3.16): for
 # linear-Gaussian problems the ensemble converges to the posterior.
 
-mfds_model = c("/***data***/",
-               "Data set_data() { return Data(\"y\", 1.0); }", "",
-               "/***simulate_data_model***/",
-               "Data simulate_data_model(RandomNumberGenerator &rng, const Parameters &parameters)",
-               "{ return Data(\"y\", rnorm(rng, parameters[\"theta\"][0], 1.0)); }", "",
-               "/***data_variable***/",
-               "std::string data_variable() { return \"y\"; }", "")
-
-mfds_run = function(lines, iterations = 15, members = 2000, ...)
+# theta with the prior given, and y = 1 ~ N(theta, 1) as a simulator
+mfds_run = function(prior = "norm(0, 1)", settings = character(0), iterations = 15, members = 2000, ...)
 {
   f = tempfile(fileext = ".ilike")
-  writeLines(c(lines, mfds_model), f)
+  writeLines(c("data { y = 1 }", "model {", paste("  theta ~", prior), "  factor sim = sbi(simulate = cpp::simulate_y, data = y)", "}",
+               "algorithm mfds {", settings, "}",
+               "cpp {", "Data simulate_y(RandomNumberGenerator &rng, const Parameters &parameters)",
+               "{ return Data(\"y\", rnorm(rng, parameters[\"theta\"][0], 1.0)); }", "}"), f)
   name = basename(tempfile("mfds_"))
   on.exit(unlink(c(f, name), recursive = TRUE), add = TRUE)
-  ilike::MFDS(compile_old(f), results_name = name, number_of_ensemble_members = members,
+  ilike::MFDS(ilike::compile(f), results_name = name, number_of_ensemble_members = members,
               number_of_iterations = iterations, seed = 1, ...)
   o = ilike::load_enk_output(name)
   o[o$Target == max(o$Target), ]
@@ -24,9 +20,9 @@ mfds_run = function(lines, iterations = 15, members = 2000, ...)
 test_that("MFDS converges to the posterior of a conjugate model, with either update", {
   skip_on_cran()
   # theta ~ N(0,1), y = 1 ~ N(theta,1): the posterior is N(0.5, 0.5)
-  for (shifter in c("", "/***enk_shifter,ilike::adjustment()***/"))
+  for (shifter in c("stochastic", "adjustment"))
   {
-    final = mfds_run(c("/***prior,ilike::norm(theta,0,1)***/", "", shifter, ""))
+    final = mfds_run(settings = paste0("  shifter = ", shifter, "()"))
     expect_equal(length(unique(final$Particle)), 2000)
     expect_equal(mean(final$Value), 0.5, tolerance = 0.1)
     expect_equal(var(final$Value), 0.5, tolerance = 0.1)
@@ -35,13 +31,9 @@ test_that("MFDS converges to the posterior of a conjugate model, with either upd
 
 test_that("MFDS refuses models and settings it cannot use", {
   skip_on_cran()
-  expect_error(mfds_run("/***prior,ilike::gamma(theta,1,1)***/", iterations = 2, members = 10),
-               "MFDS requires a Gaussian prior")
-  expect_error(mfds_run(c("/***prior,ilike::norm(theta,0,1)***/", "/***enk_shifter,ilike::sqrt()***/"),
-                        iterations = 2, members = 10),
-               "ilike::sqrt is not available for MFDS")
-  expect_error(mfds_run("/***prior,ilike::norm(theta,0,1)***/", iterations = 2, members = 10, delta_t = 1),
-               "delta_t must be a number between 0 and 1")
+  expect_error(mfds_run("gamma(1, 1)", iterations = 2, members = 10), "MFDS requires a Gaussian prior")
+  expect_error(mfds_run(settings = "  shifter = sqrt()", iterations = 2, members = 10), "sqrt is not available for MFDS")
+  expect_error(mfds_run(iterations = 2, members = 10, delta_t = 1), "delta_t must be a number between 0 and 1")
 })
 
 # MFDS from the ilike language (dev/plan.md 3.16): a simulator alone (sbi
@@ -55,7 +47,7 @@ mfds_language = function(lines, members = 2000, iterations = 15, noise = "estima
   writeLines(c(lines), f)
   name = basename(tempfile("mfds_language_"))
   on.exit(unlink(c(f, name), recursive = TRUE), add = TRUE)
-  ilike::MFDS(compile_old(f), results_name = name, number_of_ensemble_members = members,
+  ilike::MFDS(ilike::compile(f), results_name = name, number_of_ensemble_members = members,
               number_of_iterations = iterations, seed = 1, noise = noise)
   o = ilike::load_enk_output(name)
   o[o$Target == max(o$Target), ]
@@ -146,7 +138,7 @@ test_that("MFDS says why a model written in the language cannot be used", {
   writeLines(c("data { y = [0.3, 1.4, 0.9] }",
                "model { theta ~ norm(0, 1); factor sim = sbi(simulate = cpp::simulate_y, data = y) }",
                lognormal_simulator, "algorithm mcmc { move m = metropolis(norm_rw(theta, 1)); termination = iterations(10) }"), f)
-  expect_error(ilike::MCMC(compile_old(f), results_name = "mfds_mcmc_refused", initial_values = list(list(theta = 1))),
+  expect_error(ilike::MCMC(ilike::compile(f), results_name = "mfds_mcmc_refused", initial_values = list(list(theta = 1))),
                "is a simulator without a method")
   unlink("mfds_mcmc_refused", recursive = TRUE)
 })
@@ -157,7 +149,7 @@ test_that("MFDS uses deterministic nodes in the prior and the likelihood", {
   # m = 2 w, s = m + min(1, w): alpha[k]'s posterior is N((s + y + m)/2, 1/2)
   name = basename(tempfile("mfds_nodes_"))
   on.exit(unlink(name, recursive = TRUE), add = TRUE)
-  ilike::MFDS(compile_old(system.file("extdata", "lang_model_nodes.ilike", package = "ilike")), results_name = name,
+  ilike::MFDS(ilike::compile(system.file("extdata", "lang_model_nodes.ilike", package = "ilike")), results_name = name,
               number_of_ensemble_members = 4000, number_of_iterations = 20, seed = 1)
   o = ilike::load_enk_output(name)
   final = o[o$Target == max(o$Target), ]
@@ -175,7 +167,7 @@ mfds_noise_run = function(lines, members, iterations = 40, ...)
   writeLines(lines, f)
   name = basename(tempfile("mfds_noise_"))
   on.exit(unlink(c(f, name), recursive = TRUE), add = TRUE)
-  ilike::MFDS(compile_old(f), results_name = name, number_of_ensemble_members = members,
+  ilike::MFDS(ilike::compile(f), results_name = name, number_of_ensemble_members = members,
               number_of_iterations = iterations, seed = 1, ...)
   o = ilike::load_enk_output(name)
   o[o$Target == max(o$Target), ]
@@ -290,7 +282,7 @@ test_that("MFDS with the adjustment update settles on a nonlinear model (C2450)"
   writeLines(c("data { y = 1.0 }", "model { a ~ norm(0, 1); b ~ norm(0, 1); y ~ norm(a + b^2, 0.3) }"), f)
   name = basename(tempfile("mfds_settles_"))
   on.exit(unlink(c(f, name), recursive = TRUE), add = TRUE)
-  ilike::MFDS(compile_old(f), results_name = name, number_of_ensemble_members = 200, number_of_iterations = 200, delta_t = 0.1, seed = 1)
+  ilike::MFDS(ilike::compile(f), results_name = name, number_of_ensemble_members = 200, number_of_iterations = 200, delta_t = 0.1, seed = 1)
   o = ilike::load_enk_output(name)
   iterations = sort(unique(o$Target))
   expect_equal(o$Value[o$Target == iterations[200]], o$Value[o$Target == iterations[150]], tolerance = 0.01)
@@ -309,7 +301,7 @@ test_that("MFDS and IENKI keep the shape of a matrix of parameters (C2560)", {
   H[, 5] = H[, 5] + 0.5
   P = solve(diag(6) + t(H) %*% H/0.25)
   m = as.numeric(P %*% t(H) %*% as.numeric(y)/0.25)
-  r = compile_old(f)
+  r = ilike::compile(f)
   name = basename(tempfile("mfds_matrix_"))
   on.exit(unlink(c(f, name), recursive = TRUE), add = TRUE)
   moments = function() {
@@ -337,7 +329,7 @@ test_that("MFDS and IENKI keep the shape of a matrix of parameters (C2560)", {
                "Data h(const Parameters &parameters) { arma::mat x = parameters[\"x\"]; return Data(\"y\", arma::mat(x + 0.5*x(0, 2))); }",
                "arma::mat noise() { return 0.25*arma::eye(6, 6); }", "}",
                "algorithm e { sequence = annealing(power, [0, 0.3, 1]) }"), g)
-  suppressMessages(ilike::IENKI(compile_old(g), results_name = name, number_of_ensemble_members = 5000, seed = 1))
+  suppressMessages(ilike::IENKI(ilike::compile(g), results_name = name, number_of_ensemble_members = 5000, seed = 1))
   expect_lt(max(abs(moments()$mean - m)), 0.05)
 })
 
@@ -349,7 +341,7 @@ mfds_stop_run = function(lines, name, ...)
   writeLines(lines, f)
   on.exit(unlink(f))
   unlink(name, recursive = TRUE)
-  ilike::MFDS(compile_old(f), results_name = name, seed = 1, ...)
+  ilike::MFDS(ilike::compile(f), results_name = name, seed = 1, ...)
   o = ilike::load_enk_output(name)
   unlink(name, recursive = TRUE)
   o

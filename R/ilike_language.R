@@ -9,112 +9,6 @@ is_function_placeholder <- function(x)
   is.list(x) && !is.null(names(x)) && identical(sort(names(x)), c("ilike_function", "role"))
 }
 
-# The placeholders of a list (recursively), as a list of (function, role)
-collect_placeholders <- function(x, found = list())
-{
-  if (is_function_placeholder(x))
-    return(c(found, list(x)))
-  if (is.list(x))
-    for (item in x)
-      found = collect_placeholders(item, found)
-  found
-}
-
-# Roles of functions the language generates itself (return type, arguments):
-# the plates of model statements (src/plate_likelihood_estimator.h, I4b)
-internal_roles <- list(
-  # (GB3) a scoring rule's generator: the simulator generated around it, and its Jacobian
-  generator_simulate = c("Data", "RandomNumberGenerator &rng, const Parameters &parameters"),
-  generator_jacobian = c("arma::mat", "const std::string &variable, const Parameters &parameters, const arma::colvec &u"),
-  # (GB-19 S2) the summaries' Jacobian at a simulation (rows the summaries, columns the simulation's elements)
-  summary_jacobian = c("arma::mat", "const Data &data"),
-  # (GB-19 S3) with covariates: the simulator given the data, and the generator's Jacobian given it
-  simulate_given_data = c("Data", "RandomNumberGenerator &rng, const Parameters &parameters, const Data &data"),
-  generator_jacobian_given_data = c("arma::mat", "const std::string &variable, const Parameters &parameters, const arma::colvec &u, const Data &data"),
-  # (GB4-M) a generator drawing one row at a time: row t's Jacobian at its noise
-  forecast_jacobian = c("arma::mat", "const std::string &variable, const Parameters &parameters, const arma::colvec &u, const Data &data, int t"),
-  # (GB-21) reverse mode: a generator's vector-Jacobian product, adjoint' (d x / d variable)
-  generator_vjp = c("arma::mat", "const std::string &variable, const Parameters &parameters, const arma::colvec &u, const arma::colvec &adjoint"),
-  generator_vjp_given_data = c("arma::mat", "const std::string &variable, const Parameters &parameters, const arma::colvec &u, const Data &data, const arma::colvec &adjoint"),
-  forecast_vjp = c("arma::mat", "const std::string &variable, const Parameters &parameters, const arma::colvec &u, const Data &data, int t, const arma::colvec &adjoint"),
-  # (GB4) a prequential scoring rule's one-step-ahead forecast of row t
-  forecast_simulate = c("Data", "RandomNumberGenerator &rng, const Parameters &parameters, const Data &data, int t"),
-  # (SD1) the functions of x ~ sde(…): A or Sigma, the nonlinear drift, its flow and inverse, the flow's log-Jacobian
-  sde_matrix = c("arma::mat", "const Parameters &parameters"),
-  # the matrix of transition probabilities of transition x = categorical(matrix = P)
-  categorical_transition_matrix = c("arma::mat", "const Parameters &parameters"),
-  # (FS7) its second derivatives with an adjoint held fixed
-  # (FS15) a transition written as statements: its second derivatives in two parameters
-  transition_hessian = c("arma::mat", "const std::string &variable1, const std::string &variable2, const Parameters &proposed_parameters, const Parameters &parameters"),
-  categorical_matrix_hvp = c("arma::mat", "const std::string &variable1, const std::string &variable2, const arma::mat &adjoint, const Parameters &parameters"),
-  sde_drift = c("arma::colvec", "const arma::colvec &x, const Parameters &parameters"),
-  sde_jacobian = c("arma::mat", "const arma::colvec &x, const Parameters &parameters"),
-  sde_flow = c("arma::colvec", "const arma::colvec &x, double h, const Parameters &parameters"),
-  sde_log_jacobian = c("double", "const arma::colvec &x, double h, const Parameters &parameters"),
-  mfds_simulate = c("Data", "RandomNumberGenerator &rng, const Parameters &parameters"),
-  mfds_prior = c("Data", ""),
-  mfds_mean = c("Data", "const Parameters &parameters"),
-  mfds_transform = c("Parameters", "const Parameters &parameters"),
-  plate_structure = c("Data", "const Data &data"),
-  plate_term = c("double", "const Parameters &parameters, const Data &data, const arma::mat &terms, size_t term"),
-  # a grouped plate (C391): an item's label and statistics, a group's value
-  plate_item = c("void", "const Parameters &parameters, const Data &data, const arma::mat &items, size_t item, double *label, double *statistics"),
-  plate_group = c("double", "const Parameters &parameters, const Data &data, const arma::mat &terms, size_t term, const double *statistics"),
-  plate_gradients = c("void", "const std::vector<std::string> &variables, std::vector<arma::mat> &gradients, const Parameters &parameters, const Data &data"),
-  # (C532) the gradients of chosen terms of a plate (minibatches)
-  plate_terms = c("void", "const Parameters &parameters, const Data &data, const arma::mat &terms, const uint32_t* which, size_t first, size_t n, double* values"),
-  plate_rows_gradients = c("void", "const std::vector<std::string> &variables, std::vector<arma::mat> &gradients, const Parameters &parameters, const Data &data, const arma::mat &terms, const arma::uvec &rows"),
-  plate_value_gradients = c("double", "const std::vector<std::string> &variables, std::vector<arma::mat> &gradients, const Parameters &parameters, const Data &data"),
-  # (C503) a plate's second derivatives, generated from its terms
-  plate_hessian = c("arma::mat", "const std::string &variable1, const std::string &variable2, const Parameters &parameters, const Data &data"),
-  # the simulators of unnormalised distributions (dev/plan.md 3.20, S3)
-  unnormalised_sweep = c("void", "RandomNumberGenerator &rng, Parameters &parameters, const Data &data"),
-  unnormalised_exact = c("Parameters", "RandomNumberGenerator &rng, const Parameters &parameters, const Data &data"),
-  unnormalised_potential = c("double", "const arma::mat &field, const Parameters &parameters, const Data &data"),
-  # a move written as an involution (dev/plan.md 3.22 E2)
-  involution_auxiliary = c("Parameters", "RandomNumberGenerator &rng, const Parameters &parameters, const Data &data"),
-  involution_log_auxiliary = c("double", "const Parameters &parameters, const Data &data"),
-  involution_map = c("Parameters", "const Parameters &parameters, const Data &data"),
-  involution_log_jacobian = c("double", "const Parameters &parameters, const Data &data"),
-  # (C467) rj(…, route = r, routes = cpp::f) in sequence = models(…): the number of the jump's routes at the larger model's state
-  involution_routes = c("double", "const Parameters &parameters, const Data &data"),
-  # (C521) zig_zag/bps(…, bound = user(cpp::f)): a bound on the total event rate on [0, t_max] from the parameters at the start of a segment and the velocity
-  pdmp_bound = c("double", "const Parameters &parameters, const arma::colvec &velocity, double t_max, const Data &data"),
-  # (C524) the same returning a matrix: affine (a, b) and/or per-coordinate bounds
-  pdmp_bounds = c("arma::mat", "const Parameters &parameters, const arma::colvec &velocity, double t_max, const Data &data"),
-  # (C536) the same given the control variate's centre (adapt = control_variate(…)): its parameters and the full gradient there
-  # (C539) langevin(…, prox = …): a prox map, prox_lambda at y of the factors it covers, lambda one value per element
-  # (C542) metric = hierarchical(…, features = [expression, …]): a feature's value for element i and its gradient in the variables it reads
-  metric_feature = c("double", "const Parameters &parameters, int i, const std::vector<std::string> &variables, std::vector<arma::mat> &gradients"),
-  # (C545) gibbs_with_gradients / discrete_langevin on a categorical: its one-hot gradient, one row per element, one column per category
-  onehot_gradient = c("arma::mat", "const Parameters &parameters, const Data &data, arma::uword K"),
-  # (engine.md TL) a transform's limits that are not numbers, for each element, and the gradient passed back through them
-  transform_limits = c("void", "const Parameters &parameters, arma::mat &lower, arma::mat &upper"),
-  transform_limits_gradient = c("void", "const std::vector<std::string> &variables, std::vector<arma::mat> &gradients, const Parameters &parameters, const arma::mat &d_lower, const arma::mat &d_upper"),
-  robbins_monro_h = c("Parameters", "RandomNumberGenerator &rng, const Parameters &parameters"),
-  # (BA-2) factor f = bernoulli_factory(flip = cpp::f, …): one flip of the factor's coin at the parameters (true: heads)
-  bernoulli_factory_flip = c("bool", "RandomNumberGenerator &rng, const Parameters &parameters, const Data &data"),
-  langevin_prox = c("arma::mat", "const std::string &variable, const arma::mat &y, const arma::mat &lambda, const Parameters &parameters, const Data &data"),
-  pdmp_bound_centred = c("double", "const Parameters &parameters, const arma::colvec &velocity, double t_max, const Data &data, const Parameters &centre"),
-  pdmp_bounds_centred = c("arma::mat", "const Parameters &parameters, const arma::colvec &velocity, double t_max, const Data &data, const Parameters &centre"),
-  # rj(…, gradient = …): the map's vector-Jacobian product and the log densities' gradients (C322)
-  involution_vjp = c("arma::mat", "const std::string &variable, const Parameters &gradients, const Parameters &parameters, const Data &data"),
-  involution_gradient = c("arma::mat", "const std::string &variable, const Parameters &parameters, const Data &data"),
-  # Gaussian transitions and data models whose functions are templates: their vector-Jacobian products (C375)
-  gaussian_matrix_vjp = c("arma::mat", "const std::string &variable, const arma::mat &adjoint, const Parameters &parameters"),
-  gaussian_function_vjp = c("arma::mat", "const std::string &variable, const Parameters &adjoints, const Parameters &parameters"),
-  # the prior of a variable integrated out, given the outer parameters (dev/plan.md 3.21, step (b))
-  simulate_prior_given = c("Parameters", "RandomNumberGenerator &rng, const Parameters &ilike_given"),
-  # a latent's own log density given the other parameters, element by element (dev/algorithms/conditional-smc.md B4a)
-  latent_log_own = c("arma::mat", "const Parameters &parameters"),
-  # a birth-death move's new entries, and their log density (dev/plan.md 3.22 U6)
-  birth_simulate = c("Parameters", "RandomNumberGenerator &rng, const Parameters &parameters"),
-  birth_log = c("double", "const Parameters &ilike_values, const Parameters &parameters"),
-  birth_gradient = c("arma::mat", "const std::string &variable, const Parameters &parameters"),
-  # an ABC kernel factor's points' summaries, and the kernel from them (dev/plan.md 3.21 (c5))
-  abc_summary = c("void", "const Parameters &parameters, const Data &data, double *values"),
-  abc_from_summary = c("double", "const double *values, const Parameters &parameters, const Data &data"))
-
 # The name under which a model hands over a function used in a role
 placeholder_name <- function(function_name, role)
 {
@@ -189,7 +83,6 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
   # factors = [...] that leaves out a factor reading its variable)
   for (w in unlist(lowered$warnings))
     warning(w, call. = FALSE)
-  code_for_signatures = paste(lowered$user_code, lowered$generated_code, sep = "\n")
   # (internal, for tests and as a way out: options(ilike.plate_factors = FALSE)
   # evaluates factors from model statements whole, as in I4a)
   if (!isTRUE(getOption("ilike.plate_factors", TRUE)) && is.list(lowered$recipe$factor))
@@ -226,126 +119,36 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
     fixed_names = union(fixed_names, intersect(all.vars(parse(text = p$expression)), lowered$declared_constants))
   compiled_constants = constants[intersect(fixed_names, names(constants))]
 
-  # constants used in model statements: C++ definitions with their values
-  # (known when compiling, as for calls to other languages)
-  constant_code = character(0)
-  for (name in lowered$model_constants)
-  {
-    if (is.null(constants[[name]]))
-      stop(paste("The constant ", name, " is used in the model statements, so its value is needed when compiling: ",
-                 "give it a default in the constants section or pass it to compile(constants = list(...)).", sep = ""),
-           call. = FALSE)
-    value = as.matrix(constants[[name]])
-    if (!is.numeric(value))
-      stop(paste("The constant ", name, " used in the model statements is not numeric.", sep = ""), call. = FALSE)
-    constant_code = c(constant_code,
-                      paste("static arma::mat ilike_constant_", name, "_make()", sep = ""), "{",
-                      paste("  arma::mat value(", nrow(value), ", ", ncol(value), ");", sep = ""),
-                      paste("  value(", seq_along(value) - 1, ") = ", format(as.vector(value), digits = 17), ";", sep = ""),
-                      "  return value;", "}",
-                      paste("static const arma::mat ilike_constant_", name, " = ilike_constant_", name, "_make();", sep = ""), "")
-  }
-
   # (ilike.h included dqrng until 0.0.284.43)
   if (grepl("\\bdqrng::", lowered$user_code) && !grepl("#include *<(dqrng|xoshiro)", lowered$user_code))
     stop("The model's C++ uses dqrng, which ilike no longer includes. Add these two lines at the start of its cpp section: ",
          "// [[Rcpp::depends(dqrng)]] and #include <dqrng_generator.h>. (ilike's own generator, rng, is the same one: it needs neither.)", call. = FALSE)
 
-  # the functions used, each with its type in its role, as the model hands them over (ilike_model_interface.h);
-  # the signatures of the user's checked against their roles (the same rules as the old format's blocks)
-  handed = character(0)
-  adapters = character(0)
-  types = list()
-  # (a user's function may have any name: each is named from the global scope, and nothing here has a name that it could)
-  hand_over = function(name, f, result, arguments)
-  {
-    # (numbers are handed over as std::vector<double>, whichever vector the author returns)
-    if (result == "NumericVector")
-    {
-      adapter = paste0("ilike_numbers_of_", f)
-      if (!any(startsWith(adapters, paste0("static std::vector<double> ", adapter, "("))))
-        adapters <<- c(adapters, paste0("static std::vector<double> ", adapter, "() { return ilike::as_numbers(::", f, "()); }"))
-      f = adapter
-      result = "std::vector<double>"
-    }
-    handed <<- c(handed, paste0("  { ", result, " (*ilike_function)(", arguments, ") = &::", f, "; ilike_table->add(ilike_table->into, \"", name, "\", reinterpret_cast<ilike::ModelFunction>(ilike_function)); }"))
-  }
-  for (p in collect_placeholders(list(lowered$recipe, lowered$algorithms)))
-  {
-    name = placeholder_name(p$ilike_function, p$role)
-    if (!is.null(types[[name]]))
-      next
-    signature = ilike_find_cpp_function_signature(code_for_signatures, p$ilike_function)
-    if (signature == "")
-      stop(paste("The C++ function ", p$ilike_function, " is not defined.", sep = ""))
-    # functions generated for model statements' plates (I4b): fixed signatures
-    internal = internal_roles[[p$role]]
-    if (!is.null(internal))
-    {
-      types[[name]] = 0
-      hand_over(name, p$ilike_function, internal[1], internal[2])
-      next
-    }
-    # (the old format's checks; their messages are given for the function)
-    rt = tryCatch({
-      pt = parameter_types_for_cpp(signature)
-      rt = return_types_for_cpp(p$role, 0, pt[[1]], pt[[2]], pt[[3]], pt[[4]])
-      check_cpp_function_signature(signature, rt[[2]], p$role, 0, p$ilike_function)
-      rt
-    }, error = function(e) {
-      message = sub("^Block [^,]*, line number [0-9]*: ", "", conditionMessage(e))
-      message = sub("^function [A-Za-z_0-9]* has", "it has", message)
-      stop(paste("cpp::", p$ilike_function, " (used as ", p$role, "): ", message, sep = ""), call. = FALSE)
-    })
-    types[[name]] = rt[[4]]
-    hand_over(name, p$ilike_function, rt[[1]], rt[[2]])
-  }
-
-  # (C2520) the constants the user's C++ reads, as parameters["name"] (any
-  # mention of "name" counts: a constant too many does no harm)
-  # (C2580: declared or not, so that a value can be given for what the C++
-  # reads, e.g. proposal_parameters["sd"], in a file that does not declare it)
-  # (and (C2650) those that a variable of the importing file replaces, for their
-  # own values when the parameters do not have it)
-  cpp_constants = union(quoted_names(lowered$user_code), lowered$outer_constants)
+  # the model's C++, written by the core (src/model_source.cpp), which checks the
+  # author's functions against the roles they are used in
+  source_code = model_source(lowered[intersect(c("user_code", "generated_code", "functions", "headers", "mentioned", "outer_constants",
+                                                 "model_constants", "names_its_file", "solves_odes"), names(lowered))],
+                             lapply(constants[intersect(lowered$model_constants, names(constants))], function(value) {
+                               value = as.matrix(value)
+                               if (is.numeric(value)) storage.mode(value) = "double"
+                               value
+                             }))
+  types = source_code$types
+  cpp_constants = source_code$constants # (what the C++ reads as parameters["name"])
   constants_setter = NULL
   ode_setter = NULL
   functions = list()
-  if (length(handed) > 0 || length(foreign$code) > 0)
+  if (length(types) > 0 || length(foreign$code) > 0)
   {
     model_for_compilation_name = tempfile(pattern = "ilike_language_", fileext = ".cpp")
     if (!keep_temporary_recipe_code)
       on.exit(unlink(model_for_compilation_name), add = TRUE)
     else
       message("Generated C++ code: ", model_for_compilation_name)
-    setters = c(if (length(cpp_constants) > 0) "  ilike_table->setters.constants = [](const Parameters &values) { Parameters::run_constants() = values; };",
-                if (lowered$names_its_file) "  ilike_table->setters.file = [](const std::string &name) { ilike_model_file() = name; };",
-                if (lowered$solves_odes) c("  ilike_table->setters.ode_solver = [](int method, double tolerance, double absolute_tolerance, double max_steps, int steps)", "  {",
-                                           "    ilike::OdeSolver &solver = ilike_model_ode_solver();", "    solver.method = (method == 1) ? ilike::OdeSolver::rk45 : ((method == 2) ? ilike::OdeSolver::rk4 : ilike::OdeSolver::implicit);",
-                                           "    solver.tolerance = tolerance;", "    solver.absolute_tolerance = absolute_tolerance;", "    solver.max_steps = max_steps;", "    solver.steps = steps;", "    ilike_model_ode_generation() += 1.0;", "  };",
-                                           "  ilike_table->setters.ode_counts = [](double *counts, bool reset)", "  {", "    ilike::OdeCounts &c = ilike_model_ode_counts();",
-                                           "    counts[0] = (double)c.solved;", "    counts[1] = (double)c.too_many_steps;", "    counts[2] = (double)c.not_finite;", "    if (reset) c.solved = c.too_many_steps = c.not_finite = 0;", "  };"))
+    # (what R adds: the address of the model's registration function, and the functions
+    # that call R, Python and Julia)
     writeLines(c("// [[Rcpp::depends(ilike)]]",
-                 "#include <ilike.h>",
-                 sprintf("#include <%s>", lowered$headers),
-                 "using namespace ilike;",
-                 "",
-                 lowered$user_code,
-                 "",
-                 constant_code,
-                 lowered$generated_code,
-                 "",
-                 adapters,
-                 "// (what ilike looks up when it has loaded the model)",
-                 'extern "C" void ilike_model_register(ilike::ModelStamp *ilike_stamp, ilike::ModelTable *ilike_table)',
-                 "{",
-                 "  *ilike_stamp = ilike::model_stamp();",
-                 "  if (ilike_table == NULL) return;",
-                 "  ilike::model_host() = ilike_table->host;",
-                 handed,
-                 setters,
-                 "}",
-                 "",
+                 source_code$text,
                  "#ifndef ILIKE_WITHOUT_R // (the address of it)",
                  "// [[Rcpp::export]]",
                  "SEXP ilike_model_entry() { return Rcpp::XPtr<ilike::ModelRegister>(new ilike::ModelRegister(&ilike_model_register), true); }",
@@ -373,7 +176,7 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
     }
   }
 
-  recipe = with_importing_variables(lowered$variables, setdiff(quoted_names(lowered$user_code), lowered$declared_constants),
+  recipe = with_importing_variables(lowered$variables, setdiff(lowered$mentioned, lowered$declared_constants),
                                     resolve_modules(replace_placeholders(lowered$recipe, functions, types, foreign$getters), import_given))
   recipe$algorithms = replace_placeholders(lowered$algorithms, functions, types, foreign$getters)
   # (the file's defaults, with the values given to compile() (C2520): a run's
@@ -720,14 +523,6 @@ watch_odes <- function(models, frame)
   }
   do.call("on.exit", list(as.call(list(report)), add = TRUE), envir = frame)
   invisible(NULL)
-}
-
-# The names a file's C++ mentions between quotes, as in parameters["name"]
-quoted_names <- function(code)
-{
-  if (length(code) == 0 || !nzchar(code[1]))
-    return(character(0))
-  unique(gsub("\"", "", regmatches(code, gregexpr("\"[A-Za-z][A-Za-z0-9_.]*\"", code))[[1]], fixed = TRUE))
 }
 
 # (C2580) The proposal parameters of the user's C++ proposals: the numeric
@@ -1125,13 +920,12 @@ generate_foreign_wrappers <- function(x, constants, declared, external_packages,
              paste("arma::mat ", name, "(", arguments, ")", sep = ""), "{",
              paste("  return ilike_finite_difference_gradient([&](const Parameters &p) { return (double)", log_name, "(",
                    paste(log_arguments, collapse = ", "), "); }, variable, parameters);", sep = ""), "}", "")
-    pt = parameter_types_for_cpp(paste("arma::mat ", name, "(", arguments, ")", sep = ""))
-    rt = return_types_for_cpp(p$role, 0, pt[[1]], pt[[2]], pt[[3]], pt[[4]])
+    form = function_form(p$role, paste("arma::mat ", name, "(", arguments, ")", sep = ""))
     getter = paste(name, "getXPtr", sep = "_")
     code = c(code, "// [[Rcpp::export]]", paste("SEXP ", getter, "() {", sep = ""),
-             paste("  typedef", rt[[1]], "(*funcPtr)(", rt[[2]], ");"),
+             paste("  typedef", form$result, "(*funcPtr)(", form$arguments, ");"),
              paste("  return XPtr<funcPtr>(new funcPtr(&", name, "));", sep = ""), "}", "")
-    getters[[key]] = list(getter = getter, type = rt[[4]])
+    getters[[key]] = list(getter = getter, type = form$type)
   }
   list(code = code, getters = getters)
 }

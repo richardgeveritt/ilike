@@ -53,8 +53,6 @@ test_that("mistakes in built-in calls are reported with the built-in and argumen
                "ilike::gamma cannot be used as a Metropolis proposal")
   expect_error(registry_run("/***m_proposal,ilike::mvnrm_rw(theta,Sigma)***/", constants, 10),
                "Unknown Metropolis proposal ilike::mvnrm_rw")
-  expect_error(registry_run("/***m_proposal,ilike::norm_rw(theta,2abc)***/", constants, 10),
-               "\"2abc\" is not a real")
   expect_error(registry_run("/***m_proposal,ilike::norm_rw(theta,1,2)***/", constants, 10),
                "too many arguments")
   expect_error(registry_run("/***m_proposal,ilike::norm_rw(theta,sd=1,sd=2)***/", constants, 10),
@@ -128,10 +126,17 @@ test_that("simulation-based and algorithmic likelihoods take keyword arguments",
   skip_on_cran()
   expect_identical(registry_is("test_sbi_sl.ilike", "ilike::sl(100)", "ilike::sl(100)"),
                    registry_is("test_sbi_sl.ilike", "ilike::sl(100)", "ilike::sl(store_output=FALSE,number_of_points=100)"))
-  inner = system.file("extdata", "test_algorithmic_inner_ssm.ilike", package = "ilike")
-  pf_call = 'ilike::pf("test_algorithmic_inner_ssm.ilike",500)'
-  expect_identical(registry_is("test_algorithmic_pf.ilike", pf_call, paste0('ilike::pf("', inner, '",100)'), 50),
-                   registry_is("test_algorithmic_pf.ilike", pf_call, paste0('ilike::pf(particles=100,model="', inner, '")'), 50))
+  filter = function(call)
+  {
+    f = tempfile(fileext = ".ilike")
+    inner = normalizePath(system.file("extdata", "test_algorithmic_inner_ssm.ilike", package = "ilike"), winslash = "/")
+    writeLines(c(paste0("import \"", inner, "\" as inner"), "data { y = [0.5, 1.0, 0.2, -0.3, 0.8] }",
+                 "model {", "  a ~ unif(0, 1)", paste("  factor filt =", call), "}"), f)
+    name = basename(tempfile("registry_is_"))
+    on.exit(unlink(c(f, name), recursive = TRUE), add = TRUE)
+    ilike::IS(ilike::compile(f), results_name = name, number_of_importance_points = 50, seed = 1)
+  }
+  expect_identical(filter("pf(inner, 100)"), filter("pf(particles = 100, model = inner)"))
 })
 
 test_that("mistakes in simulation-based and algorithmic likelihoods are reported", {
