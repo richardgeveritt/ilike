@@ -8,6 +8,11 @@
 // which must be included in place of <armadillo>. Compiled with
 // ILIKE_WITHOUT_R defined, it is Armadillo itself, and nothing of R is used.
 #ifdef ILIKE_WITHOUT_R
+// (Armadillo's whole numbers are of 32 bits, as RcppArmadillo has them: the same in
+// ilike and in every model, or their matrices would not have the same shape)
+#ifndef ARMA_32BIT_WORD
+#define ARMA_32BIT_WORD
+#endif
 #include <armadillo>
 #include "ilike_error.h"
 #else

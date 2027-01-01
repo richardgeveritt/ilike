@@ -512,6 +512,21 @@ public:
                        this->deferred_function_code;
     all_generated += this->mfds_code;
     output.push_back(RecipeValue(all_generated), "generated_code");
+    // the headers that it needs, and the user's, besides ilike.h
+    const auto names = [&](const char *what) { return all_generated.find(what) != std::string::npos; };
+    std::vector<std::string> headers;
+    if ((this->user_code.find("ParametersT") != std::string::npos) || names("ilike_model_seed"))
+      headers.push_back("ilike_autodiff.h"); // (densities written as templates on the number type, and second derivatives)
+    if (names("ilike::conjugate_"))
+      headers.push_back("ilike_conjugate.h");
+    const bool solves_odes = names("ilike::ode_solve"), has_statements = !this->model_code.empty();
+    if (solves_odes)
+      headers.push_back("ilike_ode.h");
+    if (has_statements)
+      headers.push_back("ilike_statements.h");
+    output.push_back(RecipeValue(headers), "headers");
+    output.push_back(has_statements, "names_its_file");
+    output.push_back(solves_odes, "solves_odes");
     output.push_back(RecipeValue(std::vector<std::string>(this->model_constants_used.begin(), this->model_constants_used.end())),
                      "model_constants");
     output.push_back(RecipeValue(std::vector<std::string>(this->element_constants_used.begin(), this->element_constants_used.end())),
@@ -1659,7 +1674,7 @@ private:
     for (size_t n : numbers)
       list = list + (list.empty() ? "" : ", ") + std::to_string(n);
     std::string name = "ilike_generated_factor_index_" + std::to_string(++this->generated_count);
-    this->generated_code += "NumericVector " + name + "()\n{\n  return NumericVector::create(" + list + ");\n}\n\n";
+    this->generated_code += "std::vector<double> " + name + "()\n{\n  return {" + list + "};\n}\n\n";
     return name;
   }
 
@@ -1733,7 +1748,7 @@ private:
       numbers = numbers + (numbers.empty() ? "" : ", ") + std::to_string(found->second);
     }
     std::string name = "ilike_generated_factor_index_" + std::to_string(++this->generated_count);
-    this->generated_code += "NumericVector " + name + "()\n{\n  return NumericVector::create(" + numbers + ");\n}\n\n";
+    this->generated_code += "std::vector<double> " + name + "()\n{\n  return {" + numbers + "};\n}\n\n";
     return name;
   }
 
@@ -3919,7 +3934,7 @@ private:
     const std::string arguments = "const Parameters &parameters, const Data *data", element = more_int + ", int ilike_n, int ilike_k",
                       given = "parameters, data" + more + ", ilike_n, ilike_k";
     const std::string checked = outside + "  if ((ilike_n < 1) || (ilike_k < 1) || (ilike_k > " + d + ") || (ilike_n > (int)ilike_solution.number_of_times()))\n"
-                                "    Rcpp::stop(ilike_model_where(" + what + ") + \": element [\" + std::to_string(ilike_n) + \", \" + std::to_string(ilike_k) + \"] is outside the "
+                                "    ilike::stop_in_header(ilike_model_where(" + what + ") + \": element [\" + std::to_string(ilike_n) + \", \" + std::to_string(ilike_k) + \"] is outside the "
                                 "solution (one row for each time, one column for each element of the state).\");\n";
     std::string declared;
     auto define = [&](const std::string &signature, const std::string &body) {
@@ -3942,7 +3957,7 @@ private:
     {
       this->fixed_nodes = this->state_gradient_only = false;
       this->gathered_nodes = nullptr;
-      back = "  Rcpp::stop(" + quoted("The gradient through the differential equation of " + z + " is not available.") + ");\n";
+      back = "  ilike::stop_in_header(" + quoted("The gradient through the differential equation of " + z + " is not available.") + ");\n";
     }
     define("inline void ilike_model_ode_back_" + z + "(ilike_model_gradients &ilike_G, const ilike::OdeSolution<double> &ilike_solution, "
            "const std::vector<double> &ilike_adjoints, " + arguments + more_int + ")", back);
@@ -3973,7 +3988,7 @@ private:
     {
       this->fixed_nodes = this->state_gradient_only = false;
       this->gathered_nodes = nullptr;
-      dual_solve = dual_back = "  Rcpp::stop(" + quoted("Second derivatives through the differential equation of " + z + " are not available.") + ");\n";
+      dual_solve = dual_back = "  ilike::stop_in_header(" + quoted("Second derivatives through the differential equation of " + z + " are not available.") + ");\n";
     }
     this->dual_mode = was_dual;
     const std::string seeded = "const ilike_model_seed &ilike_S, " + arguments, solution_d = "ilike_s->solution_" + z + "[" + which + "]";
@@ -6711,7 +6726,7 @@ private:
         }
         body += "  break;\n";
       }
-      body += "default:\n  Rcpp::stop(\"" + x + " ~ unnormalised(…) { … }: a term that reads one element of " + x + " reads an element with a base measure (" +
+      body += "default:\n  ilike::stop_in_header(\"" + x + " ~ unnormalised(…) { … }: a term that reads one element of " + x + " reads an element with a base measure (" +
               x + "[j] ~ …), not a declared domain; write the term with another element, or declare that element's domain.\");\n}\n";
       body += "}\n";
       CodeContext fresh;
@@ -6784,7 +6799,7 @@ private:
       "  ilike_draw(e) = ilike_values[ilike_D(e)][chosen];\n}\n"
       "Parameters ilike_output;\nilike_output[" + quoted(x) + "] = ilike_draw;\nreturn ilike_output;\n";
     this->deferred_function_code += "Parameters " + simulate_name + "(RandomNumberGenerator &rng, const Parameters &ilike_given)\n{\n  try\n  {\n" +
-                                    indent(simulate_body) + "  }\n  catch (const ilike_model_outside &)\n  {\n    Rcpp::stop(\"the independence model of " + x +
+                                    indent(simulate_body) + "  }\n  catch (const ilike_model_outside &)\n  {\n    ilike::stop_in_header(\"the independence model of " + x +
                                     ": an index is outside its variable.\");\n  }\n}\n\n";
   }
 
@@ -7007,7 +7022,7 @@ private:
                     "    {\n      const double v = " + terms_function + "(ilike_p, data) + " + base_log + "(ilike_p) - ilike_base, w = ilike_s(" +
                     std::to_string(j) + ") + ilike_s(" + std::to_string(k) + ");\n"
                     "      if (std::abs(v - w) > 1e-8 * (1.0 + std::abs(v) + std::abs(w)))\n"
-                    "        Rcpp::stop(\"" + x + " ~ unnormalised(…, likelihood = …) { … }: its log density is not linear in " + given[j] +
+                    "        ilike::stop_in_header(\"" + x + " ~ unnormalised(…, likelihood = …) { … }: its log density is not linear in " + given[j] +
                     (j == k ? "" : ", " + given[k]) + ", so its sufficient statistic (the summary, by differences) does not apply.\");\n    }\n"
                     "    ilike_p[" + quoted(given[j]) + "](0) = 0.0;\n    ilike_p[" + quoted(given[k]) + "](0) = 0.0;\n";
         code += "    ilike_checked = true;\n  }\n  return Data(" + quoted(x) + ", arma::mat(ilike_s));\n}\n\n";
@@ -7378,7 +7393,7 @@ private:
     {
       if (field_per_site)
         head += "  const arma::mat &ilike_field = " + std::string(this->data_names.count(field_vector) ? "data" : "parameters") + "[\"" + field_vector + "\"];\n"
-                "  if (ilike_field.n_elem != n)\n    Rcpp::stop(\"ising(…, field = " + field_vector + "): " + field_vector + " has \" + std::to_string(ilike_field.n_elem) + \" values for \" + std::to_string(n) + \" sites.\");\n"
+                "  if (ilike_field.n_elem != n)\n    ilike::stop_in_header(\"ising(…, field = " + field_vector + "): " + field_vector + " has \" + std::to_string(ilike_field.n_elem) + \" values for \" + std::to_string(n) + \" sites.\");\n"
                 "  auto ilike_h = [&](size_t i) { return ilike_field(i); };\n";
       else
         head += "  const double ilike_field_value = " + this->scalar_code(field, context) + ";\n"
@@ -7466,7 +7481,7 @@ private:
               "      return Parameters(" + quoted(x) + ", upper);\n"
               "    T = 2 * T;\n"
               "    if (double(T) * double(n) > 1e8)\n"
-              "      Rcpp::stop(\"exact simulation of ising(...): coupling from the past did not coalesce: beta is far above the critical value, where exact draws take very long; use simulate = sweeps(m), approximate but in a fixed time.\");\n"
+              "      ilike::stop_in_header(\"exact simulation of ising(...): coupling from the past did not coalesce: beta is far above the critical value, where exact draws take very long; use simulate = sweeps(m), approximate but in a fixed time.\");\n"
               "  }\n}\n\n";
       entry.push_back(this->placeholder(exact, "unnormalised_exact"), "exact");
     }
@@ -7531,7 +7546,7 @@ private:
               "    if (upper == lower)\n      break;\n"
               "    T = 2 * T;\n"
               "    if (double(T) * double(E) > 1e8)\n"
-              "      Rcpp::stop(\"exact simulation of potts(...): coupling from the past did not coalesce: beta is far above the critical value, where exact draws take very long; use simulate = sweeps(m), approximate but in a fixed time.\");\n"
+              "      ilike::stop_in_header(\"exact simulation of potts(...): coupling from the past did not coalesce: beta is far above the critical value, where exact draws take very long; use simulate = sweeps(m), approximate but in a fixed time.\");\n"
               "  }\n"
               "  // each cluster of the open edges takes a colour drawn uniformly\n"
               "  arma::mat field(n, 1, arma::fill::zeros);\n"
@@ -7913,7 +7928,7 @@ private:
           code += "      ilike_at[" + quoted(given[j]) + "](0) += 1.0;\n      ilike_at[" + quoted(given[k]) + "](0) += 1.0;\n"
                   "      {\n        const double v = " + record.potential + "(ilike_field, ilike_at, data) - ilike_base, w = ilike_s(" + std::to_string(j) + ") + ilike_s(" + std::to_string(k) + ");\n"
                   "        if (std::abs(v - w) > 1e-8 * (1.0 + std::abs(v) + std::abs(w)))\n"
-                  "          Rcpp::stop(\"" + x + " ~ unnormalised(…, likelihood = " + which + "(…)): its log density is not linear in " +
+                  "          ilike::stop_in_header(\"" + x + " ~ unnormalised(…, likelihood = " + which + "(…)): its log density is not linear in " +
                   given[j] + (j == k ? "" : ", " + given[k]) + ", so the default summary (its sufficient statistic, by differences) does not apply; "
                   "give summary = cpp::s.\");\n      }\n"
                   "      ilike_at[" + quoted(given[j]) + "](0) = 0.0;\n      ilike_at[" + quoted(given[k]) + "](0) = 0.0;\n";
@@ -9468,11 +9483,11 @@ private:
       "{\n  arma::colvec t(m.n_cols, arma::fill::zeros);\n"
       "  if (&m == s.m) for (arma::uword j = 0; j < m.n_cols; ++j) t(j) = ilike_model_seed_of(s, m, (arma::uword)i + j*m.n_rows);\n  return t;\n}\n"
       "inline void ilike_model_add_whole_d(ilike_model_dual_target &g, const arma::colvec &a, const char *what)\n"
-      "{\n  if (g.n_elem != a.n_elem)\n    Rcpp::stop(ilike_model_where(what) + \": the gradient has \" + std::to_string(a.n_elem) + \" element(s), the variable \" +\n"
+      "{\n  if (g.n_elem != a.n_elem)\n    ilike::stop_in_header(ilike_model_where(what) + \": the gradient has \" + std::to_string(a.n_elem) + \" element(s), the variable \" +\n"
       "               std::to_string(g.n_elem) + \".\");\n  for (arma::uword j = 0; j < a.n_elem; ++j) g.values[j] += a(j);\n}\n"
       "inline void ilike_model_add_row_d(ilike_model_dual_target &g, int i, const arma::colvec &a, const char *what)\n"
       "{\n  if ((i < 0) || ((arma::uword)i >= g.n_rows) || (a.n_elem != g.n_cols))\n"
-      "    Rcpp::stop(ilike_model_where(what) + \": the row is outside the variable, or has the wrong length.\");\n"
+      "    ilike::stop_in_header(ilike_model_where(what) + \": the row is outside the variable, or has the wrong length.\");\n"
       "  for (arma::uword j = 0; j < g.n_cols; ++j) g.values[i + j*g.n_rows] += a(j);\n}\n"
       "struct ilike_model_dual_gradients\n{\n  const std::string &name;\n  ilike_model_dual_target target;\n"
       "  ilike_model_dual_gradients(const std::string &name_in, const arma::mat &shape, double *column)\n"
@@ -9540,7 +9555,7 @@ private:
       "    else if (key.compare(0, 17, \"ilike_direction2:\") == 0) base = key.substr(17);\n    else continue;\n"
       "    const arma::mat *m = parameters.find_vector(base);\n    if (m == NULL) continue;\n"
       "    int k = 0;\n    while ((k < s.n) && (s.m[k] != m)) ++k;\n"
-      "    if (k == s.n)\n    {\n      if (s.n == 8) Rcpp::stop(\"third derivatives: directions on more than 8 variables.\");\n"
+      "    if (k == s.n)\n    {\n      if (s.n == 8) ilike::stop_in_header(\"third derivatives: directions on more than 8 variables.\");\n"
       "      s.m[k] = m; s.d1[k] = NULL; s.d2[k] = NULL; ++s.n;\n    }\n"
       "    if (first) s.d1[k] = i->second.first->memptr(); else s.d2[k] = i->second.first->memptr();\n  }\n"
       "  return s;\n}\n"
@@ -9571,7 +9586,7 @@ private:
       "{\n  if ((i < 0) || (j < 0) || ((arma::uword)i >= g.n_rows) || ((arma::uword)j >= g.n_cols))\n"
       "    ilike_model_outside_index(arma::mat(g.n_rows, g.n_cols), i, j, stochastic, what);\n  g(i, j) += a;\n}\n"
       "inline void ilike_model_add_whole_d2(ilike_model_dual2_target &g, const arma::colvec &a, const char *what)\n"
-      "{\n  if (g.n_elem != a.n_elem)\n    Rcpp::stop(ilike_model_where(what) + \": the gradient has the wrong number of elements.\");\n"
+      "{\n  if (g.n_elem != a.n_elem)\n    ilike::stop_in_header(ilike_model_where(what) + \": the gradient has the wrong number of elements.\");\n"
       "  for (arma::uword j = 0; j < a.n_elem; ++j) g.values[j] += a(j);\n}\n"
       "struct ilike_model_dual2_gradients\n{\n  const std::string &name;\n  ilike_model_dual2_target target;\n"
       "  ilike_model_dual2_gradients(const std::string &name_in, const arma::mat &shape, double *column)\n"
@@ -10978,7 +10993,7 @@ private:
       "  void outside(const arma::mat &S)\n  {\n    this->inside = false;\n    this->inverse = arma::mat(arma::size(S), arma::fill::value(arma::datum::nan));\n  }\n"
       "  double squared(const arma::colvec &x, const arma::colvec &m) const // (x - m)' S^-1 (x - m)\n  {\n"
       "    const arma::uword p = this->inverse.n_rows;\n"
-      "    if ((x.n_elem != p) || (m.n_elem != p))\n      Rcpp::stop(\"mvnorm or mvt: the vector, its mean and the covariance matrix have different sizes.\");\n"
+      "    if ((x.n_elem != p) || (m.n_elem != p))\n      ilike::stop_in_header(\"mvnorm or mvt: the vector, its mean and the covariance matrix have different sizes.\");\n"
       "    double q = 0.0;\n    for (arma::uword j = 0; j < p; ++j)\n    {\n      double each = 0.0;\n"
       "      for (arma::uword i = 0; i < p; ++i) each += this->inverse(i, j)*(x[i] - m[i]);\n      q += each*(x[j] - m[j]);\n    }\n    return q;\n  }\n};\n"
       "template <class F> inline std::vector<ilike_model_covariance> ilike_model_covariances(int K, bool random, const F &of)\n{\n"
@@ -12896,7 +12911,7 @@ private:
           }
           rows_body += "        break;\n      }\n";
         }
-        rows_body += "      default:\n        Rcpp::stop(\"The gradient of chosen terms is not available for a term of this factor (it has a term that is not one of its statements').\");\n"
+        rows_body += "      default:\n        ilike::stop_in_header(\"The gradient of chosen terms is not available for a term of this factor (it has a term that is not one of its statements').\");\n"
                      "    }\n  }\n" + (closed.empty() ? "" : "  " + closed) + "}\ncatch (const ilike_model_outside &)\n{\n  for (arma::mat &g : gradients) g.fill(arma::datum::nan);\n}\n";
         this->deferred_function_code += "// the gradient of chosen terms of " + suffix + " (C532)\nvoid " + name + "_rows(const std::vector<std::string> &variables, "
                                         "std::vector<arma::mat> &gradients, const Parameters &parameters, const Data &data, const arma::mat &terms, const arma::uvec &rows)\n{\n" +
@@ -14569,7 +14584,7 @@ private:
             code += this->loops_code(st, fresh, assign, "  ");
           }
           code += "  if (arma::any(arma::vectorise(" + variance + ") <= 0.0))\n"
-                  "    Rcpp::stop(" + quoted("MFDS: every element of " + name + " needs a prior with a positive standard deviation.") + ");\n"
+                  "    ilike::stop_in_header(" + quoted("MFDS: every element of " + name + " needs a prior with a positive standard deviation.") + ");\n"
                   "  output[" + quoted(name) + "] = " + mean + ";\n"
                   "  output[" + quoted(name + ":cov") + "] = arma::mat(arma::diagmat(arma::vectorise(" + variance + ")));\n";
         }
@@ -14994,2031 +15009,7 @@ private:
                         " is the measurement, declare it as data (data { vector " + st.variable +
                         " }): its values then come from the data of the file that runs the filter.");
       }
-    std::string code = R"ILIKE(// model statements (generated by the ilike language, I4a)
-// (S2-a) the size of a data variable at run time: 0 its length, 1 its rows, 2 its columns
-inline double ilike_model_data_size(const Data &data, const char *name, int which)
-{
-  const arma::mat &value = data[name];
-  return (which == 0) ? (double)value.n_elem : ((which == 1) ? (double)value.n_rows : (double)value.n_cols);
-}
-inline double ilike_model_dbeta(double x, double a, double b)
-{
-  if (!(a > 0.0) || !(b > 0.0)) return -std::numeric_limits<double>::infinity();
-  if (x == 0.0 && a == 1.0) return std::log(b); // (the density is finite at these edges)
-  if (x == 1.0 && b == 1.0) return std::log(a);
-  if (x <= 0.0 || x >= 1.0) return -std::numeric_limits<double>::infinity();
-  return std::lgamma(a + b) - std::lgamma(a) - std::lgamma(b) + (a - 1.0)*std::log(x) + (b - 1.0)*std::log(1.0 - x);
-}
-// an element read by a model statement, checked: outside the variable, an
-// index that reads parameters (a proposed value outside its range) makes the
-// log density -Inf (ilike_model_outside, caught by the log density's
-// function), and any other index is an error in the model
-struct ilike_model_outside : public std::runtime_error
-{
-  ilike_model_outside(const std::string &what) : std::runtime_error(what) {}
-};
-// the model's file, for messages (set by R after loading: the generated code
-// holds the marker @ILIKE_FILE@ instead, so that it does not depend on the path)
-inline std::string &ilike_model_file()
-{
-  static std::string file;
-  return file;
-}
-inline std::string ilike_model_where(const char *what)
-{
-  std::string text(what);
-  size_t at = text.find("@ILIKE_FILE@");
-  if (at != std::string::npos)
-    text.replace(at, 12, ilike_model_file());
-  return text;
-}
-inline void ilike_model_outside_index(const arma::mat &m, int i, int j, bool stochastic, const char *what)
-{
-  std::string message = ilike_model_where(what) + ": the index (" + std::to_string(i + 1) +
-                        (j >= 0 ? ", " + std::to_string(j + 1) : std::string("")) + ") is outside the variable, which has " +
-                        std::to_string(m.n_rows) + " row(s) and " + std::to_string(m.n_cols) + " column(s)";
-  if (stochastic)
-    throw ilike_model_outside(message + " (the index reads parameters, so this point has density 0).");
-  Rcpp::stop(message + ".");
-}
-inline double ilike_model_at(const arma::mat &m, int i, bool stochastic, const char *what)
-{
-  if ((i < 0) || ((arma::uword)i >= m.n_elem))
-    ilike_model_outside_index(m, i, -1, stochastic, what);
-  return m(i);
-}
-// a variable read as one number (a name with no index where one number is
-// expected) must have one element: otherwise only its first would be read
-inline double ilike_model_one(const arma::mat &m, const char *what)
-{
-  if (m.n_elem != 1)
-    Rcpp::stop(ilike_model_where(what) + " has " + std::to_string(m.n_rows) + " row(s) and " + std::to_string(m.n_cols) +
-               " column(s), but is used as one number (a name with no index): write its elements, x[i], in a loop.");
-  return m(0);
-}
-inline double ilike_model_at(const arma::mat &m, int i, int j, bool stochastic, const char *what)
-{
-  if ((i < 0) || (j < 0) || ((arma::uword)i >= m.n_rows) || ((arma::uword)j >= m.n_cols))
-    ilike_model_outside_index(m, i, j, stochastic, what);
-  return m(i, j);
-}
-// (step 2b) row i of m, read (x[e, ]): the index checked as an element's
-inline arma::uword ilike_model_row_index(const arma::mat &m, int i, bool stochastic, const char *what)
-{
-  if ((i < 0) || ((arma::uword)i >= m.n_rows))
-    ilike_model_outside_index(m, i, 0, stochastic, what);
-  return (arma::uword)i;
-}
-// row i of m, written by a draw (x[e, ] ~ dirichlet(…), …): its elements in turn
-struct ilike_model_row_ref
-{
-  arma::mat &m;
-  arma::uword i;
-  void operator=(const arma::mat &value)
-  {
-    if ((i >= m.n_rows) || (value.n_elem != m.n_cols))
-      Rcpp::stop("a draw of " + std::to_string(value.n_elem) + " element(s) does not fit row " + std::to_string(i + 1) + " of a matrix with " +
-                 std::to_string(m.n_rows) + " row(s) and " + std::to_string(m.n_cols) + " column(s).");
-    for (arma::uword j = 0; j < m.n_cols; ++j)
-      m(i, j) = value(j);
-  }
-};
-inline ilike_model_row_ref ilike_model_row(arma::mat &m, int i)
-{
-  return ilike_model_row_ref{m, (arma::uword)i};
-}
-// gradients (I4e): an adjoint added to element i (or (i, j)) of the gradient
-// of the variable asked for, with the same check as ilike_model_at
-inline void ilike_model_add(arma::mat &g, int i, double a, bool stochastic, const char *what)
-{
-  if ((i < 0) || ((arma::uword)i >= g.n_elem))
-    ilike_model_outside_index(g, i, -1, stochastic, what);
-  g(i) += a;
-}
-inline void ilike_model_add(arma::mat &g, int i, int j, double a, bool stochastic, const char *what)
-{
-  if ((i < 0) || (j < 0) || ((arma::uword)i >= g.n_rows) || ((arma::uword)j >= g.n_cols))
-    ilike_model_outside_index(g, i, j, stochastic, what);
-  g(i, j) += a;
-}
-// (C407) a %*% b, R's matrix product: matrices multiply when they conform; a
-// vector (kept as a column) is used as a row when that conforms (a vector
-// times a matrix, or the inner product of two vectors of the same length),
-// and a second vector as a row after a column (an outer product)
-inline void ilike_model_promote(const arma::mat &a, const arma::mat &b, bool &ta, bool &tb, const char *what)
-{
-  ta = tb = false;
-  if (a.n_cols == b.n_rows)
-    return;
-  if ((a.n_cols == 1) && (a.n_rows == b.n_rows))
-  {
-    ta = true;
-    return;
-  }
-  if ((b.n_cols == 1) && (a.n_cols == 1))
-  {
-    tb = true;
-    return;
-  }
-  Rcpp::stop(ilike_model_where(what) + ": the two sides of %*% do not conform (" + std::to_string(a.n_rows) + " x " +
-             std::to_string(a.n_cols) + " and " + std::to_string(b.n_rows) + " x " + std::to_string(b.n_cols) + ").");
-}
-inline arma::mat ilike_model_matmul(const arma::mat &a, const arma::mat &b, const char *what)
-{
-  bool ta, tb;
-  ilike_model_promote(a, b, ta, tb, what);
-  return arma::mat((ta ? arma::mat(a.t()) : a)*(tb ? arma::mat(b.t()) : b));
-}
-// its adjoints: with adjoint G of the product, A' gets G B'^T and B' gets
-// A'^T G (A', B' the sides as used), returned in the sides' own shapes
-inline void ilike_model_matmul_adjoints(const arma::mat &a, const arma::mat &b, const arma::mat &g, arma::mat &ga, arma::mat &gb,
-                                        const char *what)
-{
-  bool ta, tb;
-  ilike_model_promote(a, b, ta, tb, what);
-  const arma::mat ua = ta ? arma::mat(a.t()) : a, ub = tb ? arma::mat(b.t()) : b;
-  const arma::mat da = g*ub.t(), db = ua.t()*g;
-  ga = ta ? arma::mat(da.t()) : da;
-  gb = tb ? arma::mat(db.t()) : db;
-}
-// (M5b) solve(A, b) and solve(A), R's: a singular A makes the log density
-// -Inf there (ilike_model_outside), as a covariance that is not positive
-// definite does
-inline arma::mat ilike_model_solve(const arma::mat &a, const arma::mat &b, const char *what)
-{
-  if (a.n_rows != a.n_cols)
-    Rcpp::stop(ilike_model_where(what) + ": solve: A is " + std::to_string(a.n_rows) + " x " + std::to_string(a.n_cols) + ", not square.");
-  if (b.n_rows != a.n_rows)
-    Rcpp::stop(ilike_model_where(what) + ": solve: b has " + std::to_string(b.n_rows) + " row(s), A " + std::to_string(a.n_rows) + ".");
-  arma::mat x;
-  if (!a.is_finite() || (arma::rcond(a) < 1e-14) || !arma::solve(x, a, b, arma::solve_opts::no_approx))
-    throw ilike_model_outside(ilike_model_where(what) + ": solve: A is singular");
-  return x;
-}
-inline arma::mat ilike_model_inverse(const arma::mat &a, const char *what)
-{
-  return ilike_model_solve(a, arma::mat(arma::eye(a.n_rows, a.n_rows)), what);
-}
-// (M5c) the adjoint of one element (or row) of a matrix node: a zero matrix
-// of the value's size with the adjoint there; and an adjoint reshaped to the
-// value's shape (a row node's row comes as a column)
-inline arma::mat ilike_model_unit(const arma::mat &v, int i, double a, const char *what)
-{
-  if ((i < 0) || ((arma::uword)i >= v.n_elem))
-    Rcpp::stop(ilike_model_where(what) + ": an element outside the node (index " + std::to_string(i + 1) + " of " + std::to_string(v.n_elem) + ").");
-  arma::mat u(arma::size(v), arma::fill::zeros);
-  u(i) = a;
-  return u;
-}
-inline arma::mat ilike_model_unit(const arma::mat &v, int i, int j, double a, const char *what)
-{
-  if ((i < 0) || (j < 0) || ((arma::uword)i >= v.n_rows) || ((arma::uword)j >= v.n_cols))
-    Rcpp::stop(ilike_model_where(what) + ": an element outside the node.");
-  arma::mat u(arma::size(v), arma::fill::zeros);
-  u(i, j) = a;
-  return u;
-}
-// (C3790) the same, added to a total (j = ilike_model_no_column where one index is written)
-const int ilike_model_no_column = std::numeric_limits<int>::min();
-inline void ilike_model_add_element(arma::mat &total, int i, int j, double a, const char *what)
-{
-  const bool one = (j == ilike_model_no_column);
-  if ((i < 0) || (!one && (j < 0)) || (one ? ((arma::uword)i >= total.n_elem) : (((arma::uword)i >= total.n_rows) || ((arma::uword)j >= total.n_cols))))
-    Rcpp::stop(ilike_model_where(what) + ": an element outside the node.");
-  (one ? total(i) : total(i, j)) += a;
-}
-inline arma::mat ilike_model_row_unit(const arma::mat &v, int i, const arma::mat &a, const char *what)
-{
-  if ((i < 0) || ((arma::uword)i >= v.n_rows) || (a.n_elem != v.n_cols))
-    Rcpp::stop(ilike_model_where(what) + ": a row outside the node, or of the wrong length.");
-  arma::mat u(arma::size(v), arma::fill::zeros);
-  for (arma::uword j = 0; j < v.n_cols; ++j)
-    u(i, j) = a(j);
-  return u;
-}
-inline arma::mat ilike_model_shaped(const arma::mat &a, const arma::mat &v, const char *what)
-{
-  if (a.n_elem != v.n_elem)
-    Rcpp::stop(ilike_model_where(what) + ": the gradient has " + std::to_string(a.n_elem) + " element(s), the node " + std::to_string(v.n_elem) + ".");
-  return arma::reshape(a, v.n_rows, v.n_cols);
-}
-// a number as a 1 x 1 matrix; a 1 x 1 matrix as a number
-inline arma::mat ilike_model_number(double x)
-{
-  return arma::mat(1, 1, arma::fill::value(x));
-}
-inline double ilike_model_scalar(const arma::mat &m, const char *what)
-{
-  if (m.n_elem != 1)
-    Rcpp::stop(ilike_model_where(what) + " is used as one number but has " + std::to_string(m.n_rows) + " row(s) and " +
-               std::to_string(m.n_cols) + " column(s).");
-  return m(0);
-}
-// (C3540) row i of x times the vector b, as a number (x[e, ] %*% b), and its
-// gradient in b given the adjoint a, added to g. Sizes that do not make a
-// number go to the general product, which says what is wrong
-inline double ilike_model_row_times(const arma::mat &x, int i, bool stochastic, const char *row, const arma::mat &b, const char *what)
-{
-  const arma::uword r = ilike_model_row_index(x, i, stochastic, row);
-  if ((b.n_cols != 1) || (b.n_rows != x.n_cols))
-    return ilike_model_scalar(ilike_model_matmul(arma::mat(x.row(r).t()), b, what), what);
-  const double *from = x.memptr() + r, *by = b.memptr();
-  const arma::uword n = x.n_cols, step = x.n_rows;
-  double total = 0.0;
-  for (arma::uword j = 0; j < n; ++j)
-    total += from[j*step]*by[j];
-  return total;
-}
-inline void ilike_model_add_row_times(arma::mat &g, const arma::mat &x, int i, bool stochastic, const char *row, double a, const char *what)
-{
-  const arma::uword r = ilike_model_row_index(x, i, stochastic, row);
-  if ((g.n_cols != 1) || (g.n_rows != x.n_cols))
-  {
-    ilike_model_scalar(ilike_model_matmul(arma::mat(x.row(r).t()), g, what), what);
-    return;
-  }
-  const double *from = x.memptr() + r;
-  double *to = g.memptr();
-  const arma::uword n = x.n_cols, step = x.n_rows;
-  for (arma::uword j = 0; j < n; ++j)
-    to[j] += a*from[j*step];
-}
-// (IF1 (d)) a drawn variable against its declaration in the parameters
-// section: its kind, sizes (-1: not stated) and range
-const double ilike_model_inf = std::numeric_limits<double>::infinity();
-inline void ilike_model_check_declared(const Parameters &parameters, const char *name, const char *type, double rows, double cols,
-                                       double lower, double upper)
-{
-  const arma::mat &x = parameters[std::string(name)];
-  const std::string t(type), n(name);
-  const std::string size = std::to_string(x.n_rows) + " x " + std::to_string(x.n_cols);
-  if (((t == "real") || (t == "int")) && (x.n_elem != 1))
-    Rcpp::stop(ilike_model_where("@ILIKE_FILE@") + ": " + n + " is declared " + t + ", but the model gives it " + size + " values.");
-  if ((t == "vector") && ((x.n_rows != 1) && (x.n_cols != 1)))
-    Rcpp::stop(ilike_model_where("@ILIKE_FILE@") + ": " + n + " is declared a vector, but the model gives it a " + size + " matrix.");
-  if ((t == "vector") && (rows >= 0.0) && (double(x.n_elem) != rows))
-    Rcpp::stop(ilike_model_where("@ILIKE_FILE@") + ": " + n + " is declared vector[" + std::to_string(long(rows)) + "], but the model gives it " +
-               std::to_string(x.n_elem) + " values.");
-  if ((t == "matrix") && (((rows >= 0.0) && (double(x.n_rows) != rows)) || ((cols >= 0.0) && (double(x.n_cols) != cols))))
-    Rcpp::stop(ilike_model_where("@ILIKE_FILE@") + ": " + n + " is declared matrix[" + (rows >= 0.0 ? std::to_string(long(rows)) : std::string("")) +
-               ", " + (cols >= 0.0 ? std::to_string(long(cols)) : std::string("")) + "], but the model gives it " + size + " values.");
-  for (arma::uword i = 0; i < x.n_elem; ++i)
-  {
-    if (std::isnan(x(i)))
-      continue; // (a padded entry)
-    if ((t == "int") && (x(i) != std::floor(x(i))))
-      Rcpp::stop(ilike_model_where("@ILIKE_FILE@") + ": " + n + " is declared int, but the model gives it the value " + std::to_string(x(i)) + ".");
-    if ((x(i) < lower) || (x(i) > upper))
-      Rcpp::stop(ilike_model_where("@ILIKE_FILE@") + ": " + n + " is declared on [" + std::to_string(lower) + ", " + std::to_string(upper) +
-                 "], but the model gives it the value " + std::to_string(x(i)) + ".");
-  }
-}
-// (C407) +, -, * and / in a vector or matrix expression: element by element,
-// a number (1 x 1) applying to every element, as in R; a product of two
-// matrices is written %*%
-inline arma::mat ilike_model_elementwise(const arma::mat &a, const arma::mat &b, char op, const char *what)
-{
-  const bool sa = (a.n_elem == 1), sb = (b.n_elem == 1);
-  if (!sa && !sb && ((a.n_rows != b.n_rows) || (a.n_cols != b.n_cols)))
-    Rcpp::stop(ilike_model_where(what) + ": the two sides of \"" + std::string(1, op) + "\" have different sizes (" +
-               std::to_string(a.n_rows) + " x " + std::to_string(a.n_cols) + " and " + std::to_string(b.n_rows) + " x " +
-               std::to_string(b.n_cols) + ").");
-  if ((op == '*') && !sa && !sb)
-    Rcpp::stop(ilike_model_where(what) + ": \"*\" between two matrices or vectors is not available (the matrix product is written %*%).");
-  if ((op == '/') && !sb)
-    Rcpp::stop(ilike_model_where(what) + ": a vector or matrix can be divided only by a number.");
-  const arma::mat x = sa ? arma::mat(arma::size(b), arma::fill::value(a(0))) : a;
-  const arma::mat y = sb ? arma::mat(arma::size(a), arma::fill::value(b(0))) : b;
-  if (op == '+') return x + y;
-  if (op == '-') return x - y;
-  if (op == '*') return x % y;
-  return x / y;
-}
-// its adjoints, summed over the elements a number was applied to
-inline void ilike_model_elementwise_adjoints(const arma::mat &a, const arma::mat &b, const arma::mat &g, char op,
-                                             arma::mat &ga, arma::mat &gb)
-{
-  const bool sa = (a.n_elem == 1), sb = (b.n_elem == 1);
-  const arma::mat x = sa ? arma::mat(arma::size(g), arma::fill::value(a(0))) : a;
-  const arma::mat y = sb ? arma::mat(arma::size(g), arma::fill::value(b(0))) : b;
-  arma::mat da, db;
-  if (op == '+') { da = g; db = g; }
-  else if (op == '-') { da = g; db = -g; }
-  else if (op == '*') { da = g % y; db = g % x; }
-  else { da = g / y; db = -g % x / (y % y); }
-  ga = sa ? ilike_model_number(arma::accu(da)) : da;
-  gb = sb ? ilike_model_number(arma::accu(db)) : db;
-}
-// an adjoint added to a whole variable, or to its row i
-inline void ilike_model_add_whole(arma::mat &g, const arma::mat &a, const char *what)
-{
-  if (g.n_elem != a.n_elem)
-    Rcpp::stop(ilike_model_where(what) + ": the gradient has " + std::to_string(a.n_elem) + " element(s), the variable " +
-               std::to_string(g.n_elem) + ".");
-  g += arma::reshape(a, g.n_rows, g.n_cols);
-}
-inline void ilike_model_add_row(arma::mat &g, int i, const arma::mat &a, bool stochastic, const char *what)
-{
-  if ((i < 0) || ((arma::uword)i >= g.n_rows))
-    ilike_model_outside_index(g, i, 0, stochastic, what);
-  if (a.n_elem != g.n_cols)
-    Rcpp::stop(ilike_model_where(what) + ": the gradient of a row has " + std::to_string(a.n_elem) + " element(s), the row " +
-               std::to_string(g.n_cols) + ".");
-  for (arma::uword j = 0; j < g.n_cols; ++j)
-    g(i, j) += a(j);
-}
-// the variables whose gradients are asked for, and their gradients (C204):
-// find(name) is the gradient of name, or NULL if it is not asked for
-struct ilike_model_gradients
-{
-  const std::vector<std::string> &names;
-  std::vector<arma::mat> &values;
-  std::unordered_map<std::string, size_t> index; // (only for many variables)
-  ilike_model_gradients(const std::vector<std::string> &names_in, std::vector<arma::mat> &values_in,
-                        const Parameters &parameters)
-  : names(names_in), values(values_in)
-  {
-    this->values.resize(this->names.size());
-    for (size_t k = 0; k < this->names.size(); ++k)
-      this->values[k].zeros(arma::size(parameters[this->names[k]]));
-    if (this->names.size() > 8)
-      for (size_t k = 0; k < this->names.size(); ++k)
-        this->index[this->names[k]] = k;
-  }
-  arma::mat* find(const char *name)
-  {
-    if (this->index.empty())
-    {
-      for (size_t k = 0; k < this->names.size(); ++k)
-        if (this->names[k] == name)
-          return &this->values[k];
-      return NULL;
-    }
-    auto found = this->index.find(name);
-    return (found == this->index.end()) ? NULL : &this->values[found->second];
-  }
-};
-// the partial derivatives of log dtnorm(x, m, s, l, u) with respect to x, m, s, l, u
-inline arma::colvec ilike_model_dtnorm_partials(double x, double m, double s, double l, double u)
-{
-  // phi(alpha)/Z and phi(beta)/Z as exp(log phi - log Z), with log Z from
-  // log_normal_mass: accurate when both limits are far out on one side (C218;
-  // Z itself would underflow or cancel there)
-  double alpha = (l - m)/s, beta = (u - m)/s;
-  double log_Z = log_normal_mass(alpha, beta);
-  double ra = std::isfinite(alpha) ? std::exp(ilike::maths::log_normal_density(alpha) - log_Z) : 0.0;
-  double rb = std::isfinite(beta) ? std::exp(ilike::maths::log_normal_density(beta) - log_Z) : 0.0;
-  double a_ra = std::isfinite(alpha) ? alpha*ra : 0.0, b_rb = std::isfinite(beta) ? beta*rb : 0.0;
-  arma::colvec d(5);
-  d[0] = -(x - m)/(s*s);
-  d[1] = (x - m)/(s*s) + (rb - ra)/s;
-  d[2] = -1.0/s + (x - m)*(x - m)/(s*s*s) + (b_rb - a_ra)/s;
-  d[3] = ra/s;
-  d[4] = -rb/s;
-  return d;
-}
-inline double ilike_model_rbeta(RandomNumberGenerator &rng, double a, double b)
-{
-  double x = rgamma(rng, a, 1.0), y = rgamma(rng, b, 1.0);
-  return x/(x + y);
-}
-inline double ilike_model_rbern(RandomNumberGenerator &rng, double p)
-{
-  return (runif(rng) < p) ? 1.0 : 0.0;
-}
-inline double ilike_model_rbinom(RandomNumberGenerator &rng, double n, double p)
-{
-  double count = 0.0;
-  for (int k = 0; k < (int)n; ++k)
-    if (runif(rng) < p) count = count + 1.0;
-  return count;
-}
-inline double ilike_model_dbern(double x, double p)
-{
-  if (x == 1.0) return std::log(p);
-  if (x == 0.0) return std::log(1.0 - p);
-  return -std::numeric_limits<double>::infinity();
-}
-// (C515) bern(inv_logit(eta)) from eta: log p = -log(1 + e^-eta), log(1 - p) =
-// -log(1 + e^eta), each as -(max(t, 0) + log1p(e^-|t|)), exact for any eta
-inline double ilike_model_log1p_exp(double t)
-{
-  return std::max(t, 0.0) + std::log1p(std::exp(-std::abs(t)));
-}
-inline double ilike_model_dbern_logit(double x, double eta)
-{
-  if (x == 1.0) return -ilike_model_log1p_exp(-eta);
-  if (x == 0.0) return -ilike_model_log1p_exp(eta);
-  return -std::numeric_limits<double>::infinity();
-}
-// (C214) invgamma(a, b): density b^a / Gamma(a) x^(-a-1) exp(-b/x), x > 0
-// (1/x ~ gamma(a, rate b)); t(nu, m, s): Student t, location m, scale s;
-// cauchy(m, s); halfnorm(s), halfcauchy(s), halft(nu, s): twice the
-// density of the zero-centred distribution on x >= 0
-inline double ilike_model_dinvgamma(double x, double a, double b)
-{
-  if (x <= 0.0 || a <= 0.0 || b <= 0.0) return -std::numeric_limits<double>::infinity();
-  return a*std::log(b) - std::lgamma(a) - (a + 1.0)*std::log(x) - b/x;
-}
-inline double ilike_model_dt(double x, double nu, double m, double s)
-{
-  if (nu <= 0.0 || s <= 0.0) return -std::numeric_limits<double>::infinity();
-  double z = (x - m)/s;
-  return std::lgamma((nu + 1.0)/2.0) - std::lgamma(nu/2.0) - 0.5*std::log(nu*3.14159265358979323846) - std::log(s) -
-         0.5*(nu + 1.0)*std::log1p(z*z/nu);
-}
-inline double ilike_model_dcauchy(double x, double m, double s)
-{
-  if (s <= 0.0) return -std::numeric_limits<double>::infinity();
-  double z = (x - m)/s;
-  return -std::log(3.14159265358979323846*s) - std::log1p(z*z);
-}
-// (C2600) x ~ flat(lower, upper): an improper prior, which cannot be drawn from
-inline double ilike_model_dflat(double x, double lower, double upper)
-{
-  return ((x >= lower) && (x <= upper)) ? 0.0 : -std::numeric_limits<double>::infinity();
-}
-inline double ilike_model_rflat(const char *name)
-{
-  Rcpp::stop(std::string("the prior of ") + name + " is flat, which is improper and cannot be drawn from: give initial values to MCMC, or a proposal "
-             "distribution to importance sampling or SMC.");
-  return 0.0;
-}
-inline double ilike_model_dhalfnorm(double x, double s)
-{
-  if (x < 0.0 || s <= 0.0) return -std::numeric_limits<double>::infinity();
-  return std::log(2.0) + dnorm(x, 0.0, s);
-}
-inline double ilike_model_dhalfcauchy(double x, double s)
-{
-  if (x < 0.0) return -std::numeric_limits<double>::infinity();
-  return std::log(2.0) + ilike_model_dcauchy(x, 0.0, s);
-}
-inline double ilike_model_dhalft(double x, double nu, double s)
-{
-  if (x < 0.0) return -std::numeric_limits<double>::infinity();
-  return std::log(2.0) + ilike_model_dt(x, nu, 0.0, s);
-}
-inline double ilike_model_rinvgamma(RandomNumberGenerator &rng, double a, double b)
-{
-  return 1.0/rgamma(rng, a, b);
-}
-inline double ilike_model_rt(RandomNumberGenerator &rng, double nu, double m, double s)
-{
-  // a normal over the square root of a chi-squared on nu degrees of freedom, divided by nu
-  double z = rnorm(rng, 0.0, 1.0), w = rgamma(rng, nu/2.0, 0.5);
-  return m + s*z/std::sqrt(w/nu);
-}
-inline double ilike_model_rcauchy(RandomNumberGenerator &rng, double m, double s)
-{
-  return m + s*std::tan(3.14159265358979323846*(runif(rng) - 0.5));
-}
-inline double ilike_model_rhalfnorm(RandomNumberGenerator &rng, double s)
-{
-  return std::abs(rnorm(rng, 0.0, s));
-}
-inline double ilike_model_rhalfcauchy(RandomNumberGenerator &rng, double s)
-{
-  return std::abs(ilike_model_rcauchy(rng, 0.0, s));
-}
-inline double ilike_model_rhalft(RandomNumberGenerator &rng, double nu, double s)
-{
-  return std::abs(ilike_model_rt(rng, nu, 0.0, s));
-}
-// (C227) negbinom(size, prob) (R's), geom(prob) (failures before the first
-// success, R's), categorical(p) (x in 1, ..., K, p the probabilities),
-// vonmises(mu, kappa); the vector and matrix distributions multinom(n, p),
-// dirichlet(alpha), mvt(df, location, scale), wishart(df, S),
-// invwishart(df, S) (R's parameterisations, as MCMCpack's riwish) and
-// lkj(eta) (correlation matrices, Lewandowski, Kurowicka & Joe 2009)
-// (C229) chisq(df), weibull(shape, scale), logis(location, scale) (R's);
-// laplace(location, scale)
-inline double ilike_model_dchisq(double x, double k)
-{
-  if (x == 0.0 && k == 2.0) return -std::log(2.0); // (the density is finite at the edge)
-  if (!(x > 0.0) || !(k > 0.0)) return -std::numeric_limits<double>::infinity();
-  return (0.5*k - 1.0)*std::log(x) - 0.5*x - 0.5*k*std::log(2.0) - std::lgamma(0.5*k);
-}
-inline double ilike_model_rchisq(RandomNumberGenerator &rng, double k)
-{
-  return rgamma(rng, 0.5*k, 0.5);
-}
-inline double ilike_model_dweibull(double x, double k, double l)
-{
-  if (x == 0.0 && k == 1.0 && l > 0.0) return -std::log(l); // (the density is finite at the edge)
-  if (!(x > 0.0) || !(k > 0.0) || !(l > 0.0)) return -std::numeric_limits<double>::infinity();
-  double z = x/l;
-  return std::log(k/l) + (k - 1.0)*std::log(z) - std::pow(z, k);
-}
-inline double ilike_model_rweibull(RandomNumberGenerator &rng, double k, double l)
-{
-  return l*std::pow(-std::log(runif(rng)), 1.0/k);
-}
-inline double ilike_model_dlaplace(double x, double m, double b)
-{
-  if (!(b > 0.0)) return -std::numeric_limits<double>::infinity();
-  return -std::log(2.0*b) - std::abs(x - m)/b;
-}
-inline double ilike_model_rlaplace(RandomNumberGenerator &rng, double m, double b)
-{
-  // the difference of two exponentials
-  return m + b*(std::log(runif(rng)) - std::log(runif(rng)));
-}
-inline double ilike_model_dlogis(double x, double m, double s)
-{
-  if (!(s > 0.0)) return -std::numeric_limits<double>::infinity();
-  double z = std::abs((x - m)/s);
-  return -std::log(s) - z - 2.0*std::log1p(std::exp(-z));
-}
-inline double ilike_model_rlogis(RandomNumberGenerator &rng, double m, double s)
-{
-  double u = runif(rng);
-  return m + s*(std::log(u) - std::log1p(-u));
-}
-inline double ilike_model_dnbinom(double x, double n, double p)
-{
-  if (x < 0.0 || x != std::floor(x) || !(n > 0.0) || !(p > 0.0) || p > 1.0) return -std::numeric_limits<double>::infinity();
-  return std::lgamma(x + n) - std::lgamma(n) - std::lgamma(x + 1.0) + n*std::log(p) + ((x > 0.0) ? x*std::log1p(-p) : 0.0);
-}
-inline double ilike_model_rnbinom(RandomNumberGenerator &rng, double n, double p)
-{
-  // a Poisson with a gamma-distributed mean
-  if (p >= 1.0) return 0.0;
-  return (double)rpois(rng, rgamma(rng, n, p/(1.0 - p)));
-}
-inline double ilike_model_dgeom(double x, double p)
-{
-  if (x < 0.0 || x != std::floor(x) || !(p > 0.0) || p > 1.0) return -std::numeric_limits<double>::infinity();
-  return std::log(p) + ((x > 0.0) ? x*std::log1p(-p) : 0.0);
-}
-inline double ilike_model_rgeom(RandomNumberGenerator &rng, double p)
-{
-  if (p >= 1.0) return 0.0;
-  return std::floor(std::log(runif(rng))/std::log1p(-p));
-}
-// log of the sum of the weights p of categorical and multinom, which are divided
-// by it, as their simulators do: 0 when they sum to 1 up to rounding (their
-// densities are then those of p as given), NaN when p is not a distribution's
-// weights (a negative one, or none above 0)
-inline double ilike_model_log_total(double total, size_t n)
-{
-  if (!(total > 0.0) || !std::isfinite(total)) return std::numeric_limits<double>::quiet_NaN();
-  return (std::abs(total - 1.0) <= 1e-12*double(n + 1)) ? 0.0 : std::log(total);
-}
-inline double ilike_model_log_total(const arma::colvec &p)
-{
-  double total = 0.0;
-  for (arma::uword k = 0; k < p.n_elem; ++k)
-  {
-    if (!(p[k] >= -1e-10)) return std::numeric_limits<double>::quiet_NaN(); // (1 - a - b may be 0 up to rounding)
-    total += p[k];
-  }
-  return ilike_model_log_total(total, p.n_elem);
-}
-inline double ilike_model_dcategorical(double x, const arma::colvec &p)
-{
-  if (x < 1.0 || x > double(p.n_elem) || x != std::floor(x)) return -std::numeric_limits<double>::infinity();
-  const double log_total = ilike_model_log_total(p), chosen = p[(arma::uword)(x - 1.0)];
-  if (std::isnan(log_total) || !(chosen > 0.0)) return -std::numeric_limits<double>::infinity();
-  return std::log(chosen) - log_total;
-}
-// x ~ grid(values, log_weights): the value v_k with probability
-// exp(w_k)/sum_j exp(w_j) (x is matched to a value to a relative 1e-10)
-inline double ilike_model_grid_total(const arma::mat &values, const arma::mat &w)
-{
-  if ((values.n_elem != w.n_elem) || (w.n_elem == 0))
-    Rcpp::stop("grid: the values (" + std::to_string(values.n_elem) + ") and their log weights (" + std::to_string(w.n_elem) + ") differ in number.");
-  const double largest = w.max();
-  double total = 0.0;
-  for (arma::uword k = 0; k < w.n_elem; ++k) total += std::exp(w(k) - largest);
-  return largest + std::log(total);
-}
-inline double ilike_model_dgrid(double x, const arma::mat &values, const arma::mat &w)
-{
-  const double total = ilike_model_grid_total(values, w);
-  for (arma::uword k = 0; k < values.n_elem; ++k)
-    if (std::abs(values(k) - x) <= 1e-10*std::max(1.0, std::abs(x))) return w(k) - total;
-  return -std::numeric_limits<double>::infinity();
-}
-inline double ilike_model_rgrid(RandomNumberGenerator &rng, const arma::mat &values, const arma::mat &w)
-{
-  const double total = ilike_model_grid_total(values, w);
-  double u = runif(rng);
-  for (arma::uword k = 0; k + 1 < values.n_elem; ++k)
-  {
-    u -= std::exp(w(k) - total);
-    if (u < 0.0) return values(k);
-  }
-  return values(values.n_elem - 1);
-}
-// 0 when x is one of the values declared for it (x[i] in {...}), and density 0 elsewhere
-inline double ilike_model_in_domain(double x, std::initializer_list<double> values)
-{
-  for (double v : values) if (x == v) return 0.0;
-  return -std::numeric_limits<double>::infinity();
-}
-inline double ilike_model_rcategorical(RandomNumberGenerator &rng, const arma::colvec &p)
-{
-  double u = runif(rng)*arma::accu(p), cumulative = 0.0;
-  for (arma::uword k = 0; k < p.n_elem; ++k)
-  {
-    cumulative = cumulative + p[k];
-    if (u < cumulative) return double(k + 1);
-  }
-  return double(p.n_elem);
-}
-inline double ilike_model_dvonmises(double x, double mu, double kappa)
-{
-  if (!(kappa >= 0.0)) return -std::numeric_limits<double>::infinity();
-  // log I0(kappa) from the exponentially scaled Bessel function
-  return kappa*(std::cos(x - mu) - 1.0) - std::log(2.0*3.14159265358979323846*ilike::maths::bessel_i_scaled(0, kappa));
-}
-inline double ilike_model_rvonmises(RandomNumberGenerator &rng, double mu, double kappa)
-{
-  // Best & Fisher (1979)
-  const double pi = 3.14159265358979323846;
-  if (kappa < 1e-8) return mu + pi*(2.0*runif(rng) - 1.0);
-  double tau = 1.0 + std::sqrt(1.0 + 4.0*kappa*kappa);
-  double rho = (tau - std::sqrt(2.0*tau))/(2.0*kappa);
-  double r = (1.0 + rho*rho)/(2.0*rho);
-  double f;
-  while (true)
-  {
-    double u1 = runif(rng), u2 = runif(rng);
-    double z = std::cos(pi*u1);
-    f = (1.0 + r*z)/(r + z);
-    double c = kappa*(r - f);
-    if ((c*(2.0 - c) - u2 > 0.0) || (std::log(c/u2) + 1.0 - c >= 0.0)) break;
-  }
-  double u3 = runif(rng);
-  return mu + ((u3 > 0.5) ? 1.0 : -1.0)*std::acos(std::max(-1.0, std::min(1.0, f)));
-}
-inline double ilike_model_dmultinom(const arma::colvec &x, double n, const arma::colvec &p)
-{
-  if (x.n_elem != p.n_elem) Rcpp::stop("multinom: the counts and the probabilities differ in length.");
-  const double log_total = ilike_model_log_total(p);
-  if (std::isnan(log_total)) return -std::numeric_limits<double>::infinity();
-  double total = 0.0, value = std::lgamma(n + 1.0);
-  for (arma::uword k = 0; k < x.n_elem; ++k)
-  {
-    if (x[k] < 0.0 || x[k] != std::floor(x[k]) || (x[k] > 0.0 && !(p[k] > 0.0))) return -std::numeric_limits<double>::infinity();
-    total = total + x[k];
-    value = value - std::lgamma(x[k] + 1.0) + ((x[k] > 0.0) ? x[k]*std::log(p[k]) : 0.0);
-  }
-  return (total == n) ? value - n*log_total : -std::numeric_limits<double>::infinity();
-}
-inline arma::mat ilike_model_rmultinom(RandomNumberGenerator &rng, double n, const arma::colvec &p)
-{
-  arma::colvec x(p.n_elem, arma::fill::zeros);
-  double total = arma::accu(p);
-  for (int i = 0; i < (int)n; ++i)
-    x[(arma::uword)(ilike_model_rcategorical(rng, p/total) - 1.0)] += 1.0;
-  return x;
-}
-inline double ilike_model_ddirichlet(const arma::colvec &x, const arma::colvec &alpha)
-{
-  if (x.n_elem != alpha.n_elem) Rcpp::stop("dirichlet: the vector and the concentrations differ in length.");
-  if (arma::any(x <= 0.0) || std::abs(arma::accu(x) - 1.0) > 1e-8) return -std::numeric_limits<double>::infinity();
-  double value = std::lgamma(arma::accu(alpha));
-  for (arma::uword k = 0; k < x.n_elem; ++k)
-    value = value - std::lgamma(alpha[k]) + (alpha[k] - 1.0)*std::log(x[k]);
-  return value;
-}
-inline arma::mat ilike_model_rdirichlet(RandomNumberGenerator &rng, const arma::colvec &alpha)
-{
-  arma::colvec x(alpha.n_elem);
-  for (arma::uword k = 0; k < alpha.n_elem; ++k) x[k] = rgamma(rng, alpha[k], 1.0);
-  return x/arma::accu(x);
-}
-// (T1 stage d) the Pitman–Yor partition prior on n labels 1..n (the
-// Dirichlet process: discount 0): the EPPF
-//   ∏_{j=1}^{J−1} (α + j d) / (α + 1)_{n−1} × ∏_b (1 − d)_{n_b − 1}
-// times a uniform choice of the J blocks' labels, (n − J)!/n!
-inline double ilike_model_dpitman_yor(const arma::colvec &z, double alpha, double d)
-{
-  const arma::uword n = z.n_elem;
-  if (!(d >= 0.0) || !(d < 1.0) || !(alpha > -d)) return -std::numeric_limits<double>::infinity();
-  std::vector<double> counts(n + 1, 0.0);
-  for (arma::uword i = 0; i < n; ++i)
-  {
-    if ((z[i] < 1.0) || (z[i] > double(n)) || (z[i] != std::floor(z[i]))) return -std::numeric_limits<double>::infinity();
-    counts[(arma::uword)z[i]] += 1.0;
-  }
-  double J = 0.0, value = std::lgamma(alpha + 1.0) - std::lgamma(alpha + double(n));
-  for (arma::uword k = 1; k <= n; ++k)
-    if (counts[k] > 0.0)
-    {
-      J = J + 1.0;
-      value = value + std::lgamma(counts[k] - d) - std::lgamma(1.0 - d);
-    }
-  for (double j = 1.0; j < J; j = j + 1.0)
-    value = value + std::log(alpha + j*d);
-  return value - (std::lgamma(double(n) + 1.0) - std::lgamma(double(n) - J + 1.0));
-}
-inline arma::mat ilike_model_rpitman_yor(RandomNumberGenerator &rng, double alpha, double d, double size)
-{
-  const arma::uword n = (arma::uword)size;
-  if (!(d >= 0.0) || !(d < 1.0) || !(alpha > -d) || (size != std::floor(size)) || (size < 1.0))
-    Rcpp::stop("pitman_yor / dirichlet_process: a discount in [0, 1), a concentration above minus the discount, and a whole number of points are needed.");
-  // the Chinese restaurant draw: point i joins block b with weight n_b − d,
-  // or a new block with weight α + J d
-  std::vector<double> sizes;
-  std::vector<arma::uword> block(n);
-  for (arma::uword i = 0; i < n; ++i)
-  {
-    // (the weights sum to i + α; the first point always starts a block)
-    double u = runif(rng)*(double(i) + alpha), cumulative = 0.0;
-    arma::uword b = sizes.size();
-    for (arma::uword k = 0; k < sizes.size(); ++k)
-    {
-      cumulative = cumulative + sizes[k] - d;
-      if (u < cumulative) { b = k; break; }
-    }
-    if (b == sizes.size()) sizes.push_back(0.0);
-    sizes[b] += 1.0;
-    block[i] = b;
-  }
-  // the blocks' labels: a uniform injection into 1..n
-  std::vector<double> labels(n);
-  for (arma::uword k = 0; k < n; ++k) labels[k] = double(k + 1);
-  for (arma::uword k = 0; k < sizes.size(); ++k)
-  {
-    arma::uword j = k + (arma::uword)std::floor(runif(rng)*double(n - k));
-    if (j >= n) j = n - 1;
-    std::swap(labels[k], labels[j]);
-  }
-  arma::colvec z(n);
-  for (arma::uword i = 0; i < n; ++i) z[i] = labels[block[i]];
-  return z;
-}
-inline double ilike_model_dmvt(const arma::colvec &x, double nu, const arma::colvec &m, const arma::mat &S)
-{
-  double p = double(x.n_elem), log_det, sign;
-  arma::log_det(log_det, sign, S);
-  if (!(nu > 0.0) || !(sign > 0.0)) return -std::numeric_limits<double>::infinity();
-  arma::colvec r = arma::solve(S, x - m, arma::solve_opts::likely_sympd);
-  double q = arma::dot(x - m, r);
-  return std::lgamma(0.5*(nu + p)) - std::lgamma(0.5*nu) - 0.5*p*std::log(nu*3.14159265358979323846) - 0.5*log_det -
-         0.5*(nu + p)*std::log1p(q/nu);
-}
-// (C2470) mvnorm and mvt with a covariance or scale matrix that reads
-// parameters: one that is not positive definite (to machine precision, as a
-// leapfrog step far out may propose) makes the log density -Inf there, as a
-// singular A in solve does. A fixed one is an error in the model, and stops.
-inline arma::mat ilike_model_inv_sympd(const arma::mat &S)
-{
-  arma::mat inverse;
-  if (!S.is_finite() || (S.n_rows != S.n_cols) || !arma::inv_sympd(inverse, S))
-    throw ilike_model_outside("a covariance matrix that is not positive definite");
-  return inverse;
-}
-inline double ilike_model_dmvnorm(const arma::colvec &x, const arma::colvec &m, const arma::mat &S)
-{
-  if (!S.is_finite()) return -std::numeric_limits<double>::infinity();
-  try
-  {
-    return dmvnorm(x, m, S);
-  }
-  catch (const std::runtime_error &) // (Armadillo's, from the factorisation; sizes that do not conform are a logic_error)
-  {
-    return -std::numeric_limits<double>::infinity();
-  }
-}
-inline double ilike_model_dmvt_inside(const arma::colvec &x, double nu, const arma::colvec &m, const arma::mat &S)
-{
-  double log_det;
-  if (S.n_rows == S.n_cols && (!S.is_finite() || !arma::log_det_sympd(log_det, S))) return -std::numeric_limits<double>::infinity();
-  return ilike_model_dmvt(x, nu, m, S);
-}
-inline arma::mat ilike_model_rmvt(RandomNumberGenerator &rng, double nu, const arma::colvec &m, const arma::mat &S)
-{
-  arma::colvec z(m.n_elem);
-  for (arma::uword k = 0; k < m.n_elem; ++k) z[k] = rnorm(rng, 0.0, 1.0);
-  double w = rgamma(rng, 0.5*nu, 0.5);
-  return m + arma::chol(S, "lower")*z/std::sqrt(w/nu);
-}
-// log of the multivariate gamma function Gamma_p(a)
-inline double ilike_model_lmvgamma(double a, double p)
-{
-  double value = 0.25*p*(p - 1.0)*std::log(3.14159265358979323846);
-  for (int j = 1; j <= (int)p; ++j) value = value + std::lgamma(a + 0.5*(1.0 - j));
-  return value;
-}
-inline bool ilike_model_sympd(const arma::mat &X)
-{
-  return (X.n_rows == X.n_cols) && X.is_symmetric(1e-10*(1.0 + arma::abs(X).max())) && arma::mat(X).is_sympd();
-}
-// (C3400) matnorm(M, U, V, v): vec(Y) ~ N(vec(M), V (x) U + v I), from the
-// eigenvalues of U (rows) and V (columns): r^3 + c^3 operations, not (r c)^3.
-// Its derivatives in M (in Y with the sign changed), U, V and v if asked for
-inline double ilike_model_matnorm(const arma::mat &Y, const arma::mat &M, const arma::mat &U, const arma::mat &V, double v,
-                                  arma::mat *dM = NULL, arma::mat *dU = NULL, arma::mat *dV = NULL, double *dv = NULL)
-{
-  if ((U.n_rows != Y.n_rows) || (U.n_cols != Y.n_rows) || (V.n_rows != Y.n_cols) || (V.n_cols != Y.n_cols) ||
-      ((M.n_elem != 1) && ((M.n_rows != Y.n_rows) || (M.n_cols != Y.n_cols))))
-    Rcpp::stop("matnorm(M, U, V, v): for a target of " + std::to_string(Y.n_rows) + " rows and " + std::to_string(Y.n_cols) + " columns, M has that size (or is one number), U is " +
-               std::to_string(Y.n_rows) + " x " + std::to_string(Y.n_rows) + " and V is " + std::to_string(Y.n_cols) + " x " + std::to_string(Y.n_cols) + ".");
-  auto outside = [&]() {
-    const double none = arma::datum::nan;
-    if (dM != NULL) { dM->set_size(arma::size(Y)); dM->fill(none); dU->set_size(arma::size(U)); dU->fill(none); dV->set_size(arma::size(V)); dV->fill(none); *dv = none; }
-    return -std::numeric_limits<double>::infinity(); };
-  arma::colvec p, q;
-  arma::mat P, Q;
-  if (!U.is_finite() || !V.is_finite() || !(v >= 0.0) || !arma::eig_sym(p, P, arma::mat(0.5*(U + U.t()))) || !arma::eig_sym(q, Q, arma::mat(0.5*(V + V.t()))))
-    return outside();
-  const double p_most = arma::abs(p).max(), q_most = arma::abs(q).max();
-  if ((p.min() < -1e-10*p_most) || (q.min() < -1e-10*q_most)) // (a covariance: no eigenvalue below 0, but for rounding)
-    return outside();
-  p.transform([](double a) { return std::max(a, 0.0); });
-  q.transform([](double a) { return std::max(a, 0.0); });
-  arma::mat E = p*q.t();
-  E += v;
-  if (!(E.min() > 0.0))
-    return outside();
-  const arma::mat residual = (M.n_elem == 1) ? arma::mat(Y - M(0)) : arma::mat(Y - M);
-  const arma::mat Z = P.t()*residual*Q, W = Z/E;
-  if (dM != NULL)
-  {
-    const arma::mat A = P*W*Q.t(), inverse = 1.0/E;
-    *dM = A;
-    *dU = 0.5*(A*V*A.t() - P*arma::diagmat(arma::colvec(inverse*q))*P.t());
-    *dV = 0.5*(A.t()*U*A - Q*arma::diagmat(arma::colvec(inverse.t()*p))*Q.t());
-    *dv = 0.5*(arma::accu(arma::square(A)) - arma::accu(inverse));
-  }
-  return -0.5*arma::accu(Z % W) - 0.5*arma::accu(arma::log(E)) - 0.5*double(Y.n_elem)*std::log(2.0*arma::datum::pi);
-}
-inline double ilike_model_dmatnorm(const arma::mat &Y, const arma::mat &M, const arma::mat &U, const arma::mat &V, double v) { return ilike_model_matnorm(Y, M, U, V, v); }
-inline arma::mat ilike_model_rmatnorm(RandomNumberGenerator &rng, const arma::mat &M, const arma::mat &U, const arma::mat &V, double v)
-{
-  auto root = [](const arma::mat &S) {
-    arma::colvec e;
-    arma::mat B;
-    arma::eig_sym(e, B, arma::mat(0.5*(S + S.t())));
-    return arma::mat(B*arma::diagmat(arma::sqrt(arma::clamp(e, 0.0, arma::datum::inf)))); };
-  arma::mat Z(U.n_rows, V.n_rows), E(U.n_rows, V.n_rows);
-  for (double &z : Z) z = rnorm(rng, 0.0, 1.0);
-  for (double &e : E) e = rnorm(rng, 0.0, 1.0);
-  arma::mat Y = root(U)*Z*root(V).t() + std::sqrt(v)*E;
-  return (M.n_elem == 1) ? arma::mat(Y + M(0)) : arma::mat(Y + M);
-}
-inline double ilike_model_dwishart(const arma::mat &X, double nu, const arma::mat &S)
-{
-  double p = double(X.n_rows), log_det_X, log_det_S, sign;
-  if (!ilike_model_sympd(X) || !(nu > p - 1.0)) return -std::numeric_limits<double>::infinity();
-  arma::log_det(log_det_X, sign, X);
-  arma::log_det(log_det_S, sign, S);
-  return 0.5*(nu - p - 1.0)*log_det_X - 0.5*arma::trace(arma::solve(S, X)) - 0.5*nu*p*std::log(2.0) - 0.5*nu*log_det_S -
-         ilike_model_lmvgamma(0.5*nu, p);
-}
-inline arma::mat ilike_model_rwishart(RandomNumberGenerator &rng, double nu, const arma::mat &S)
-{
-  // Bartlett: A lower triangular, A_ii^2 ~ chisq(nu - i + 1), A_ij ~ N(0, 1)
-  arma::uword p = S.n_rows;
-  arma::mat A(p, p, arma::fill::zeros);
-  for (arma::uword i = 0; i < p; ++i)
-  {
-    A(i, i) = std::sqrt(rgamma(rng, 0.5*(nu - double(i)), 0.5));
-    for (arma::uword j = 0; j < i; ++j) A(i, j) = rnorm(rng, 0.0, 1.0);
-  }
-  arma::mat LA = arma::chol(S, "lower")*A;
-  return LA*LA.t();
-}
-inline double ilike_model_dinvwishart(const arma::mat &X, double nu, const arma::mat &Psi)
-{
-  double p = double(X.n_rows), log_det_X, log_det_Psi, sign;
-  if (!ilike_model_sympd(X) || !(nu > p - 1.0)) return -std::numeric_limits<double>::infinity();
-  arma::log_det(log_det_X, sign, X);
-  arma::log_det(log_det_Psi, sign, Psi);
-  return 0.5*nu*log_det_Psi - 0.5*nu*p*std::log(2.0) - ilike_model_lmvgamma(0.5*nu, p) - 0.5*(nu + p + 1.0)*log_det_X -
-         0.5*arma::trace(arma::solve(X, Psi));
-}
-inline arma::mat ilike_model_rinvwishart(RandomNumberGenerator &rng, double nu, const arma::mat &Psi)
-{
-  arma::mat W = ilike_model_rwishart(rng, nu, arma::inv_sympd(Psi));
-  return arma::inv_sympd(W);
-}
-// (I3b, C557) besag(edges, s, n): the intrinsic GMRF on a graph given by its
-// edges (rows (a, b), 1-based), scale s (an sd: precision 1/s^2), density
-// s^-(n - c) (2 pi)^-(n - c)/2 exp(-sum_e (x_a - x_b)^2/(2 s^2)), c the number of
-// connected parts (the generalised determinant of the graph's Laplacian, a
-// constant, is left out); gmrf(Q, s): N(0, s^2 Q^-) for a precision Q given as
-// data, possibly singular (rank r, log pseudo-determinant from its eigenvalues).
-// (C584, bym2) the edges may carry weights (a third column) and self rows
-// (a, 0, w), a term w x_a^2: the scaled Besag field, besag(E, s, n, scaled =
-// true), is the graph's Laplacian with each connected part's edges weighted
-// by its scaling and a unit term on each isolated node
-inline bool ilike_model_besag_self(const arma::mat &edges, arma::uword e) { return (edges.n_cols > 2) && (edges(e, 1) == 0.0); }
-inline double ilike_model_besag_weight(const arma::mat &edges, arma::uword e) { return (edges.n_cols > 2) ? edges(e, 2) : 1.0; }
-inline double ilike_model_besag_rank(const arma::mat &edges, arma::uword n)
-{
-  std::vector<arma::uword> parent(n);
-  for (arma::uword i = 0; i < n; ++i) parent[i] = i;
-  std::function<arma::uword(arma::uword)> root = [&](arma::uword i) { while (parent[i] != i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
-  std::vector<char> proper(n, 0);
-  for (arma::uword e = 0; e < edges.n_rows; ++e)
-  {
-    arma::uword a = arma::uword(edges(e, 0)) - 1;
-    if (a >= n) Rcpp::stop("besag: an edge names a node outside 1..n.");
-    if (ilike_model_besag_self(edges, e)) { proper[a] = 1; continue; }
-    arma::uword b = arma::uword(edges(e, 1)) - 1;
-    if (b >= n) Rcpp::stop("besag: an edge names a node outside 1..n.");
-    a = root(a); b = root(b);
-    if (a != b) { parent[a] = b; if (proper[a]) proper[b] = 1; }
-  }
-  for (arma::uword i = 0; i < n; ++i) if (proper[i]) proper[root(i)] = 1;
-  double improper = 0.0;
-  for (arma::uword i = 0; i < n; ++i) if ((root(i) == i) && !proper[i]) improper += 1.0;
-  return double(n) - improper;
-}
-inline double ilike_model_besag_bilinear(const arma::mat &x, const arma::mat &t, const arma::mat &edges)
-{
-  double q = 0.0;
-  for (arma::uword e = 0; e < edges.n_rows; ++e)
-  {
-    const arma::uword a = arma::uword(edges(e, 0)) - 1;
-    const double w = ilike_model_besag_weight(edges, e);
-    if (ilike_model_besag_self(edges, e)) { q += w*x(a)*t(a); continue; }
-    const arma::uword b = arma::uword(edges(e, 1)) - 1;
-    q += w*(x(a) - x(b))*(t(a) - t(b));
-  }
-  return q;
-}
-inline double ilike_model_besag_quadratic(const arma::mat &x, const arma::mat &edges)
-{
-  return ilike_model_besag_bilinear(x, x, edges);
-}
-inline double ilike_model_dbesag(const arma::mat &x, const arma::mat &edges, double s)
-{
-  if (!(s > 0.0)) return -std::numeric_limits<double>::infinity();
-  const double r = ilike_model_besag_rank(edges, x.n_elem);
-  return -r*std::log(s) - 0.5*r*std::log(2.0*M_PI) - 0.5*ilike_model_besag_quadratic(x, edges)/(s*s);
-}
-inline arma::colvec ilike_model_besag_gradient(const arma::mat &x, const arma::mat &edges, double s)
-{
-  arma::colvec g(x.n_elem, arma::fill::zeros);
-  for (arma::uword e = 0; e < edges.n_rows; ++e)
-  {
-    const arma::uword a = arma::uword(edges(e, 0)) - 1;
-    const double w = ilike_model_besag_weight(edges, e);
-    if (ilike_model_besag_self(edges, e)) { g(a) -= w*x(a)/(s*s); continue; }
-    const arma::uword b = arma::uword(edges(e, 1)) - 1;
-    double d = w*(x(a) - x(b))/(s*s);
-    g(a) -= d; g(b) += d;
-  }
-  return g;
-}
-// (C584) the scaled edges of a graph (Riebler et al. 2016; Freni-Sterrantino et
-// al. 2018): each connected part of two or more nodes weighted by the
-// geometric mean g of the marginal variances of N(0, L^-) under its sum-to-zero
-// constraint (L^- = (L + J/m)^-1 - J/m, L the part's Laplacian, m its size),
-// so that the scaled field's marginal variances have geometric mean 1; an
-// isolated node a self row of weight 1 (N(0, 1)). Kept for the last edges seen.
-inline arma::mat ilike_model_besag_scaled_edges(const arma::mat &edges, arma::uword n)
-{
-  thread_local arma::mat last_edges, last_result;
-  thread_local arma::uword last_n = 0;
-  if ((last_n == n) && (last_edges.n_rows == edges.n_rows) && (last_edges.n_cols == edges.n_cols) && arma::approx_equal(last_edges, edges, "absdiff", 0.0))
-    return last_result;
-  if (edges.n_cols != 2) Rcpp::stop("besag(…, scaled = true): the edges are a matrix with two columns.");
-  std::vector<arma::uword> parent(n);
-  for (arma::uword i = 0; i < n; ++i) parent[i] = i;
-  std::function<arma::uword(arma::uword)> root = [&](arma::uword i) { while (parent[i] != i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
-  for (arma::uword e = 0; e < edges.n_rows; ++e)
-  {
-    const arma::uword a = arma::uword(edges(e, 0)) - 1, b = arma::uword(edges(e, 1)) - 1;
-    if ((a >= n) || (b >= n)) Rcpp::stop("besag: an edge names a node outside 1..n.");
-    parent[root(a)] = root(b);
-  }
-  std::map<arma::uword, std::vector<arma::uword>> parts;
-  for (arma::uword i = 0; i < n; ++i) parts[root(i)].push_back(i);
-  std::vector<double> weight(n, 1.0);
-  std::vector<arma::uword> isolated;
-  for (const auto &kv : parts)
-  {
-    const std::vector<arma::uword> &nodes = kv.second;
-    const arma::uword m = nodes.size();
-    if (m == 1) { isolated.push_back(nodes[0]); continue; }
-    std::map<arma::uword, arma::uword> place;
-    for (arma::uword k = 0; k < m; ++k) place[nodes[k]] = k;
-    arma::mat Lp(m, m, arma::fill::zeros);
-    for (arma::uword e = 0; e < edges.n_rows; ++e)
-    {
-      const arma::uword a = arma::uword(edges(e, 0)) - 1, b = arma::uword(edges(e, 1)) - 1;
-      if ((root(a) != kv.first) || (a == b)) continue;
-      const arma::uword i = place[a], j = place[b];
-      Lp(i, i) += 1.0; Lp(j, j) += 1.0; Lp(i, j) -= 1.0; Lp(j, i) -= 1.0;
-    }
-    const arma::mat J(m, m, arma::fill::value(1.0/double(m)));
-    const arma::colvec v = arma::diagvec(arma::inv_sympd(Lp + J) - J);
-    const double g = std::exp(arma::mean(arma::log(v)));
-    for (arma::uword k = 0; k < m; ++k) weight[nodes[k]] = g;
-  }
-  arma::mat result(edges.n_rows + isolated.size(), 3);
-  for (arma::uword e = 0; e < edges.n_rows; ++e)
-  {
-    result(e, 0) = edges(e, 0); result(e, 1) = edges(e, 1);
-    result(e, 2) = weight[arma::uword(edges(e, 0)) - 1];
-  }
-  for (size_t k = 0; k < isolated.size(); ++k)
-  {
-    result(edges.n_rows + k, 0) = double(isolated[k] + 1); result(edges.n_rows + k, 1) = 0.0; result(edges.n_rows + k, 2) = 1.0;
-  }
-  last_edges = edges; last_result = result; last_n = n;
-  return result;
-}
-inline double ilike_model_besag_scale_gradient(const arma::mat &x, const arma::mat &edges, double s)
-{
-  return -ilike_model_besag_rank(edges, x.n_elem)/s + ilike_model_besag_quadratic(x, edges)/(s*s*s);
-}
-// (C586, PC) the PC prior for bym2's phi (Riebler et al. 2016): with gamma_k the
-// eigenvalues of the scaled structure's generalised inverse (each connected
-// part's L^+ divided by its scaling g; 0 on the part's constant direction; 1
-// for an isolated node) and c_k = gamma_k - 1, 2 KLD(phi) = phi^2 B(phi),
-// B = sum_k c_k^2 G(phi c_k), G(t) = (t - log(1 + t))/t^2 (a series near 0), so
-// d(phi) = sqrt(2 KLD) = phi sqrt(B), finite in its derivatives at 0. The prior:
-// d ~ Exp(lambda), with lambda from P(phi < u) = alpha.
-inline arma::colvec ilike_model_pc_phi_c(const arma::mat &edges, arma::uword n)
-{
-  thread_local arma::mat last_edges;
-  thread_local arma::colvec last_c;
-  thread_local arma::uword last_n = 0;
-  if ((last_n == n) && (last_edges.n_rows == edges.n_rows) && (last_edges.n_cols == edges.n_cols) && arma::approx_equal(last_edges, edges, "absdiff", 0.0))
-    return last_c;
-  if (edges.n_cols != 2) Rcpp::stop("pc_bym2_phi: the edges are a matrix with two columns.");
-  std::vector<arma::uword> parent(n);
-  for (arma::uword i = 0; i < n; ++i) parent[i] = i;
-  std::function<arma::uword(arma::uword)> root = [&](arma::uword i) { while (parent[i] != i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
-  for (arma::uword e = 0; e < edges.n_rows; ++e)
-  {
-    const arma::uword a = arma::uword(edges(e, 0)) - 1, b = arma::uword(edges(e, 1)) - 1;
-    if ((a >= n) || (b >= n)) Rcpp::stop("pc_bym2_phi: an edge names a node outside 1..n.");
-    parent[root(a)] = root(b);
-  }
-  std::map<arma::uword, std::vector<arma::uword>> parts;
-  for (arma::uword i = 0; i < n; ++i) parts[root(i)].push_back(i);
-  std::vector<double> gamma;
-  for (const auto &kv : parts)
-  {
-    const std::vector<arma::uword> &nodes = kv.second;
-    const arma::uword m = nodes.size();
-    if (m == 1) { gamma.push_back(1.0); continue; }
-    std::map<arma::uword, arma::uword> place;
-    for (arma::uword k = 0; k < m; ++k) place[nodes[k]] = k;
-    arma::mat Lp(m, m, arma::fill::zeros);
-    for (arma::uword e = 0; e < edges.n_rows; ++e)
-    {
-      const arma::uword a = arma::uword(edges(e, 0)) - 1, b = arma::uword(edges(e, 1)) - 1;
-      if ((root(a) != kv.first) || (a == b)) continue;
-      const arma::uword i = place[a], j = place[b];
-      Lp(i, i) += 1.0; Lp(j, j) += 1.0; Lp(i, j) -= 1.0; Lp(j, i) -= 1.0;
-    }
-    const arma::mat J(m, m, arma::fill::value(1.0/double(m)));
-    const arma::mat inverse = arma::inv_sympd(Lp + J) - J;
-    const double g = std::exp(arma::mean(arma::log(arma::diagvec(inverse))));
-    arma::colvec values = arma::eig_sym(0.5*(inverse + inverse.t()))/g;
-    // (the constant direction: an eigenvalue 0, kept as 0)
-    const double tolerance = 1e-10*std::max(1.0, arma::abs(values).max());
-    for (arma::uword k = 0; k < values.n_elem; ++k) gamma.push_back((std::abs(values(k)) < tolerance) ? 0.0 : values(k));
-  }
-  arma::colvec c(gamma.size());
-  for (size_t k = 0; k < gamma.size(); ++k) c(k) = gamma[k] - 1.0;
-  last_edges = edges; last_c = c; last_n = n;
-  return c;
-}
-// (the value of a double, Dual or Dual2, without the autodiff header's value_of,
-// which models without dual code do not include)
-inline double ilike_model_pc_value(double v) { return v; }
-template <class T> inline double ilike_model_pc_value(const T &v) { return v.value; }
-// G(t), G'(t), G''(t) for G(t) = (t - log(1 + t))/t^2
-template <class T> inline void ilike_model_pc_G(const T &t, T &G, T &G1, T &G2)
-{
-  using std::log;
-  if (std::abs(ilike_model_pc_value(t)) < 1e-3)
-  {
-    G = 0.5 - t/3.0 + t*t/4.0 - t*t*t/5.0;
-    G1 = -1.0/3.0 + t/2.0 - 3.0*t*t/5.0;
-    G2 = 0.5 - 6.0*t/5.0;
-    return;
-  }
-  const T h = log(1.0 + t);
-  G = (t - h)/(t*t);
-  const T N = t/(1.0 + t) - 2.0 + 2.0*h/t;
-  G1 = N/(t*t);
-  const T N1 = 1.0/((1.0 + t)*(1.0 + t)) + 2.0/(t*(1.0 + t)) - 2.0*h/(t*t);
-  G2 = N1/(t*t) - 2.0*N/(t*t*t);
-}
-// d, d' and d'' at phi
-template <class T> inline void ilike_model_pc_distance(const T &phi, const arma::colvec &c, T &d, T &d1, T &d2)
-{
-  using std::sqrt;
-  T B = 0.0*phi, B1 = 0.0*phi, B2 = 0.0*phi;
-  for (arma::uword k = 0; k < c.n_elem; ++k)
-  {
-    T G, G1, G2;
-    ilike_model_pc_G(T(phi*c(k)), G, G1, G2);
-    B = B + c(k)*c(k)*G;
-    B1 = B1 + c(k)*c(k)*c(k)*G1;
-    B2 = B2 + c(k)*c(k)*c(k)*c(k)*G2;
-  }
-  const T r = sqrt(B);
-  d = phi*r;
-  d1 = r + phi*B1/(2.0*r);
-  d2 = B1/r + phi*(B2/(2.0*r) - B1*B1/(4.0*B*r));
-}
-// the rate lambda, and the distance d_one at the largest phi that is drawn. The
-// distance has no upper limit as phi goes to 1, but a phi within 1e-12 of 1
-// cannot be told from 1: the law is Exp(lambda) cut at d_one. (C5160) lambda
-// solves P(phi < u) = alpha for the law as it is cut,
-//   (1 - exp(-lambda d(u)))/(1 - exp(-lambda d_one)) = alpha,
-// which goes up from d(u)/d_one at lambda = 0 to 1, by bisection. The last one is
-// kept: c, u and alpha are data and constants
-inline double ilike_model_pc_rate(const arma::colvec &c, double u, double alpha, double &d_one)
-{
-  thread_local arma::colvec last_c;
-  thread_local double last_u = -1.0, last_alpha = -1.0, last_rate = 0.0, last_one = 0.0;
-  if ((u == last_u) && (alpha == last_alpha) && (last_c.n_elem == c.n_elem) && std::equal(c.begin(), c.end(), last_c.begin()))
-  {
-    d_one = last_one;
-    return last_rate;
-  }
-  if (!(u > 0.0) || !(u < 1.0) || !(alpha > 0.0) || !(alpha < 1.0))
-    Rcpp::stop("pc_bym2_phi(E, n, u, alpha): P(phi < u) = alpha with u and alpha in (0, 1).");
-  double d, d1, d2;
-  ilike_model_pc_distance(u, c, d, d1, d2);
-  ilike_model_pc_distance(1.0 - 1e-12, c, d_one, d1, d2);
-  if (!(alpha > d/d_one))
-    Rcpp::stop("pc_bym2_phi(E, n, u, alpha): no prior of this kind has P(phi < " + std::to_string(u) + ") = " + std::to_string(alpha) +
-               " on this graph, since it favours small phi: alpha must be above " + std::to_string(d/d_one) + ".");
-  // (cutting takes from the values above u only, so the rate without it is an upper limit)
-  double lower = 0.0, upper = -std::log1p(-alpha)/d;
-  for (int k = 0; k < 100; ++k)
-  {
-    const double middle = 0.5*(lower + upper);
-    if ((middle <= lower) || (middle >= upper)) break;
-    if (std::expm1(-middle*d) > alpha*std::expm1(-middle*d_one)) lower = middle; else upper = middle;
-  }
-  last_c = c; last_u = u; last_alpha = alpha; last_one = d_one;
-  last_rate = upper;
-  return last_rate;
-}
-inline double ilike_model_dpc_bym2_phi(double phi, const arma::mat &edges, double n, double u, double alpha)
-{
-  if (!(phi > 0.0) || !(phi < 1.0)) return -std::numeric_limits<double>::infinity();
-  const arma::colvec c = ilike_model_pc_phi_c(edges, arma::uword(n));
-  double d, d1, d2, d_one;
-  const double lambda = ilike_model_pc_rate(c, u, alpha, d_one);
-  ilike_model_pc_distance(phi, c, d, d1, d2);
-  if (d > d_one) return -std::numeric_limits<double>::infinity();
-  return std::log(lambda) - lambda*d + std::log(d1) - std::log1p(-std::exp(-lambda*d_one));
-}
-// its derivative in phi, on doubles, Dual or Dual2 (so its second and third derivatives too)
-template <class T> inline T ilike_model_dpc_bym2_phi_dphi(const T &phi, const arma::mat &edges, double n, double u, double alpha)
-{
-  const arma::colvec c = ilike_model_pc_phi_c(edges, arma::uword(n));
-  double d_one;
-  const double lambda = ilike_model_pc_rate(c, u, alpha, d_one);
-  T d, d1, d2;
-  ilike_model_pc_distance(phi, c, d, d1, d2);
-  return -lambda*d1 + d2/d1;
-}
-inline double ilike_model_rpc_bym2_phi(RandomNumberGenerator &rng, const arma::mat &edges, double n, double u, double alpha)
-{
-  const arma::colvec c = ilike_model_pc_phi_c(edges, arma::uword(n));
-  double d_one, d1, d2;
-  const double lambda = ilike_model_pc_rate(c, u, alpha, d_one);
-  // d ~ Exp(lambda), phi = d^-1 by bisection on (0, 1) (d increasing); a d past d_one is drawn again
-  double target = d_one;
-  for (int tries = 0; (tries < 1000) && !(target < d_one); ++tries)
-    target = rexp(rng, lambda);
-  double lower = 0.0, upper = 1.0;
-  for (int k = 0; k < 60; ++k)
-  {
-    const double middle = 0.5*(lower + upper);
-    double d;
-    ilike_model_pc_distance(middle, c, d, d1, d2);
-    if (d < target) lower = middle; else upper = middle;
-  }
-  return 0.5*(lower + upper);
-}
-// Q's rank and log pseudo-determinant, kept for the last Q seen (data: the same matrix at every evaluation).
-// Its values are compared, not its address: an expression, gmrf(tau*Q, s), is a new matrix at the same address
-inline void ilike_model_gmrf_constants(const arma::mat &Q, double &rank, double &log_pdet)
-{
-  thread_local arma::mat last; thread_local double last_rank = 0.0, last_log = 0.0;
-  if ((last.n_rows != Q.n_rows) || (last.n_cols != Q.n_cols) || !std::equal(Q.begin(), Q.end(), last.begin()))
-  {
-    arma::colvec l = arma::eig_sym(0.5*(Q + Q.t()));
-    const double tolerance = 1e-10*std::max(1.0, arma::abs(l).max());
-    last_rank = 0.0; last_log = 0.0;
-    for (arma::uword k = 0; k < l.n_elem; ++k)
-      if (l(k) > tolerance) { last_rank += 1.0; last_log += std::log(l(k)); }
-    last = Q;
-  }
-  rank = last_rank; log_pdet = last_log;
-}
-inline double ilike_model_dgmrf(const arma::mat &x, const arma::mat &Q, double s)
-{
-  if (!(s > 0.0) || (Q.n_rows != x.n_elem) || (Q.n_cols != x.n_elem)) return -std::numeric_limits<double>::infinity();
-  double r, log_pdet;
-  ilike_model_gmrf_constants(Q, r, log_pdet);
-  arma::colvec v = arma::vectorise(x);
-  return -r*std::log(s) - 0.5*r*std::log(2.0*M_PI) + 0.5*log_pdet - 0.5*arma::dot(v, Q*v)/(s*s);
-}
-inline arma::mat ilike_model_rgmrf(RandomNumberGenerator &rng, const arma::mat &Q, double s)
-{
-  // a draw when Q is positive definite; zeros otherwise (an intrinsic prior
-  // cannot be drawn from: give initial values)
-  arma::mat R;
-  arma::colvec z(Q.n_rows);
-  if (!arma::chol(R, 0.5*(Q + Q.t()))) return arma::mat(Q.n_rows, 1, arma::fill::zeros);
-  for (arma::uword i = 0; i < z.n_elem; ++i) z(i) = rnorm(rng);
-  return arma::mat(s*arma::solve(arma::trimatu(R), z));
-}
-// (for a draw that is used as one: stops when there is none)
-inline arma::mat ilike_model_rgmrf_proper(RandomNumberGenerator &rng, const arma::mat &Q, double s, const char *message)
-{
-  const arma::mat x = ilike_model_rgmrf(rng, Q, s);
-  if ((s != 0.0) && !arma::any(arma::vectorise(x) != 0.0))
-    Rcpp::stop(message);
-  return x;
-}
-inline double ilike_model_dlkj(const arma::mat &R, double eta)
-{
-  // density det(R)^(eta - 1)/c_d(eta), Lewandowski, Kurowicka & Joe (2009):
-  // c_d = 2^(sum_k (2 eta - 2 + d - k)(d - k)) prod_k B(b_k, b_k)^(d - k),
-  // b_k = eta + (d - k - 1)/2, k = 1, ..., d - 1
-  double d = double(R.n_rows), log_det, sign;
-  if (!(eta > 0.0) || !ilike_model_sympd(R) || arma::any(arma::abs(R.diag() - 1.0) > 1e-10))
-    return -std::numeric_limits<double>::infinity();
-  arma::log_det(log_det, sign, R);
-  double log_c = 0.0;
-  for (int k = 1; k < (int)d; ++k)
-  {
-    double b = eta + 0.5*(d - k - 1.0);
-    log_c = log_c + (2.0*eta - 2.0 + d - k)*(d - k)*std::log(2.0) + (d - k)*(2.0*std::lgamma(b) - std::lgamma(2.0*b));
-  }
-  return (eta - 1.0)*log_det - log_c;
-}
-inline arma::mat ilike_model_rlkj(RandomNumberGenerator &rng, double eta, size_t d)
-{
-  // the C-vine method of Lewandowski, Kurowicka & Joe (2009): partial
-  // correlations P[k][i] ~ 2 Beta(b_k, b_k) - 1, b_k = eta + (d - 1 - k)/2
-  // (k = 1, ..., d - 1), turned into correlations
-  arma::mat P(d, d, arma::fill::zeros), S(d, d, arma::fill::eye);
-  for (size_t k = 0; k + 1 < d; ++k)
-  {
-    double b = eta + 0.5*(double(d) - 2.0 - double(k));
-    for (size_t i = k + 1; i < d; ++i)
-    {
-      double g1 = rgamma(rng, b, 1.0), g2 = rgamma(rng, b, 1.0);
-      P(k, i) = 2.0*g1/(g1 + g2) - 1.0;
-      double p = P(k, i);
-      for (int l = int(k) - 1; l >= 0; --l)
-        p = p*std::sqrt((1.0 - P(l, i)*P(l, i))*(1.0 - P(l, k)*P(l, k))) + P(l, i)*P(l, k);
-      S(k, i) = p;
-      S(i, k) = p;
-    }
-  }
-  return S;
-}
-inline void ilike_model_read(std::vector<double> &reads, double term, double variable, double row, double col)
-{
-  reads.push_back(term); reads.push_back(variable); reads.push_back(row); reads.push_back(col);
-}
-// drawing a variable's elements in the order they read each other: whether a term
-// reads an element still to be drawn (a row read whole has column -1; an element
-// read with one index has column 0)
-inline bool ilike_model_must_wait(const std::vector<double> &reads, double variable, const std::vector<char> &waiting, size_t rows)
-{
-  for (size_t r = 0; r < reads.size(); r += 4)
-  {
-    if ((reads[r + 1] != variable) || (reads[r + 2] < 0.0))
-      continue;
-    const bool whole_row = reads[r + 3] < 0.0;
-    for (size_t e = (size_t)reads[r + 2] + (whole_row ? 0 : (size_t)reads[r + 3]*rows); e < waiting.size(); e += rows)
-    {
-      if (waiting[e])
-        return true;
-      if (!whole_row)
-        break;
-    }
-  }
-  return false;
-}
-// the terms put off, each drawn once what it reads has been: forward and
-// backward passes in turn, so that a recursion either way takes one or two
-inline void ilike_model_draw_waiting(std::vector<std::function<bool()>> &later, const char *variable, std::vector<char> &waiting)
-{
-  for (char &w : waiting) // (every statement has had its turn: what is left of these is never drawn)
-    if (w == 2)
-      w = 0;
-  for (bool forward = true; !later.empty(); forward = !forward)
-  {
-    std::vector<std::function<bool()>> left;
-    for (size_t i = 0; i < later.size(); ++i)
-    {
-      std::function<bool()> &draw = later[forward ? i : later.size() - 1 - i];
-      if (!draw())
-        left.push_back(draw);
-    }
-    if (left.size() == later.size())
-      Rcpp::stop(std::string("the prior of ") + variable + " cannot be drawn from: its elements depend on each other in a cycle.");
-    if (!forward)
-      std::reverse(left.begin(), left.end());
-    later.swap(left);
-  }
-}
-// (C3570) the reads of one term, from position from on: where they have every
-// element of a variable of known size, they are replaced by one of the whole
-inline void ilike_model_whole_reads(std::vector<double> &reads, size_t from, const double (*sizes)[3], size_t n)
-{
-  static thread_local std::vector<char> seen;
-  for (size_t s = 0; s < n; ++s)
-  {
-    const size_t rows = (size_t)sizes[s][1], size = rows*(size_t)sizes[s][2];
-    if ((reads.size() - from)/4 < size)
-      continue;
-    seen.assign(size, 0);
-    size_t found = 0;
-    double term = 0.0;
-    bool whole = false;
-    for (size_t r = from; r < reads.size(); r += 4)
-    {
-      if (reads[r + 1] != sizes[s][0])
-        continue;
-      term = reads[r];
-      if ((reads[r + 2] < 0.0) || (reads[r + 3] < 0.0))
-        whole = true;
-      else
-      {
-        const size_t e = (size_t)reads[r + 2] + (size_t)reads[r + 3]*rows;
-        if ((e < size) && !seen[e])
-        {
-          seen[e] = 1;
-          ++found;
-        }
-      }
-    }
-    if (!whole && (found < size))
-      continue;
-    size_t to = from;
-    for (size_t r = from; r < reads.size(); r += 4)
-      if (reads[r + 1] != sizes[s][0])
-      {
-        std::copy(reads.begin() + r, reads.begin() + r + 4, reads.begin() + to);
-        to += 4;
-      }
-    reads.resize(to);
-    ilike_model_read(reads, term, sizes[s][0], -1.0, -1.0);
-  }
-}
-inline arma::mat ilike_model_table(const std::vector<double> &values, size_t width)
-{
-  arma::mat table(values.size()/width, width);
-  for (size_t r = 0; r < table.n_rows; ++r)
-    for (size_t c = 0; c < width; ++c)
-      table(r, c) = values[r*width + c];
-  return table;
-}
-inline double ilike_model_dbinom(double x, double n, double p)
-{
-  if (x < 0.0 || x > n || x != std::floor(x)) return -std::numeric_limits<double>::infinity();
-  return std::lgamma(n + 1.0) - std::lgamma(x + 1.0) - std::lgamma(n - x + 1.0) + ((x > 0.0) ? x*std::log(p) : 0.0) +
-         ((x < n) ? (n - x)*std::log(1.0 - p) : 0.0); // (C2940: p may be 0 at x = 0, or 1 at x = n)
-}
-// (C515) binom(n, inv_logit(eta)) from eta: x log p + (n - x) log(1 - p) = x eta - n log(1 + e^eta)
-inline double ilike_model_dbinom_logit(double x, double n, double eta)
-{
-  if (x < 0.0 || x > n || x != std::floor(x)) return -std::numeric_limits<double>::infinity();
-  return std::lgamma(n + 1.0) - std::lgamma(x + 1.0) - std::lgamma(n - x + 1.0) + x*eta - n*ilike_model_log1p_exp(eta);
-}
-// ABC kernels as distributions of observed data y given simulated s (dev/plan.md
-// 3.21 (2)): scale is a standard deviation per element; at epsilon = Inf the
-// kernel is 1 (log 0), so an SMC can start from the prior predictive
-// (dev/plan.md 3.21 (c5)) the ABC kernels evaluate element by element from
-// the matrices as they are (no copies: they are called for every point at
-// every trial tolerance); scale is one number or one per element
-inline const arma::mat &ilike_model_one()
-{
-  static const arma::mat one(1, 1, arma::fill::ones);
-  return one;
-}
-inline void ilike_model_abc_check(const char *kernel, const arma::mat &y, const arma::mat &s, const arma::mat &scale)
-{
-  if (y.n_elem != s.n_elem)
-    Rcpp::stop(std::string(kernel) + ": the data have " + std::to_string(y.n_elem) + " elements, the simulated data " + std::to_string(s.n_elem) + ".");
-  if ((scale.n_elem != 1) && (scale.n_elem != y.n_elem))
-    Rcpp::stop("abc kernel: scale has " + std::to_string(scale.n_elem) + " elements, the data " + std::to_string(y.n_elem) + ".");
-}
-// the kernels' summaries of a point (dev/plan.md 3.21 (c5)): values[0] the
-// scaled distance (uniform: the Lp distance; Gaussian: the sum of squares),
-// values[1] the sum of the logs of the scale; the kernel at any tolerance is
-// then a function of them alone (the densities below are made from these, so
-// a value from a summary is the density's to the last bit)
-inline void ilike_model_sabc_uniform(const arma::mat &y, const arma::mat &s, const arma::mat &scale, double p, double *values)
-{
-  ilike_model_abc_check("abc_uniform", y, s, scale);
-  const arma::uword n = y.n_elem;
-  const bool one_scale = (scale.n_elem == 1);
-  double distance = 0.0, log_scale = 0.0;
-  for (arma::uword k = 0; k < n; ++k)
-  {
-    const double sc = one_scale ? scale(0) : scale(k);
-    const double d = std::abs(y(k) - s(k))/sc;
-    if (!one_scale) log_scale += std::log(sc);
-    if (std::isinf(p)) distance = std::max(distance, d);
-    else if (p == 2.0) distance += d*d;
-    else if (p == 1.0) distance += d;
-    else distance += std::pow(d, p);
-  }
-  if (one_scale) log_scale = double(n)*std::log(scale(0));
-  if (!std::isinf(p))
-    distance = (p == 2.0) ? std::sqrt(distance) : ((p == 1.0) ? distance : std::pow(distance, 1.0/p));
-  values[0] = distance;
-  values[1] = log_scale;
-}
-inline double ilike_model_fabc_uniform(const double *values, double n, double epsilon, double p)
-{
-  if (std::isinf(epsilon)) return 0.0;
-  if (!(values[0] <= epsilon)) return -std::numeric_limits<double>::infinity();
-  // 1 / the volume of the scaled Lp ball of radius epsilon
-  double log_unit_ball = std::isinf(p) ? n*std::log(2.0) : n*(std::log(2.0) + std::lgamma(1.0 + 1.0/p)) - std::lgamma(1.0 + n/p);
-  return -log_unit_ball - n*std::log(epsilon) - values[1];
-}
-inline double ilike_model_dabc_uniform(const arma::mat &y, const arma::mat &s, double epsilon, const arma::mat &scale, double p)
-{
-  if (std::isinf(epsilon)) return 0.0;
-  double values[2];
-  ilike_model_sabc_uniform(y, s, scale, p, values);
-  return ilike_model_fabc_uniform(values, double(y.n_elem), epsilon, p);
-}
-inline void ilike_model_sabc_gaussian(const arma::mat &y, const arma::mat &s, const arma::mat &scale, double *values)
-{
-  ilike_model_abc_check("abc_gaussian", y, s, scale);
-  const arma::uword n = y.n_elem;
-  const bool one_scale = (scale.n_elem == 1);
-  double sum_d2 = 0.0, log_scale = 0.0;
-  for (arma::uword k = 0; k < n; ++k)
-  {
-    const double sc = one_scale ? scale(0) : scale(k);
-    const double d = (y(k) - s(k))/sc;
-    sum_d2 += d*d;
-    if (!one_scale) log_scale += std::log(sc);
-  }
-  if (one_scale) log_scale = double(n)*std::log(scale(0));
-  values[0] = sum_d2;
-  values[1] = log_scale;
-}
-inline double ilike_model_fabc_gaussian(const double *values, double n, double epsilon)
-{
-  if (std::isinf(epsilon)) return 0.0;
-  return -0.5*n*std::log(2.0*M_PI) - n*std::log(epsilon) - values[1] - 0.5*values[0]/(epsilon*epsilon);
-}
-inline double ilike_model_dabc_gaussian(const arma::mat &y, const arma::mat &s, double epsilon, const arma::mat &scale)
-{
-  if (std::isinf(epsilon)) return 0.0;
-  double values[2];
-  ilike_model_sabc_gaussian(y, s, scale, values);
-  return ilike_model_fabc_gaussian(values, double(y.n_elem), epsilon);
-}
-// (WH-D) element e's standard deviation and bounds of a truncated random walk
-// (each a number, or one per element); the previous value inside the bounds
-inline void ilike_model_truncated_rw_element(const arma::mat &x, const arma::mat &sd, const arma::mat &lo, const arma::mat &up, arma::uword e,
-                                             const char *variable, double &s, double &a, double &b)
-{
-  auto pick = [&](const arma::mat &m, const char *what) {
-    if (m.n_elem == 1)
-      return m(0);
-    if (m.n_elem != x.n_elem)
-      Rcpp::stop(std::string("norm_rw(…, lower, upper) on ") + variable + ": " + what + " is a number or one per element (" +
-                 std::to_string(x.n_elem) + "), here " + std::to_string(m.n_elem) + ".");
-    return m(e);
-  };
-  s = pick(sd, "sd");
-  a = pick(lo, "lower");
-  b = pick(up, "upper");
-  if (!(s > 0.0))
-    Rcpp::stop(std::string("norm_rw(…, lower, upper) on ") + variable + ": sd is positive.");
-  if (!(a < b))
-    Rcpp::stop(std::string("norm_rw(…, lower, upper) on ") + variable + ": lower is below upper.");
-  if ((x(e) < a) || (x(e) > b))
-    Rcpp::stop(std::string("norm_rw(…, lower, upper) on ") + variable + ": the state (" + std::to_string(x(e)) + ") is outside its bounds [" +
-               std::to_string(a) + ", " + std::to_string(b) + "]; give it an initial distribution inside them.");
-}
-// (WH-C) a node written element by element read whole: element (i, j) by
-// its function, i, j from 1
-template <class F>
-inline arma::mat ilike_model_looped_node(int rows, int columns, F f)
-{
-  arma::mat m(rows, columns);
-  for (int j = 1; j <= columns; ++j)
-    for (int i = 1; i <= rows; ++i)
-      m(i - 1, j - 1) = f(i, j);
-  return m;
-}
-// (WH, state-space.md Q13) Whittle likelihoods. The periodogram of a series
-// y_1..y_n at the Fourier frequencies w_k = 2 pi k/n, k = 1..floor(n/2):
-// I_k = |sum_t y_t e^{-i w_k t}|^2/(2 pi n), so that E I_k ~ f(w_k) for the
-// spectral density f on (-pi, pi] (integral = variance). Kept per thread for
-// the last series seen (the data do not change between evaluations).
-struct ilike_model_periodogram_values
-{
-  std::vector<double> y;
-  arma::colvec I, omega;
-};
-inline const ilike_model_periodogram_values &ilike_model_periodogram(const arma::mat &y)
-{
-  thread_local ilike_model_periodogram_values cache;
-  const arma::uword n = y.n_elem;
-  if (n < 3)
-    Rcpp::stop("whittle: the series has " + std::to_string(n) + " values; at least 3 are needed.");
-  if ((cache.y.size() == n) && std::equal(cache.y.begin(), cache.y.end(), y.memptr()))
-    return cache;
-  arma::cx_colvec Y = arma::fft(arma::colvec(arma::vectorise(y)));
-  const arma::uword m = n/2;
-  cache.I.set_size(m);
-  cache.omega.set_size(m);
-  for (arma::uword k = 1; k <= m; ++k)
-  {
-    cache.I(k - 1) = std::norm(Y(k))/(2.0*M_PI*double(n));
-    cache.omega(k - 1) = 2.0*M_PI*double(k)/double(n);
-  }
-  cache.y.assign(y.memptr(), y.memptr() + n);
-  return cache;
-}
-// the ARMA(p, q) spectral density s2 |theta(e^{-iw})|^2/(2 pi |phi(e^{-iw})|^2),
-// phi(z) = 1 - sum_j phi_j z^j, theta(z) = 1 + sum_j theta_j z^j, at w; with
-// gradient, also |phi|^2, |theta|^2 and their derivatives in each coefficient
-inline double ilike_model_arma_spectrum(double w, const arma::colvec &phi, const arma::colvec &theta, double s2,
-                                        bool gradient, arma::colvec &dlog_phi, arma::colvec &dlog_theta)
-{
-  double pr = 1.0, pi_ = 0.0, tr = 1.0, ti = 0.0;
-  for (arma::uword j = 0; j < phi.n_elem; ++j)
-  {
-    pr -= phi(j)*std::cos(double(j + 1)*w);
-    pi_ += phi(j)*std::sin(double(j + 1)*w);
-  }
-  for (arma::uword j = 0; j < theta.n_elem; ++j)
-  {
-    tr += theta(j)*std::cos(double(j + 1)*w);
-    ti += theta(j)*std::sin(double(j + 1)*w);
-  }
-  const double p2 = pr*pr + pi_*pi_, t2 = tr*tr + ti*ti;
-  if (gradient)
-  {
-    // d log f/d phi_j = -(d|phi|^2/d phi_j)/|phi|^2, d|phi|^2/d phi_j = -2 pr cos(jw) + 2 pi sin(jw);
-    // d log f/d theta_j = (2 tr cos(jw) + 2 ti sin(jw))/|theta|^2
-    dlog_phi.set_size(phi.n_elem);
-    dlog_theta.set_size(theta.n_elem);
-    for (arma::uword j = 0; j < phi.n_elem; ++j)
-      dlog_phi(j) = (2.0*pr*std::cos(double(j + 1)*w) - 2.0*pi_*std::sin(double(j + 1)*w))/p2;
-    for (arma::uword j = 0; j < theta.n_elem; ++j)
-      dlog_theta(j) = (2.0*tr*std::cos(double(j + 1)*w) + 2.0*ti*std::sin(double(j + 1)*w))/t2;
-  }
-  return s2*t2/(2.0*M_PI*p2);
-}
-// y ~ whittle(arma_spectrum(phi, theta, s2)): the Whittle approximation of the
-// Gaussian log-likelihood of y, the zero frequency left out (so the mean of
-// y does not matter): -(n/2) log 2 pi - sum_k c_k [log 2 pi f_k + I_k/f_k],
-// c_k = 1 below n/2 and 1/2 at n/2 (even n). With gradient, the derivatives
-// in phi, theta and s2.
-// (WH, mean) whittle(spectrum, mean = mu): the zero frequency kept, with
-// weight 1/2, its ordinate I_0 = n (ybar - mu)^2/(2 pi) (the other ordinates
-// do not depend on mu): -1/2 [log 2 pi f(0) + I_0/f(0)] added, the term of
-// the time-domain Whittle approximation for a series of mean mu.
-inline double ilike_model_whittle_zero(const arma::mat &y, double mu, double f0)
-{
-  if (!(f0 > 0.0) || !std::isfinite(f0))
-    return -std::numeric_limits<double>::infinity();
-  const double n = double(y.n_elem), e = arma::accu(y)/n - mu;
-  return -0.5*(std::log(2.0*M_PI*f0) + n*e*e/(2.0*M_PI*f0));
-}
-inline double ilike_model_whittle_arma(const arma::mat &y, const arma::mat &phi_in, const arma::mat &theta_in, double s2,
-                                       bool gradient, arma::colvec &dphi, arma::colvec &dtheta, double &ds2,
-                                       bool with_mean = false, double mu = 0.0, double *dmu = nullptr)
-{
-  const ilike_model_periodogram_values &p = ilike_model_periodogram(y);
-  const arma::colvec phi = arma::vectorise(phi_in), theta = arma::vectorise(theta_in);
-  const double n = double(y.n_elem);
-  if (gradient)
-  {
-    dphi.zeros(phi.n_elem);
-    dtheta.zeros(theta.n_elem);
-    ds2 = 0.0;
-  }
-  if (!(s2 > 0.0))
-    return -std::numeric_limits<double>::infinity();
-  arma::colvec lp, lt;
-  double value = -0.5*n*std::log(2.0*M_PI);
-  for (arma::uword k = 0; k < p.I.n_elem; ++k)
-  {
-    const double c = ((2*(k + 1) == y.n_elem) ? 0.5 : 1.0);
-    const double f = ilike_model_arma_spectrum(p.omega(k), phi, theta, s2, gradient, lp, lt);
-    if (!(f > 0.0) || !std::isfinite(f))
-      return -std::numeric_limits<double>::infinity();
-    value -= c*(std::log(2.0*M_PI*f) + p.I(k)/f);
-    if (gradient)
-    {
-      // d/d log f of the term: c (I/f - 1)
-      const double g = c*(p.I(k)/f - 1.0);
-      dphi += g*lp;
-      dtheta += g*lt;
-      ds2 += g/s2;
-    }
-  }
-  if (with_mean)
-  {
-    const double f0 = ilike_model_arma_spectrum(0.0, phi, theta, s2, gradient, lp, lt);
-    value += ilike_model_whittle_zero(y, mu, f0);
-    if (gradient)
-    {
-      const double e = arma::accu(y)/n - mu, I0 = n*e*e/(2.0*M_PI);
-      const double g = 0.5*(I0/f0 - 1.0);
-      dphi += g*lp;
-      dtheta += g*lt;
-      ds2 += g/s2;
-      if (dmu != nullptr)
-        *dmu = n*e/(2.0*M_PI*f0);
-    }
-  }
-  return value;
-}
-inline double ilike_model_dwhittle_arma(const arma::mat &y, const arma::mat &phi, const arma::mat &theta, double s2,
-                                        bool with_mean = false, double mu = 0.0)
-{
-  arma::colvec a, b;
-  double c;
-  return ilike_model_whittle_arma(y, phi, theta, s2, false, a, b, c, with_mean, mu);
-}
-// S ~ whittle(f) or whittle(f, w): periodogram ordinates S_k independent
-// exponential with mean f_k (the Whittle approximation in the frequency
-// domain), tempered by w: w sum_k (-log f_k - S_k/f_k)
-inline void ilike_model_whittle_check(const arma::mat &S, const arma::mat &f)
-{
-  if (S.n_elem != f.n_elem)
-    Rcpp::stop("whittle: the periodogram has " + std::to_string(S.n_elem) + " values and the spectrum " + std::to_string(f.n_elem) +
-               "; they are the same frequencies, so the lengths must be equal.");
-}
-inline double ilike_model_dwhittle(const arma::mat &S, const arma::mat &f, double w)
-{
-  ilike_model_whittle_check(S, f);
-  double value = 0.0;
-  for (arma::uword k = 0; k < S.n_elem; ++k)
-  {
-    if (!(f(k) > 0.0) || !std::isfinite(f(k)))
-      return -std::numeric_limits<double>::infinity();
-    value -= std::log(f(k)) + S(k)/f(k);
-  }
-  return w*value;
-}
-// the derivative of whittle(f, w)'s log density in each f_k: w (S_k/f_k - 1)/f_k
-inline arma::mat ilike_model_dwhittle_df(const arma::mat &S, const arma::mat &f, double w)
-{
-  ilike_model_whittle_check(S, f);
-  arma::mat d(arma::size(f));
-  for (arma::uword k = 0; k < f.n_elem; ++k)
-    d(k) = w*(S(k)/f(k) - 1.0)/f(k);
-  return d;
-}
-// (WH stage 2, state-space.md Q13) local spectral estimates of a signal y for
-// factor = local_whittle(…): one row per filter time r, at sample
-// s_r = start + r hop (0-based), on the grid w_k = pi k/M, k = 1..M.
-// method 0, the recursive estimate, is no longer made here: the filter
-// carries it from time to time (WH6; ilike::RecursiveSpectrum in
-// ilike_spectral.h, RecursiveSpectrumTransform in the package), and the
-// factor reads the time's row from its data.
-// method 1: the tapered periodogram of the window of L = a samples ending at
-// s_r (demeaned; taper b = 1 Hann, 0 none): |sum_j h_j yb_j e^{-i w_k j}|^2/
-// (2 pi sum_j h_j^2); start = L - 1. For p series (WH-F: y n x p, one row
-// per sample) the cross-periodogram d_k d_k*/(2 pi sum_j h_j^2), d_k =
-// sum_j h_j yb_j e^{-i w_k j} (each column demeaned), a row of the p x 2pM
-// packing (Re, Im side by side) vectorised.
-// Kept per thread for the series seen last (compared in full when the data
-// object changes, which the filter does once per time).
-struct ilike_model_local_estimate
-{
-  int method = -1;
-  double a = 0.0, b = 0.0;
-  arma::uword M = 0, hop = 0, p = 1;
-  std::vector<double> y;
-  const double *address = nullptr;
-  arma::mat I;
-  arma::colvec omega;
-};
-inline void ilike_model_local_compute(ilike_model_local_estimate &e)
-{
-  const arma::uword p = e.p, n = e.y.size()/p, M = e.M, hop = e.hop;
-  e.omega = arma::linspace(M_PI/double(M), M_PI, M);
-  if (e.method != 1)
-    Rcpp::stop("internal: local estimate method " + std::to_string(e.method) + ".");
-  {
-    const arma::uword L = arma::uword(e.a);
-    if ((L < 2) || (L > n))
-      Rcpp::stop("local_whittle: short_time(window = " + std::to_string(L) + ") needs a window of 2 to " + std::to_string(n) +
-                 " samples (the signal's length).");
-    const arma::uword rows = (n - L)/hop + 1;
-    e.I.zeros(rows, (p == 1) ? M : 2*p*p*M);
-    arma::colvec h(L, arma::fill::ones);
-    if (e.b > 0.5)
-      for (arma::uword j = 0; j < L; ++j)
-        h(j) = 0.5*(1.0 - std::cos(2.0*M_PI*(double(j) + 0.5)/double(L)));
-    const double norm = 2.0*M_PI*arma::accu(h % h);
-    arma::mat C(L, M), S(L, M);
-    for (arma::uword j = 0; j < L; ++j)
-      for (arma::uword k = 0; k < M; ++k)
-      {
-        C(j, k) = h(j)*std::cos(e.omega(k)*double(j));
-        S(j, k) = h(j)*std::sin(e.omega(k)*double(j));
-      }
-    if (p > 1)
-    {
-      // (WH-F) several series: y held column by column (n x p)
-      const arma::mat Y(e.y.data(), n, p);
-      arma::mat packed(p, 2*p*M);
-      for (arma::uword r = 0; r < rows; ++r)
-      {
-        arma::mat W = Y.rows(r*hop, r*hop + L - 1);
-        W.each_row() -= arma::mean(W, 0);
-        const arma::mat re = C.t()*W, im = S.t()*W;  // row k: Re and -Im of d_k'
-        for (arma::uword k = 0; k < M; ++k)
-        {
-          const arma::colvec ak = re.row(k).t(), bk = im.row(k).t();
-          // d_k = a - i b: d d* = a a' + b b' + i (a b' - b a')
-          packed.cols(2*p*k, 2*p*k + p - 1) = (ak*ak.t() + bk*bk.t())/norm;
-          packed.cols(2*p*k + p, 2*p*k + 2*p - 1) = (ak*bk.t() - bk*ak.t())/norm;
-        }
-        e.I.row(r) = arma::vectorise(packed).t();
-      }
-      return;
-    }
-    arma::colvec window(L);
-    for (arma::uword r = 0; r < rows; ++r)
-    {
-      const arma::uword first = r*hop;
-      for (arma::uword j = 0; j < L; ++j)
-        window(j) = e.y[first + j];
-      window -= arma::mean(window);
-      const arma::rowvec re = window.t()*C, im = window.t()*S;
-      e.I.row(r) = (re % re + im % im)/norm;
-    }
-  }
-}
-// the grid pi k/M, k = 1..M, of a factor whose estimate the filter carries
-inline const arma::colvec &ilike_model_local_grid(arma::uword M)
-{
-  thread_local arma::colvec grid;
-  if (grid.n_elem != M)
-    grid = ilike::RecursiveSpectrum::grid(M);
-  return grid;
-}
-inline const ilike_model_local_estimate &ilike_model_local_spectrum(const arma::mat &y, int method, double a, double b, double M, double hop)
-{
-  thread_local std::vector<ilike_model_local_estimate> cache;
-  // one series (a vector), or several (WH-F: one column each, one row per sample)
-  const arma::uword p = ((y.n_rows > 1) && (y.n_cols > 1)) ? y.n_cols : 1;
-  const arma::uword n = y.n_elem;
-  for (ilike_model_local_estimate &e : cache)
-  {
-    if ((e.method != method) || (e.a != a) || (e.b != b) || (double(e.M) != M) || (double(e.hop) != hop) || (e.y.size() != n) || (e.p != p))
-      continue;
-    if ((e.address == y.memptr()) && (n > 0) && (e.y[0] == y(0)) && (e.y[n/2] == y(n/2)) && (e.y[n - 1] == y(n - 1)))
-      return e;
-    if (std::equal(e.y.begin(), e.y.end(), y.memptr()))
-    {
-      e.address = y.memptr();
-      return e;
-    }
-  }
-  if ((M < 1.0) || (M != std::floor(M)))
-    Rcpp::stop("local_whittle: frequencies = M is a whole number of at least 1.");
-  if ((hop < 1.0) || (hop != std::floor(hop)))
-    Rcpp::stop("local_whittle: hop is a whole number of samples, at least 1.");
-  if (n < 2)
-    Rcpp::stop("local_whittle: the signal has " + std::to_string(n) + " values.");
-  if (y.has_nonfinite())
-    Rcpp::stop("local_whittle: the signal has missing or infinite values.");
-  ilike_model_local_estimate e;
-  e.method = method;
-  e.a = a;
-  e.b = b;
-  e.M = arma::uword(M);
-  e.hop = arma::uword(hop);
-  e.p = p;
-  e.y.assign(y.memptr(), y.memptr() + n);
-  e.address = y.memptr();
-  ilike_model_local_compute(e);
-  if (cache.size() >= 4)
-    cache.erase(cache.begin());
-  cache.push_back(std::move(e));
-  return cache.back();
-}
-// the row of a filter time, with a message if the filter runs past the estimate
-inline arma::rowvec ilike_model_local_row(const ilike_model_local_estimate &e, double index, const char *start)
-{
-  if ((index < 0.0) || (index >= double(e.I.n_rows)))
-    Rcpp::stop(std::string("local_whittle: the filter's time ") + std::to_string((long)index) + " has no spectral estimate: the signal of " +
-               std::to_string(e.y.size()/e.p) + " samples gives " + std::to_string(e.I.n_rows) + " (times 0 to " +
-               std::to_string((long)e.I.n_rows - 1) + ", the estimate at sample " + start + " + time × hop), so the last index of ssm(…) is at most " +
-               std::to_string((long)e.I.n_rows - 1) + ".");
-  return e.I.row(arma::uword(index));
-}
-// the estimate at a filter time as the term reads it: a row of M for one
-// series, the p x 2pM packing for several
-inline arma::mat ilike_model_local_matrix(const ilike_model_local_estimate &e, double index, const char *start)
-{
-  const arma::rowvec row = ilike_model_local_row(e, index, start);
-  if (e.p == 1)
-    return arma::mat(row);
-  return arma::reshape(row, e.p, 2*e.p*e.M);
-}
-// a sum of Lorentzian peaks plus a floor: c + sum_j a_j/(1 + (w - mu_j)^2/v_j)
-inline arma::colvec ilike_model_lorentzian(const arma::colvec &omega, const arma::mat &a_in, const arma::mat &mu_in, const arma::mat &v_in, double c)
-{
-  const arma::colvec a = arma::vectorise(a_in), mu = arma::vectorise(mu_in), v = arma::vectorise(v_in);
-  if ((a.n_elem != mu.n_elem) || (a.n_elem != v.n_elem))
-    Rcpp::stop("lorentzian(a, mu, v, c): a, mu and v have one value per peak, so the same length (here " + std::to_string(a.n_elem) + ", " +
-               std::to_string(mu.n_elem) + " and " + std::to_string(v.n_elem) + ").");
-  arma::colvec f(omega.n_elem, arma::fill::value(c));
-  for (arma::uword j = 0; j < a.n_elem; ++j)
-    f += a(j)/(1.0 + arma::square(omega - mu(j))/v(j));
-  return f;
-}
-inline arma::colvec ilike_model_arma_spectrum_grid(const arma::colvec &omega, const arma::mat &phi, const arma::mat &theta, double s2)
-{
-  const arma::colvec p = arma::vectorise(phi), t = arma::vectorise(theta);
-  arma::colvec f(omega.n_elem), d1, d2;
-  for (arma::uword k = 0; k < omega.n_elem; ++k)
-    f(k) = ilike_model_arma_spectrum(omega(k), p, t, s2, false, d1, d2);
-  return f;
-}
-// (WH stage 3) the spectrum of a linear SDE sampled every dt and observed
-// through H with noise of variance R (ilike_spectral.h), at the frequencies
-inline arma::colvec ilike_model_sde_spectrum_grid(const arma::colvec &omega, const arma::mat &A, const arma::mat &S, const arma::mat &H,
-                                                  const arma::mat &R, double dt)
-{
-  return ilike::sampled_sde_spectrum(omega, A, S, H, R, dt);
-}
-// (WH-B) the discrete Fourier transforms of p series (a vector: one series;
-// an n x p matrix: one row per time) at the Fourier frequencies w_k = 2 pi k/n,
-// k = 1..floor(n/2), with the terms' weights (1/2 at n/2): kept per thread
-// for the last series seen
-struct ilike_model_dft_values
-{
-  std::vector<double> y;
-  arma::uword rows = 0, columns = 0;
-  arma::cx_mat D;
-  arma::colvec omega, c;
-  arma::rowvec mean;
-  double n = 0.0;
-};
-inline const ilike_model_dft_values &ilike_model_dft(const arma::mat &y_in)
-{
-  thread_local ilike_model_dft_values cache;
-  if ((cache.rows == y_in.n_rows) && (cache.columns == y_in.n_cols) && std::equal(cache.y.begin(), cache.y.end(), y_in.memptr()))
-    return cache;
-  const arma::mat y = ((y_in.n_rows == 1) || (y_in.n_cols == 1)) ? arma::mat(arma::vectorise(y_in)) : y_in;
-  const arma::uword n = y.n_rows;
-  if (n < 3)
-    Rcpp::stop("whittle: the series has " + std::to_string(n) + " times; at least 3 are needed.");
-  if (y.has_nonfinite())
-    Rcpp::stop("whittle: the series has missing or infinite values.");
-  const arma::cx_mat Y = arma::fft(y);
-  const arma::uword m = n/2;
-  cache.D = Y.rows(1, m);
-  cache.omega.set_size(m);
-  cache.c.ones(m);
-  for (arma::uword k = 1; k <= m; ++k)
-  {
-    cache.omega(k - 1) = 2.0*M_PI*double(k)/double(n);
-    if (2*k == n)
-      cache.c(k - 1) = 0.5;
-  }
-  cache.mean = arma::mean(y, 0);
-  cache.n = double(n);
-  cache.rows = y_in.n_rows;
-  cache.columns = y_in.n_cols;
-  cache.y.assign(y_in.memptr(), y_in.memptr() + y_in.n_elem);
-  return cache;
-}
-// y ~ whittle(sde_spectrum(…)): the Whittle log-likelihood of one series or of
-// p series (ilike::sde_whittle, exact derivatives with gradient); with a mean
-// mu (a number, or one per series) the zero frequency is kept with weight 1/2,
-// its transform n (ybar - mu), so its derivative in mu is n P_0^{-1} (ybar - mu)
-inline double ilike_model_sde_whittle(const arma::mat &y, const arma::mat &A, const arma::mat &S, const arma::mat &H, const arma::mat &R, double dt,
-                                      bool with_mean, const arma::mat &mu, bool gradient,
-                                      arma::mat &dA, arma::mat &dS, arma::mat &dH, arma::mat &dR, double &ddt, arma::mat *dmu)
-{
-  const ilike_model_dft_values &v = ilike_model_dft(y);
-  if (!with_mean)
-    return ilike::sde_whittle(v.D, v.omega, v.c, v.n, A, S, H, R, dt, gradient, dA, dS, dH, dR, ddt);
-  const arma::uword p = v.D.n_cols;
-  if ((mu.n_elem != 1) && (mu.n_elem != p))
-    Rcpp::stop("whittle(…, mean = mu): mu is a number, or one mean per series (" + std::to_string(p) + ").");
-  const arma::rowvec m = (mu.n_elem == 1) ? arma::rowvec(p, arma::fill::value(mu(0))) : arma::rowvec(arma::vectorise(mu).t());
-  const arma::rowvec e = v.mean - m;
-  const arma::cx_mat D = arma::join_cols(arma::cx_mat(v.n*e, arma::zeros<arma::rowvec>(p)), v.D);
-  const arma::colvec omega = arma::join_cols(arma::colvec(1, arma::fill::zeros), v.omega);
-  const arma::colvec c = arma::join_cols(arma::colvec(1, arma::fill::value(0.5)), v.c);
-  const double value = ilike::sde_whittle(D, omega, c, v.n, A, S, H, R, dt, gradient, dA, dS, dH, dR, ddt);
-  if (gradient && (dmu != nullptr))
-  {
-    // P_0 = H (I - Phi)^{-1} Q (I - Phi)^{-T} H' + R
-    arma::mat Phi, Q;
-    ilike::ou_step(A, S, dt, Phi, Q);
-    const arma::mat Hm = ilike::sde_observation(H, A.n_rows);
-    const arma::mat G = Hm*arma::inv(arma::eye(A.n_rows, A.n_rows) - Phi);
-    const arma::mat P0 = G*Q*G.t() + ilike::sde_noise(R, p);
-    const arma::colvec g = v.n*arma::solve(P0, arma::colvec(e.t()));
-    *dmu = (mu.n_elem == 1) ? arma::mat(1, 1, arma::fill::value(arma::accu(g))) : arma::mat(arma::reshape(g, mu.n_rows, mu.n_cols));
-  }
-  return value;
-}
-inline double ilike_model_dwhittle_sde(const arma::mat &y, const arma::mat &A, const arma::mat &S, const arma::mat &H, const arma::mat &R, double dt,
-                                       bool with_mean = false, const arma::mat &mu = arma::mat(1, 1, arma::fill::zeros))
-{
-  arma::mat a, b, c, d;
-  double e;
-  return ilike_model_sde_whittle(y, A, S, H, R, dt, with_mean, mu, false, a, b, c, d, e, nullptr);
-}
-// the local Whittle term: -w sum_k [log 2 pi f_k + I_k/f_k]
-inline double ilike_model_local_whittle(const arma::rowvec &I, const arma::colvec &f, double w)
-{
-  if (f.n_elem != I.n_elem)
-    Rcpp::stop("local_whittle: the spectrum has " + std::to_string(f.n_elem) + " values and the frequency grid " + std::to_string(I.n_elem) +
-               "; a spectrum written in C++ returns its value at each frequency it is given.");
-  double value = 0.0;
-  for (arma::uword k = 0; k < f.n_elem; ++k)
-  {
-    if (!(f(k) > 0.0) || !std::isfinite(f(k)))
-      return -std::numeric_limits<double>::infinity();
-    value -= std::log(2.0*M_PI*f(k)) + I(k)/f(k);
-  }
-  return w*value;
-}
-// (WH-E) a spectrum as p x p x M cross-spectral matrices: one series' values,
-// or the matrices themselves
-inline arma::cx_cube ilike_model_as_cube(const arma::mat &f)
-{
-  const arma::colvec v = arma::vectorise(f);
-  arma::cx_cube c(1, 1, v.n_elem);
-  for (arma::uword k = 0; k < v.n_elem; ++k)
-    c(0, 0, k) = v(k);
-  return c;
-}
-inline arma::cx_cube ilike_model_as_cube(const arma::cx_cube &f) { return f; }
-inline arma::cx_cube ilike_model_as_cube(const arma::cube &f) { return arma::cx_cube(f, arma::zeros<arma::cube>(arma::size(f))); }
-// the local Whittle term for one series (I a row of M) or for p (I the p x p
-// estimates packed as p x 2pM, Re and Im side by side):
-// -w sum_k [log det 2 pi f_k + tr(f_k^{-1} I_k)]
-inline double ilike_model_local_whittle_any(const arma::mat &I, const arma::cx_cube &f, double w)
-{
-  const arma::uword p = I.n_rows;
-  if (f.n_rows != p)
-    Rcpp::stop("local_whittle: the signal has " + std::to_string(p) + " series and the spectrum gives " + std::to_string(f.n_rows) +
-               (f.n_rows == 1 ? " (ar_spectrum, arma_spectrum and lorentzian are spectra of one series; for several use sde_spectrum(…) with "
-                                "observe of one row per series, or a C++ spectrum returning an arma::cx_cube of p x p x M)."
-                              : " (sde_spectrum's observe has one row per series)."));
-  if (p == 1)
-  {
-    arma::colvec g(f.n_slices);
-    for (arma::uword k = 0; k < f.n_slices; ++k)
-      g(k) = std::real(f(0, 0, k));
-    return ilike_model_local_whittle(arma::rowvec(I), g, w);
-  }
-  const arma::uword M = I.n_cols/(2*p);
-  if ((f.n_cols != p) || (f.n_slices != M))
-    Rcpp::stop("local_whittle: the spectrum gives " + std::to_string(f.n_rows) + " x " + std::to_string(f.n_cols) + " matrices at " +
-               std::to_string(f.n_slices) + " frequencies, and the frequency grid has " + std::to_string(M) + " for " + std::to_string(p) + " series.");
-  double value = 0.0;
-  for (arma::uword k = 0; k < M; ++k)
-  {
-    const arma::cx_mat Ik(I.cols(2*p*k, 2*p*k + p - 1), I.cols(2*p*k + p, 2*p*k + 2*p - 1));
-    arma::cx_mat F = f.slice(k);
-    F = 0.5*(F + F.t());
-    if (!F.is_finite())
-      return -std::numeric_limits<double>::infinity();
-    arma::cx_mat L;
-    if (!arma::chol(L, F, "lower"))
-      return -std::numeric_limits<double>::infinity();
-    double logdet = 0.0;
-    for (arma::uword j = 0; j < p; ++j)
-      logdet += 2.0*std::log(std::real(L(j, j)));
-    const arma::cx_mat X = arma::solve(arma::trimatu(L.t()), arma::solve(arma::trimatl(L), Ik));
-    value -= double(p)*std::log(2.0*M_PI) + logdet + std::real(arma::trace(X));
-  }
-  return w*value;
-}
-// a linear SDE's spectrum at the grid: one series' values, or the
-// cross-spectral matrices for an observe of several rows
-inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, const arma::mat &A, const arma::mat &S, const arma::mat &H,
-                                                   const arma::mat &R, double dt)
-{
-  if (ilike::sde_observation(H, A.n_rows).n_rows == 1)
-    return ilike_model_as_cube(arma::mat(ilike::sampled_sde_spectrum(omega, A, S, H, R, dt)));
-  return ilike::sampled_sde_spectrum_matrix(omega, A, S, H, R, dt);
-}
-
-)ILIKE";
+    std::string code = "// model statements (what they call is in ilike_statements.h)\n";
     // (C405: not when the path models took every statement, a model whose
     // only parameter is the path: their factors are built below)
     if (this->model_statements.empty() && this->path_models.empty())
@@ -17130,7 +15121,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         }
         catch (std::exception &e)
         {
-          gradient_body = "Rcpp::stop(" + quoted("The gradient through the deterministic node " + st.variable + " is not available.") + ");\n";
+          gradient_body = "ilike::stop_in_header(" + quoted("The gradient through the deterministic node " + st.variable + " is not available.") + ");\n";
         }
         if (kept_matrix) // (C3790) the adjoint waits until every term has added to it
         {
@@ -17253,7 +15244,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
       catch (std::exception &e)
       {
         this->whole_indices = false;
-        gradient_body = "Rcpp::stop(" + quoted("The gradient through the deterministic node " + st.variable + " is not available.") + ");\n";
+        gradient_body = "ilike::stop_in_header(" + quoted("The gradient through the deterministic node " + st.variable + " is not available.") + ");\n";
       }
       if (kept) // (C2740) the adjoint waits until every term has added to it
       {
@@ -17320,7 +15311,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         }
         catch (std::exception &e)
         {
-          dual_value = "  Rcpp::stop(" + quoted("Second derivatives through the deterministic node " + st.variable + " are not available.") + ");\n";
+          dual_value = "  ilike::stop_in_header(" + quoted("Second derivatives through the deterministic node " + st.variable + " are not available.") + ");\n";
         }
         try
         {
@@ -17328,7 +15319,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         }
         catch (std::exception &e)
         {
-          dual_gradient = "  Rcpp::stop(" + quoted("Second derivatives through the deterministic node " + st.variable + " are not available.") + ");\n";
+          dual_gradient = "  ilike::stop_in_header(" + quoted("Second derivatives through the deterministic node " + st.variable + " are not available.") + ");\n";
         }
         this->dual_mode = was_dual;
         this->dual_node_declarations += dual_value_signature + ";\n" + dual_gradient_signature + ";\n";
@@ -17606,7 +15597,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           simulate_body += this->outer_constants.count(s_name) ?
                            ("parameters[" + quoted(s_name) + "] = ilike_given[" + quoted(s_name) + "];\n") : // (C2650: or the constant's value)
                            "{\n  const arma::mat* ilike_path_value = ilike_given.find_vector(" + quoted(s_name) + ");\n"
-                           "  if (ilike_path_value == NULL)\n    Rcpp::stop(\"the prior reads " + s_name + ", which the algorithm's "
+                           "  if (ilike_path_value == NULL)\n    ilike::stop_in_header(\"the prior reads " + s_name + ", which the algorithm's "
                            "sequence = parameter(" + s_name + ", ...) sets; to draw from the prior without that sequence, give " +
                            s_name + ".\");\n"
                            "  parameters[" + quoted(s_name) + "] = *ilike_path_value;\n}\n";
@@ -19099,7 +17090,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         ClosedFormPiece piece;
         piece.setup = "ilike_label = " + (is_row(mean) ? this->scalar_code(mean["indices"][0], context) : std::string("1.0")) + ";\n"
                       "const arma::mat ilike_y = " + this->target_code(*st, context, false) + ";\n"
-                      "if (ilike_y.n_elem != " + ds + ") Rcpp::stop(\"integrate " + u + " with conjugate: a row of data with \" + std::to_string(ilike_y.n_elem) + "
+                      "if (ilike_y.n_elem != " + ds + ") ilike::stop_in_header(\"integrate " + u + " with conjugate: a row of data with \" + std::to_string(ilike_y.n_elem) + "
                       "\" element(s), for dimension " + ds + ".\");\n"
                       "ilike_s[0] = 1.0;\n"
                       "for (size_t ilike_j = 0; ilike_j < " + ds + "; ++ilike_j)\n{\n"
@@ -19123,14 +17114,14 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         ClosedFormPiece piece;
         piece.empty = "ilike_S[0] == 0.0";
         auto covariance_check = [&](const std::string &name, const std::string &what) {
-          return "if ((" + name + ".n_rows != " + ds + ") || (" + name + ".n_cols != " + ds + ")) Rcpp::stop(\"integrate " + u + " with conjugate: " + what +
+          return "if ((" + name + ".n_rows != " + ds + ") || (" + name + ".n_cols != " + ds + ")) ilike::stop_in_header(\"integrate " + u + " with conjugate: " + what +
                  " is not " + ds + " x " + ds + ".\");\n"
                  "{\n  arma::mat ilike_l;\n  if (!arma::approx_equal(" + name + ", " + name + ".t(), \"absdiff\", 1e-12*(1.0 + arma::abs(" + name + ").max())) || "
                  "!arma::chol(ilike_l, " + name + ")) throw ilike_model_outside(\"" + what + " that is not symmetric positive definite\");\n}\n";
         };
         const size_t W = 1 + D + Q + D + 2*D*D;
         piece.setup = "const arma::colvec ilike_m = arma::colvec(arma::vectorise(" + this->matrix_code(m, context) + "));\n"
-                      "if (ilike_m.n_elem != " + ds + ") Rcpp::stop(\"integrate " + u + " with conjugate: a prior mean of \" + std::to_string(ilike_m.n_elem) + "
+                      "if (ilike_m.n_elem != " + ds + ") ilike::stop_in_header(\"integrate " + u + " with conjugate: a prior mean of \" + std::to_string(ilike_m.n_elem) + "
                       "\" element(s), for dimension " + ds + ".\");\n"
                       "const arma::mat ilike_S0 = " + this->matrix_code(s0, context) + ";\n" + covariance_check("ilike_S0", "a prior covariance") +
                       "const arma::mat ilike_Sigma = " + this->matrix_code(sigma, data_context) + ";\n" + covariance_check("ilike_Sigma", "a covariance of the data") +
@@ -19196,7 +17187,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         else
           body += "const arma::mat ilike_y = " + this->target_code(*st, context, false) + ";\n"
                   "const double ilike_N = " + this->scalar_code(arguments[0], context) + ";\n"
-                  "if (ilike_y.n_elem != " + cs + ") Rcpp::stop(\"integrate " + u + " with conjugate: a row of counts with \" + std::to_string(ilike_y.n_elem) + "
+                  "if (ilike_y.n_elem != " + cs + ") ilike::stop_in_header(\"integrate " + u + " with conjugate: a row of counts with \" + std::to_string(ilike_y.n_elem) + "
                   "\" element(s), for " + cs + " categories.\");\n"
                   "double ilike_total = 0.0, ilike_c = std::lgamma(ilike_N + 1.0);\n"
                   "for (arma::uword ilike_j = 0; ilike_j < ilike_y.n_elem; ++ilike_j)\n{\n"
@@ -19223,7 +17214,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         ClosedFormPiece piece;
         piece.empty = "ilike_S[" + std::to_string(C + 1) + "] == 0.0";
         piece.setup = "const arma::colvec ilike_beta = arma::colvec(arma::vectorise(" + this->matrix_code(beta, context) + "));\n"
-                      "if (ilike_beta.n_elem != " + cs + ") Rcpp::stop(\"integrate " + u + " with conjugate: \" + std::to_string(ilike_beta.n_elem) + "
+                      "if (ilike_beta.n_elem != " + cs + ") ilike::stop_in_header(\"integrate " + u + " with conjugate: \" + std::to_string(ilike_beta.n_elem) + "
                       "\" concentration(s), for " + cs + " categories.\");\n"
                       "if (!(ilike_beta.min() > 0.0)) throw ilike_model_outside(\"a concentration that is not positive\");\n"
                       "double ilike_x[" + std::to_string(2*C + 2) + "];\n"
@@ -19799,7 +17790,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     group += "    }\n  }\n" + outside + "  return 0.0;\n}\n\n";
     // (a grouped plate's terms are its groups: the term function is not used)
     std::string term = "double ilike_model_term_" + suffix + "(const Parameters &parameters, const Data &data, const arma::mat &terms, size_t term)\n{\n"
-                       "  Rcpp::stop(\"internal error: the term function of a grouped plate was called.\");\n  return 0.0;\n}\n\n";
+                       "  ilike::stop_in_header(\"internal error: the term function of a grouped plate was called.\");\n  return 0.0;\n}\n\n";
     this->deferred_function_code += structure + item + group + term;
 
     RecipeValue factor = RecipeValue::list();
@@ -22111,7 +20102,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
     context.prior = true;
     const std::string name = "ilike_generated_drift_" + std::to_string(++this->generated_count), n = std::to_string(d);
     const std::string signature = "(const arma::colvec &ilike_x, const Parameters &parameters)\n{\n"
-      "  if (ilike_x.n_elem != " + n + ")\n    Rcpp::stop(\"sde: the drift has " + n + " expression(s), for a state of \" + std::to_string(ilike_x.n_elem) + \" element(s).\");\n"
+      "  if (ilike_x.n_elem != " + n + ")\n    ilike::stop_in_header(\"sde: the drift has " + n + " expression(s), for a state of \" + std::to_string(ilike_x.n_elem) + \" element(s).\");\n"
       "  const double *ilike_y = ilike_x.memptr();\n  (void)ilike_y;\n";
     Hoist value_hoist, jacobian_hoist;
     std::string value, jacobian;
@@ -24026,13 +22017,13 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         "template <class V> arma::colvec ilike_generated_column(const V &x) { return arma::conv_to<arma::colvec>::from(x); }\n"
         "template <class V> void ilike_generated_into(Data &output, const std::vector<std::string> &names, const V &x)\n{\n"
         "  if (names.size() != 1)\n"
-        "    Rcpp::stop(\"a generator of several data variables returns them by name (a std::map from each name to its values).\");\n"
+        "    ilike::stop_in_header(\"a generator of several data variables returns them by name (a std::map from each name to its values).\");\n"
         "  output[names[0]] = ilike_generated_column(x);\n}\n"
         "template <class V> void ilike_generated_into(Data &output, const std::vector<std::string> &names, const std::map<std::string, V> &x)\n{\n"
         "  for (const std::string &name : names)\n  {\n"
         "    auto found = x.find(name);\n"
         "    if (found == x.end())\n"
-        "      Rcpp::stop(\"the generator gave no values for the data variable \" + name + \".\");\n"
+        "      ilike::stop_in_header(\"the generator gave no values for the data variable \" + name + \".\");\n"
         "    output[name] = ilike_generated_column(found->second);\n  }\n}\n"
         "template <class T> std::vector<T> ilike_generated_flat(const std::vector<std::string> &names, const std::vector<T> &x) { return x; }\n"
         "template <class T> std::vector<T> ilike_generated_flat(const std::vector<std::string> &names, const std::map<std::string, std::vector<T>> &x)\n{\n"
@@ -24040,7 +22031,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
         "  for (const std::string &name : names)\n  {\n"
         "    auto found = x.find(name);\n"
         "    if (found == x.end())\n"
-        "      Rcpp::stop(\"the generator gave no values for the data variable \" + name + \".\");\n"
+        "      ilike::stop_in_header(\"the generator gave no values for the data variable \" + name + \".\");\n"
         "    flat.insert(flat.end(), found->second.begin(), found->second.end());\n  }\n"
         "  return flat;\n}\n\n";
     }
@@ -24060,7 +22051,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
              "  return reverse_gradient([&](const ParametersT<Var> &p) {\n"
              "    std::vector<Var> x = ilike_generated_flat(std::vector<std::string>" + names_code + ", ::" + h + "<Var>(p, u" + extra_arguments + "));\n"
              "    if (x.size() != adjoint.n_elem)\n"
-             "      Rcpp::stop(\"the generator's vector-Jacobian product: the simulation has \" + std::to_string(x.size()) + \" elements, the adjoint \" + std::to_string(adjoint.n_elem) + \".\");\n"
+             "      ilike::stop_in_header(\"the generator's vector-Jacobian product: the simulation has \" + std::to_string(x.size()) + \" elements, the adjoint \" + std::to_string(adjoint.n_elem) + \".\");\n"
              "    Var s(0.0);\n    for (size_t r = 0; r < x.size(); ++r)\n      s += x[r]*adjoint(r);\n    return s; }, variable, parameters);\n}\n\n";
     };
     const std::string vjp = "ilike_generator_vjp_" + k;
@@ -27436,7 +25427,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
                "    if (ilike_J.n_elem == 0) continue;\n"
                "    const arma::mat &ilike_G = *ilike_v->second.first;\n"
                "    if ((ilike_J.n_rows != ilike_G.n_elem) || (ilike_J.n_cols != ilike_x.n_elem))\n"
-               "      Rcpp::stop(\"rj(…): cpp::" + J + "(\" + ilike_v->first + \", \" + variable + \") is \" + std::to_string(ilike_J.n_rows) + \" x \" + "
+               "      ilike::stop_in_header(\"rj(…): cpp::" + J + "(\" + ilike_v->first + \", \" + variable + \") is \" + std::to_string(ilike_J.n_rows) + \" x \" + "
                "std::to_string(ilike_J.n_cols) + \", but \" + ilike_v->first + \" has \" + std::to_string(ilike_G.n_elem) + \" elements and \" + variable + \" has \" + "
                "std::to_string(ilike_x.n_elem) + \".\");\n"
                "    ilike_g += ilike_J.t() * arma::vectorise(ilike_G);\n  }\n"
@@ -33392,7 +31383,7 @@ inline arma::cx_cube ilike_model_sde_spectrum_cube(const arma::colvec &omega, co
           for (arma::uword k = 0; k < numbers.n_elem; ++k)
             list = list + (k ? ", " : "") + number_text(numbers(k));
           std::string function = "ilike_generated_weights_" + std::to_string(++this->generated_count);
-          this->generated_code += "NumericVector " + function + "()\n{\n  return NumericVector::create(" + list + ");\n}\n\n";
+          this->generated_code += "std::vector<double> " + function + "()\n{\n  return {" + list + "};\n}\n\n";
           method("mcmc_weights", this->placeholder(function, "mcmc_weights"));
         }
         else

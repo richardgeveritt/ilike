@@ -143,7 +143,7 @@ test_that("plates and automatic move indices give the same runs as whole factors
   # (model_prior), leaving out the likelihood of y
   f = model_file("lang_model_schools.ilike")
   lowered = ilike:::ilike_language_lower(paste(readLines(f), collapse = "\n"), f)
-  expect_match(lowered$generated_code, "NumericVector::create\\(1\\);")
+  expect_match(lowered$generated_code, "return \\{1\\};")
 })
 
 test_that("partial evaluations are right: elements, matrices and stochastic indices", {

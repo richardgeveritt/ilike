@@ -477,7 +477,7 @@ std::vector<size_t> get_enk_likelihood_indices(const RecipeValue &model,
         std::vector<double> indices;
 
         RecipeValue index_info_value = current_method["enk_likelihood_index"];
-        indices = numbers_from((index_info_value).function_pointer<NumericVectorPtr>());
+        indices = (index_info_value).function_pointer<NumericVectorPtr>()();
 
         enk_likelihood_indices.reserve(indices.size());
         for (size_t j = 0; j < indices.size(); ++j) {

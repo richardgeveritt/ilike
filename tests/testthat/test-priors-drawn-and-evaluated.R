@@ -198,3 +198,26 @@ test_that("Laplace() puts elements with different supports each on its own scale
     unlink(f)
   }
 })
+
+test_that("draws of beta and dirichlet with tiny parameters, and of large binomials and multinomials", {
+  f = p_file("model {", "  a ~ beta(0.001, 0.003)", "  d ~ dirichlet([0.001, 0.002, 0.001])", "  few ~ binom(30, 0.4)", "  many ~ binom(200, 0.03)", "  m ~ multinom(60, [0.2, 0, 0.5, 0.3])", "}")
+  name = basename(tempfile("draws_"))
+  on.exit(unlink(name, recursive = TRUE), add = TRUE)
+  n = 20000
+  suppressMessages(ilike::IS(f, number_of_importance_points = n, seed = 1, results_name = name))
+  x = ilike::load_smc_output(name)
+  of = function(v, k = 1) x$Value[(x$ParameterName == v) & (x$Dimension == k)]
+  # a share of two gamma draws that can both be too small for a double: it was NaN for a good part of them
+  expect_false(anyNA(x$Value))
+  expect_lt(abs(mean(of("a")) - 0.25), 5*sqrt(0.25*0.75/n))
+  for (k in 1:3) expect_lt(abs(mean(of("d", k)) - c(0.25, 0.5, 0.25)[k]), 5*0.5/sqrt(n))
+  expect_equal(of("d", 1) + of("d", 2) + of("d", 3), rep(1, n))
+  # the mean and the variance, where the draw is a sum of coins (30) and where it is not
+  moments = function(y, size, p) { expect_lt(abs(mean(y) - size*p), 5*sqrt(size*p*(1 - p)/n)); expect_lt(abs(var(y)/(size*p*(1 - p)) - 1), 0.06) }
+  moments(of("few"), 30, 0.4)
+  moments(of("many"), 200, 0.03)
+  for (k in c(1, 3, 4)) moments(of("m", k), 60, c(0.2, 0, 0.5, 0.3)[k])
+  expect_true(all(of("m", 2) == 0))
+  expect_identical(of("m", 1) + of("m", 3) + of("m", 4), rep(60, n))
+  expect_lt(abs(cov(of("m", 1), of("m", 3)) + 60*0.2*0.5), 0.35)
+})

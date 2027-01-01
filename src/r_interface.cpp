@@ -4,6 +4,7 @@
 // is done here, so that another language needs only this file written again.
 
 #include <RcppArmadillo.h>
+#include "model_library.h"
 #include "builtin_registry.h"
 #include "core_functions.h"
 #include "entry_points.h"
@@ -243,6 +244,53 @@ SEXP options_set_by_section(const std::string &entry, const std::vector<std::str
   return or_refusal([&]() -> SEXP {
     return Rcpp::wrap(ilike::options_set_by_section(entry, settings, given, ignore_unknown));
   });
+}
+
+// ---- a compiled model (model_library.h)
+
+// entry: the address of a model's ilike_model_register, from the library that R loaded (and keeps).
+// The functions by name, as the pointers that a recipe holds, and the model itself, for its setters.
+// [[Rcpp::export]]
+Rcpp::List model_from_library(SEXP entry)
+{
+  std::unique_ptr<ilike::ModelLibrary> library = ilike::register_model(*Rcpp::XPtr<ilike::ModelRegister>(entry));
+  Rcpp::List functions(library->functions.size());
+  Rcpp::CharacterVector names(library->functions.size());
+  for (size_t i = 0; i < library->functions.size(); ++i)
+  {
+    // (a recipe's pointer points to a place where the function's address is kept)
+    functions[i] = Rcpp::XPtr<ilike::ModelFunction>(new ilike::ModelFunction(library->functions[i].second), true);
+    names[i] = library->functions[i].first;
+  }
+  functions.attr("names") = names;
+  return Rcpp::List::create(Rcpp::Named("functions") = functions, Rcpp::Named("library") = Rcpp::XPtr<ilike::ModelLibrary>(library.release(), true));
+}
+
+// [[Rcpp::export]]
+void model_set_constants(SEXP library, const Rcpp::List &constants)
+{
+  Rcpp::XPtr<ilike::ModelLibrary>(library)->setters.constants(ilike::list_to_parameters(constants));
+}
+
+// [[Rcpp::export]]
+void model_set_file(SEXP library, const std::string &file)
+{
+  Rcpp::XPtr<ilike::ModelLibrary>(library)->setters.file(file);
+}
+
+// [[Rcpp::export]]
+void model_set_ode_solver(SEXP library, int method, double tolerance, double absolute_tolerance, double max_steps, int steps)
+{
+  Rcpp::XPtr<ilike::ModelLibrary>(library)->setters.ode_solver(method, tolerance, absolute_tolerance, max_steps, steps);
+}
+
+// how often its differential equations were solved, too many steps were needed, and the solution was not finite
+// [[Rcpp::export]]
+Rcpp::NumericVector model_ode_counts(SEXP library, bool reset)
+{
+  Rcpp::NumericVector counts(3);
+  Rcpp::XPtr<ilike::ModelLibrary>(library)->setters.ode_counts(&counts[0], reset);
+  return counts;
 }
 
 // ---- one operation to prepare a run and one to run it (runs.h)
@@ -770,7 +818,7 @@ arma::mat do_simulate_unnormalised(const Rcpp::List &model_R,
 Rcpp::NumericVector do_recipe_factor_index(const Rcpp::List &holder)
 {
   const RecipeValue value = value_from_R(holder);
-  return value["index"].function_pointer<ilike::NumericVectorPtr>()();
+  return Rcpp::wrap(value["index"].function_pointer<ilike::NumericVectorPtr>()());
 }
 
 // ---- Laplace and INLA (algorithm_interface.cpp)

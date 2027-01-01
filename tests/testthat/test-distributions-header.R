@@ -5,8 +5,8 @@
 test_that("dmvlnorm, dlnorm outside the support, and the matrix form of rtnorm", {
   f = tempfile(fileext = ".cpp")
   on.exit(unlink(f), add = TRUE)
-  writeLines(c("// [[Rcpp::depends(RcppArmadillo)]]", "// [[Rcpp::depends(ilike)]]", "// [[Rcpp::depends(BH)]]", "// [[Rcpp::depends(dqrng)]]",
-               "// [[Rcpp::depends(sitmo)]]", "#include <RcppArmadillo.h>", "#include <ilike.h>", "using namespace ilike;",
+  writeLines(c("// [[Rcpp::depends(RcppArmadillo)]]", "// [[Rcpp::depends(ilike)]]", "// [[Rcpp::depends(BH)]]",
+               "#include <RcppArmadillo.h>", "#include <ilike.h>", "using namespace ilike;",
                "// [[Rcpp::export]]", "double header_dmvlnorm(arma::colvec x, arma::colvec mu, arma::mat S) { return dmvlnorm(x, mu, S); }",
                "// [[Rcpp::export]]", "double header_dmvlnorm_precomp(arma::colvec x, arma::colvec mu, arma::mat S)",
                "{ return dmvlnorm_using_precomp(x, mu, arma::inv_sympd(S), arma::log_det_sympd(S)); }",

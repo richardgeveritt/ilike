@@ -180,23 +180,8 @@ typedef Rcpp::List (*GetDataFromSimulationPtr)(const Rcpp::List &simulation);
 
 typedef Data (*DataPtr)();
 
-// a model's function that returns numbers (a factor index, the weights of a
-// sweep). The C++ made for a model in R returns R's vector
-#ifdef ILIKE_WITHOUT_R
+// a model's function that returns numbers (a factor index, the weights of a sweep)
 typedef std::vector<double> (*NumericVectorPtr)();
-#else
-typedef Rcpp::NumericVector (*NumericVectorPtr)();
-#endif
-
-// The numbers it returns, whichever its type: the engine calls it only so.
-inline std::vector<double> numbers_from(NumericVectorPtr f)
-{
-#ifdef ILIKE_WITHOUT_R
-  return f();
-#else
-  return Rcpp::as<std::vector<double>>(f());
-#endif
-}
 
 typedef std::string (*StringPtr)();
 
@@ -515,7 +500,7 @@ inline Rcpp::NumericVector load_numeric_vector(const SEXP &numeric_vector_SEXP)
 {
   Rcpp::XPtr<NumericVectorPtr> numeric_vector_XPtr(numeric_vector_SEXP);
   //return Parameters();
-  return (*numeric_vector_XPtr)();
+  return Rcpp::wrap((*numeric_vector_XPtr)());
 }
 
 inline Data load_data(const SEXP &data_SEXP)

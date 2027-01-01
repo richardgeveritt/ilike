@@ -16,6 +16,7 @@
 #include "distributions.h"
 #include "entry_points.h"
 #include "ilike_hdf5_utils.h"
+#include "model_library.h"
 #include "runs.h"
 
 #include <cmath>
@@ -82,6 +83,23 @@ static const DataPtr data_place = model_data;
 static const EvaluateLogDistributionPtr log_prior_place = log_prior;
 static const SimulateDistributionPtr simulate_prior_place = simulate_prior;
 static const EvaluateLogLikelihoodPtr log_likelihood_place = log_likelihood;
+
+// the same functions as a compiled model hands them over, and a model built with other settings
+static void example_model(ModelStamp *stamp, ModelTable *table)
+{
+  *stamp = model_stamp();
+  if (table == NULL)
+    return;
+  model_host() = table->host;
+  table->add(table->into, "log_likelihood_evaluate_log_likelihood", reinterpret_cast<ModelFunction>(&log_likelihood));
+  table->add(table->into, "log_prior_evaluate_log_prior", reinterpret_cast<ModelFunction>(&log_prior));
+  table->setters.constants = [](const Parameters &values) { Parameters::run_constants() = values; };
+}
+static void model_of_other_settings(ModelStamp *stamp, ModelTable *table)
+{
+  example_model(stamp, table);
+  stamp->index_size *= 2;
+}
 
 static RecipeValue function_at(const std::string &name, const void *place)
 {
@@ -266,6 +284,27 @@ int main(int argc, char **argv)
     check((likely_entry_point("\n  importance_points = 100\n", text) == "IS") && (likely_entry_point(" move m = metropolis(norm_rw(mu, 1)) ", text) == "MCMC") &&
               (likely_entry_point("sequence = annealing(p, [0, 1, 50])", text) == "maximise"),
           "the entry point that most likely runs a section is found from its text");
+
+    // a compiled model hands over its functions, unless it was built with other settings
+    {
+      const std::unique_ptr<ModelLibrary> library = register_model(example_model);
+      Parameters at;
+      at["mu"] = arma::mat(1, 1, arma::fill::value(0.5));
+      check((library->functions.size() == 2) && (library->functions[1].first == "log_prior_evaluate_log_prior") &&
+                (reinterpret_cast<EvaluateLogDistributionPtr>(library->functions[1].second)(at) == log_prior(at)) && (library->setters.file == NULL),
+            "a model hands over its functions by name");
+      message.clear();
+      try
+      {
+        register_model(model_of_other_settings);
+      }
+      catch (const Error &error)
+      {
+        message = error.what();
+      }
+      check(message.find("The compiled model does not fit this ilike: it differs in the size of Armadillo's whole numbers (8, and ilike's is 4)") == 0,
+            "a model built with other settings is refused: " + message);
+    }
 
     // a parsed model file made ready for a run of its section: the section's lines
     // among the recipe's, its settings apart, and the constants with the values given

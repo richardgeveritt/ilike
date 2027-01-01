@@ -97,6 +97,66 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// model_from_library
+Rcpp::List model_from_library(SEXP entry);
+RcppExport SEXP _ilike_model_from_library(SEXP entrySEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type entry(entrySEXP);
+    rcpp_result_gen = Rcpp::wrap(model_from_library(entry));
+    return rcpp_result_gen;
+END_RCPP
+}
+// model_set_constants
+void model_set_constants(SEXP library, const Rcpp::List& constants);
+RcppExport SEXP _ilike_model_set_constants(SEXP librarySEXP, SEXP constantsSEXP) {
+BEGIN_RCPP
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type library(librarySEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type constants(constantsSEXP);
+    model_set_constants(library, constants);
+    return R_NilValue;
+END_RCPP
+}
+// model_set_file
+void model_set_file(SEXP library, const std::string& file);
+RcppExport SEXP _ilike_model_set_file(SEXP librarySEXP, SEXP fileSEXP) {
+BEGIN_RCPP
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type library(librarySEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type file(fileSEXP);
+    model_set_file(library, file);
+    return R_NilValue;
+END_RCPP
+}
+// model_set_ode_solver
+void model_set_ode_solver(SEXP library, int method, double tolerance, double absolute_tolerance, double max_steps, int steps);
+RcppExport SEXP _ilike_model_set_ode_solver(SEXP librarySEXP, SEXP methodSEXP, SEXP toleranceSEXP, SEXP absolute_toleranceSEXP, SEXP max_stepsSEXP, SEXP stepsSEXP) {
+BEGIN_RCPP
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type library(librarySEXP);
+    Rcpp::traits::input_parameter< int >::type method(methodSEXP);
+    Rcpp::traits::input_parameter< double >::type tolerance(toleranceSEXP);
+    Rcpp::traits::input_parameter< double >::type absolute_tolerance(absolute_toleranceSEXP);
+    Rcpp::traits::input_parameter< double >::type max_steps(max_stepsSEXP);
+    Rcpp::traits::input_parameter< int >::type steps(stepsSEXP);
+    model_set_ode_solver(library, method, tolerance, absolute_tolerance, max_steps, steps);
+    return R_NilValue;
+END_RCPP
+}
+// model_ode_counts
+Rcpp::NumericVector model_ode_counts(SEXP library, bool reset);
+RcppExport SEXP _ilike_model_ode_counts(SEXP librarySEXP, SEXP resetSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type library(librarySEXP);
+    Rcpp::traits::input_parameter< bool >::type reset(resetSEXP);
+    rcpp_result_gen = Rcpp::wrap(model_ode_counts(library, reset));
+    return rcpp_result_gen;
+END_RCPP
+}
 // prepare_run_in_core
 SEXP prepare_run_in_core(const std::string& entry, const Rcpp::List& recipe, SEXP section, SEXP constants, const Rcpp::List& options, const Rcpp::List& defaults, const Rcpp::List& calls, SEXP values, int number_of_threads, bool can_compile_again, bool describe, bool settings_checked);
 RcppExport SEXP _ilike_prepare_run_in_core(SEXP entrySEXP, SEXP recipeSEXP, SEXP sectionSEXP, SEXP constantsSEXP, SEXP optionsSEXP, SEXP defaultsSEXP, SEXP callsSEXP, SEXP valuesSEXP, SEXP number_of_threadsSEXP, SEXP can_compile_againSEXP, SEXP describeSEXP, SEXP settings_checkedSEXP) {
@@ -855,6 +915,11 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_likely_entry_point", (DL_FUNC) &_ilike_likely_entry_point, 2},
     {"_ilike_setting_aliases", (DL_FUNC) &_ilike_setting_aliases, 1},
     {"_ilike_options_set_by_section", (DL_FUNC) &_ilike_options_set_by_section, 4},
+    {"_ilike_model_from_library", (DL_FUNC) &_ilike_model_from_library, 1},
+    {"_ilike_model_set_constants", (DL_FUNC) &_ilike_model_set_constants, 2},
+    {"_ilike_model_set_file", (DL_FUNC) &_ilike_model_set_file, 2},
+    {"_ilike_model_set_ode_solver", (DL_FUNC) &_ilike_model_set_ode_solver, 6},
+    {"_ilike_model_ode_counts", (DL_FUNC) &_ilike_model_ode_counts, 2},
     {"_ilike_prepare_run_in_core", (DL_FUNC) &_ilike_prepare_run_in_core, 12},
     {"_ilike_run_prepared", (DL_FUNC) &_ilike_run_prepared, 3},
     {"_ilike_release_prepared", (DL_FUNC) &_ilike_release_prepared, 1},

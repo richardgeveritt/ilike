@@ -3503,6 +3503,15 @@ function_name_for_cpp <- function(block_code)
   return(split_at_space[length(split_at_space)])
 }
 
+# the lines of the C++ function that returns an R pointer to a function (numbers
+# are handed over as std::vector<double>, whichever vector the function returns)
+getter_lines <- function(return_type, arguments, name)
+{
+  if (return_type == "NumericVector")
+    return(c("  typedef std::vector<double> (*funcPtr)();", paste0("  return XPtr<funcPtr>(new funcPtr([]() { return ilike::as_numbers(", name, "()); }));")))
+  c(paste("  typedef", return_type, "(*funcPtr)(", arguments, ");"), paste("  return XPtr<funcPtr>(new funcPtr(&", name, "));"))
+}
+
 extract_block <- function(blocks,block_type,block_name,factor_number,line_counter,block_code,block_function,is_custom,constants,R_functions,external_packages,julia_bin_dir,julia_required_libraries,fileConn,verify_cpp_function_types,nesting_level,keep_temporary_recipe_code,print_block_ends,source_directories=character(0))
 {
   # record-only mode, for convert_ilike_file(): note the block as the parser
@@ -3571,15 +3580,14 @@ extract_block <- function(blocks,block_type,block_name,factor_number,line_counte
                    '\n',
                    "// [[Rcpp::export]]",
                    paste("SEXP ",xptr_name,"() {",sep=""),
-                   paste("  typedef", return_type, "(*funcPtr)(", args_for_typedef, ");"),
-                   paste("  return XPtr<funcPtr>(new funcPtr(&", actual_cpp_function_name, "));"),
+                   getter_lines(return_type, args_for_typedef, actual_cpp_function_name),
                    "}",
                    '\n'),
                  fileConn)
 
       if (verify_cpp_function_types)
       {
-        my_list = list(xptr_name,0,RcppXPtrUtils::cppXPtr(block_code,plugins=c("cpp11"),depends = paste(c("ilike","RcppArmadillo","BH","dqrng","sitmo"),external_packages) ))
+        my_list = list(xptr_name,0,RcppXPtrUtils::cppXPtr(block_code,plugins=c("cpp11"),depends = paste(c("ilike","RcppArmadillo","BH"),external_packages) ))
         names(my_list) = c(xptr_name,block_name,paste("verify_",xptr_name,sep=""))
       }
       else
@@ -5657,8 +5665,7 @@ extract_block <- function(blocks,block_type,block_name,factor_number,line_counte
             '\n',
             "// [[Rcpp::export]]",
             paste("SEXP ",xptr_name,"() {",sep=""),
-            paste("  typedef", return_type, "(*funcPtr)(", args_for_typedef, ");"),
-            paste("  return XPtr<funcPtr>(new funcPtr(&", cpp_function_name, "));"),
+            getter_lines(return_type, args_for_typedef, cpp_function_name),
             "}",
             '\n'),
             fileConn)
@@ -6554,7 +6561,12 @@ source_generated_cpp <- function(model_for_compilation_name, filenames)
       return("")
     }
 
-    depends_pkgs = c("ilike", "Rcpp", "RcppArmadillo", "BH", "dqrng", "sitmo")
+    # (and those that a user's own C++ names, in // [[Rcpp::depends(name)]])
+    src_lines = readLines(model_for_compilation_name)
+    named = regmatches(src_lines, regexec("^\\s*// *\\[\\[Rcpp::depends\\(([^)]*)\\)\\]\\]", src_lines))
+    named = trimws(unlist(strsplit(vapply(named, function(m) if (length(m) == 2) m[2] else "", ""), ",", fixed = TRUE)))
+    own_pkgs = c("ilike", "Rcpp", "RcppArmadillo", "BH")
+    depends_pkgs = union(own_pkgs, named[nzchar(named)])
     include_flags = character(0)
     lib_flags = character(0)
     for (pkg in depends_pkgs)
@@ -6562,6 +6574,8 @@ source_generated_cpp <- function(model_for_compilation_name, filenames)
       inc = find_pkg_include(pkg)
       if (nchar(inc) > 0)
         include_flags = c(include_flags, paste0("-I", inc))
+      else if (!(pkg %in% own_pkgs))
+        stop("The model's C++ needs the package ", pkg, " (// [[Rcpp::depends(", pkg, ")]]), which is not installed.", call. = FALSE)
       if (pkg == "ilike")
       {
         # (ilike symbols are made globally visible at package load time in zzz.R
@@ -6601,9 +6615,8 @@ source_generated_cpp <- function(model_for_compilation_name, filenames)
       }
     }
 
-    src_lines = readLines(model_for_compilation_name)
     # Strip Rcpp::depends annotations for LinkingTo-only packages (RcppArmadillo,
-    # BH, dqrng, sitmo) that are not on .libPaths() during R CMD check tests.
+    # BH, ...) that are not on .libPaths() during R CMD check tests.
     # KEEP ilike itself so sourceCpp links against the main package DLL — this
     # is required on Linux/Windows where symbols are not resolved via flat namespace.
     src_lines = src_lines[!grepl("^// *\\[\\[Rcpp::depends\\((?!ilike)", src_lines, perl = TRUE)]
@@ -7026,8 +7039,6 @@ compile <- function(filenames,
             writeLines(c('// [[Rcpp::depends(RcppArmadillo)]]',
               '// [[Rcpp::depends(ilike)]]',
               '// [[Rcpp::depends(BH)]]',
-              '// [[Rcpp::depends(dqrng)]]',
-              '// [[Rcpp::depends(sitmo)]]',
               '#include <RcppArmadillo.h>',
               '\n',
               'using namespace Rcpp;',

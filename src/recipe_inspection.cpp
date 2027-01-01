@@ -11,7 +11,7 @@
 // weights of a sweep).
 std::vector<double> ilike::recipe_function_numbers(const RecipeValue &compiled)
 {
-  return numbers_from(compiled.function_pointer<NumericVectorPtr>());
+  return compiled.function_pointer<NumericVectorPtr>()();
 }
 
 // The values of an SMC sequence (one only), its first included, with those

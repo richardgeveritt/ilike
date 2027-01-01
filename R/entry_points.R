@@ -185,7 +185,7 @@ set_model_state <- function(prepared)
 {
   set_run_constants(prepared$constant_setters, prepared$read_constants)
   for (s in prepared$ode_solvers)
-    do.call(.ilike_env$ode_setters[[s[[1]]]], s[-1])
+    do.call(model_set_ode_solver, c(list(.ilike_env$ode_models[[s[[1]]]]), s[-1]))
 }
 
 # The same once more, after another run was made between the preparation of this one and its start

@@ -115,16 +115,16 @@ internal_roles <- list(
   abc_summary = c("void", "const Parameters &parameters, const Data &data, double *values"),
   abc_from_summary = c("double", "const double *values, const Parameters &parameters, const Data &data"))
 
-# The getter's name for a function used in a role
-placeholder_getter <- function(function_name, role)
+# The name under which a model hands over a function used in a role
+placeholder_name <- function(function_name, role)
 {
-  paste(function_name, role, "getXPtr", sep = "_")
+  paste(function_name, role, sep = "_")
 }
 
-# Replace the placeholders of a list by the compiled functions (pointers from
-# the getters); where the role's signature has several forms, set the
-# parent's "type" to the form, as the old format does.
-replace_placeholders <- function(x, types, foreign_getters = list())
+# Replace the placeholders of a list by the compiled functions (functions: those of
+# model_from_library(), by name); where the role's signature has several forms, set
+# the parent's "type" to the form, as the old format does.
+replace_placeholders <- function(x, functions, types, foreign_getters = list())
 {
   if (!is.list(x))
     return(x)
@@ -135,10 +135,10 @@ replace_placeholders <- function(x, types, foreign_getters = list())
       item = x[[k]]
       if (is_function_placeholder(item))
       {
-        getter = placeholder_getter(item$ilike_function, item$role)
-        # (its name in the file, for write_algorithm(); a getter makes a new pointer each time)
-        x[[k]] = structure(get(getter)(), ilike_function = item$ilike_function)
-        type = types[[getter]]
+        name = placeholder_name(item$ilike_function, item$role)
+        # (its name in the file, for write_algorithm(): kept by the pointer, of which there is one for each role)
+        x[[k]] = structure(functions[[name]], ilike_function = item$ilike_function)
+        type = types[[name]]
         if (!is.null(type) && type != 0)
           x[["type"]] = type
       }
@@ -150,7 +150,7 @@ replace_placeholders <- function(x, types, foreign_getters = list())
           x[["type"]] = wrapper$type
       }
       else if (is.list(item))
-        x[[k]] = replace_placeholders(item, types, foreign_getters)
+        x[[k]] = replace_placeholders(item, functions, types, foreign_getters)
     }
   }
   x
@@ -246,18 +246,35 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
                       paste("static const arma::mat ilike_constant_", name, " = ilike_constant_", name, "_make();", sep = ""), "")
   }
 
-  # the getters of the functions used, with their signatures checked against
-  # their roles (the same rules as the old format's blocks)
-  placeholders = collect_placeholders(list(lowered$recipe, lowered$algorithms))
-  getters = character(0)
+  # (ilike.h included dqrng until 0.0.284.43)
+  if (grepl("\\bdqrng::", lowered$user_code) && !grepl("#include *<(dqrng|xoshiro)", lowered$user_code))
+    stop("The model's C++ uses dqrng, which ilike no longer includes. Add these two lines at the start of its cpp section: ",
+         "// [[Rcpp::depends(dqrng)]] and #include <dqrng_generator.h>. (ilike's own generator, rng, is the same one: it needs neither.)", call. = FALSE)
+
+  # the functions used, each with its type in its role, as the model hands them over (ilike_model_interface.h);
+  # the signatures of the user's checked against their roles (the same rules as the old format's blocks)
+  handed = character(0)
+  adapters = character(0)
   types = list()
-  done = character(0)
-  for (p in placeholders)
+  # (a user's function may have any name: each is named from the global scope, and nothing here has a name that it could)
+  hand_over = function(name, f, result, arguments)
   {
-    getter = placeholder_getter(p$ilike_function, p$role)
-    if (getter %in% done)
+    # (numbers are handed over as std::vector<double>, whichever vector the author returns)
+    if (result == "NumericVector")
+    {
+      adapter = paste0("ilike_numbers_of_", f)
+      if (!any(startsWith(adapters, paste0("static std::vector<double> ", adapter, "("))))
+        adapters <<- c(adapters, paste0("static std::vector<double> ", adapter, "() { return ilike::as_numbers(::", f, "()); }"))
+      f = adapter
+      result = "std::vector<double>"
+    }
+    handed <<- c(handed, paste0("  { ", result, " (*ilike_function)(", arguments, ") = &::", f, "; ilike_table->add(ilike_table->into, \"", name, "\", reinterpret_cast<ilike::ModelFunction>(ilike_function)); }"))
+  }
+  for (p in collect_placeholders(list(lowered$recipe, lowered$algorithms)))
+  {
+    name = placeholder_name(p$ilike_function, p$role)
+    if (!is.null(types[[name]]))
       next
-    done = c(done, getter)
     signature = ilike_find_cpp_function_signature(code_for_signatures, p$ilike_function)
     if (signature == "")
       stop(paste("The C++ function ", p$ilike_function, " is not defined.", sep = ""))
@@ -265,14 +282,8 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
     internal = internal_roles[[p$role]]
     if (!is.null(internal))
     {
-      types[[getter]] = 0
-      getters = c(getters,
-                  "// [[Rcpp::export]]",
-                  paste("SEXP ", getter, "() {", sep = ""),
-                  paste("  typedef", internal[1], "(*funcPtr)(", internal[2], ");"),
-                  paste("  return XPtr<funcPtr>(new funcPtr(&", p$ilike_function, "));"),
-                  "}",
-                  "")
+      types[[name]] = 0
+      hand_over(name, p$ilike_function, internal[1], internal[2])
       next
     }
     # (the old format's checks; their messages are given for the function)
@@ -286,14 +297,8 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
       message = sub("^function [A-Za-z_0-9]* has", "it has", message)
       stop(paste("cpp::", p$ilike_function, " (used as ", p$role, "): ", message, sep = ""), call. = FALSE)
     })
-    types[[getter]] = rt[[4]]
-    getters = c(getters,
-                "// [[Rcpp::export]]",
-                paste("SEXP ", getter, "() {", sep = ""),
-                paste("  typedef", rt[[1]], "(*funcPtr)(", rt[[2]], ");"),
-                paste("  return XPtr<funcPtr>(new funcPtr(&", p$ilike_function, "));"),
-                "}",
-                "")
+    types[[name]] = rt[[4]]
+    hand_over(name, p$ilike_function, rt[[1]], rt[[2]])
   }
 
   # (C2520) the constants the user's C++ reads, as parameters["name"] (any
@@ -305,74 +310,72 @@ compile_ilike_language <- function(filenames, texts, keep_temporary_recipe_code 
   cpp_constants = union(quoted_names(lowered$user_code), lowered$outer_constants)
   constants_setter = NULL
   ode_setter = NULL
-  if (length(getters) > 0 || length(foreign$code) > 0)
+  functions = list()
+  if (length(handed) > 0 || length(foreign$code) > 0)
   {
-    sets_file = grepl("ilike_model_file()", lowered$generated_code, fixed = TRUE)
-    solves_odes = grepl("ilike::ode_solve", lowered$generated_code, fixed = TRUE)
     model_for_compilation_name = tempfile(pattern = "ilike_language_", fileext = ".cpp")
     if (!keep_temporary_recipe_code)
       on.exit(unlink(model_for_compilation_name), add = TRUE)
     else
       message("Generated C++ code: ", model_for_compilation_name)
-    writeLines(c('// [[Rcpp::depends(RcppArmadillo)]]',
-                 '// [[Rcpp::depends(ilike)]]',
-                 '// [[Rcpp::depends(BH)]]',
-                 '// [[Rcpp::depends(dqrng)]]',
-                 '// [[Rcpp::depends(sitmo)]]',
-                 '#include <RcppArmadillo.h>',
-                 '',
-                 'using namespace Rcpp;',
-                 '#include <ilike.h>',
-                 # (log densities written as templates on the number type,
-                 # for gradient = autodiff: dev/plan.md 3.10 stage 2)
-                 # (and for the second derivatives of model statements, C503)
-                 if (grepl("ParametersT", lowered$user_code, fixed = TRUE) || grepl("ilike_model_seed", lowered$generated_code, fixed = TRUE))
-                   '#include <ilike_autodiff.h>' else character(0),
-                 # (the closed forms' families, C390 and step 2a)
-                 if (grepl("ilike::conjugate_", lowered$generated_code, fixed = TRUE)) '#include <ilike_conjugate.h>' else character(0),
-                 # (the differential equations' solver)
-                 if (grepl("ilike::ode_solve", lowered$generated_code, fixed = TRUE)) '#include <ilike_ode.h>' else character(0),
-                 'using namespace ilike;',
-                 '',
+    setters = c(if (length(cpp_constants) > 0) "  ilike_table->setters.constants = [](const Parameters &values) { Parameters::run_constants() = values; };",
+                if (lowered$names_its_file) "  ilike_table->setters.file = [](const std::string &name) { ilike_model_file() = name; };",
+                if (lowered$solves_odes) c("  ilike_table->setters.ode_solver = [](int method, double tolerance, double absolute_tolerance, double max_steps, int steps)", "  {",
+                                           "    ilike::OdeSolver &solver = ilike_model_ode_solver();", "    solver.method = (method == 1) ? ilike::OdeSolver::rk45 : ((method == 2) ? ilike::OdeSolver::rk4 : ilike::OdeSolver::implicit);",
+                                           "    solver.tolerance = tolerance;", "    solver.absolute_tolerance = absolute_tolerance;", "    solver.max_steps = max_steps;", "    solver.steps = steps;", "    ilike_model_ode_generation() += 1.0;", "  };",
+                                           "  ilike_table->setters.ode_counts = [](double *counts, bool reset)", "  {", "    ilike::OdeCounts &c = ilike_model_ode_counts();",
+                                           "    counts[0] = (double)c.solved;", "    counts[1] = (double)c.too_many_steps;", "    counts[2] = (double)c.not_finite;", "    if (reset) c.solved = c.too_many_steps = c.not_finite = 0;", "  };"))
+    writeLines(c("// [[Rcpp::depends(ilike)]]",
+                 "#include <ilike.h>",
+                 sprintf("#include <%s>", lowered$headers),
+                 "using namespace ilike;",
+                 "",
                  lowered$user_code,
-                 '',
+                 "",
                  constant_code,
                  lowered$generated_code,
-                 if (sets_file) c('', '// [[Rcpp::export]]', 'void ilike_model_set_file(std::string file) { ilike_model_file() = file; }') else character(0),
-                 if (solves_odes) c('', '// [[Rcpp::export]]', 'void ilike_model_set_ode_solver(int method, double tolerance, double absolute_tolerance, double max_steps, int steps)',
-                                    '{', '  ilike::OdeSolver &solver = ilike_model_ode_solver();', '  solver.method = (method == 1) ? ilike::OdeSolver::rk45 : ((method == 2) ? ilike::OdeSolver::rk4 : ilike::OdeSolver::implicit);',
-                                    '  solver.tolerance = tolerance;', '  solver.absolute_tolerance = absolute_tolerance;', '  solver.max_steps = max_steps;', '  solver.steps = steps;', '  ilike_model_ode_generation() += 1.0;', '}',
-                                    '', '// [[Rcpp::export]]', 'std::vector<double> ilike_model_ode_count(bool reset)', '{', '  ilike::OdeCounts &c = ilike_model_ode_counts();',
-                                    '  std::vector<double> counts = {(double)c.solved, (double)c.too_many_steps, (double)c.not_finite};', '  if (reset) c.solved = c.too_many_steps = c.not_finite = 0;', '  return counts;', '}') else character(0),
-                 if (length(cpp_constants) > 0) c('', '// [[Rcpp::export]]', 'void ilike_model_set_constants(Rcpp::List constants) { Parameters::run_constants() = list_to_parameters(constants); }') else character(0),
-                 '',
-                 getters,
-                 '',
+                 "",
+                 adapters,
+                 "// (what ilike looks up when it has loaded the model)",
+                 'extern "C" void ilike_model_register(ilike::ModelStamp *ilike_stamp, ilike::ModelTable *ilike_table)',
+                 "{",
+                 "  *ilike_stamp = ilike::model_stamp();",
+                 "  if (ilike_table == NULL) return;",
+                 "  ilike::model_host() = ilike_table->host;",
+                 handed,
+                 setters,
+                 "}",
+                 "",
+                 "#ifndef ILIKE_WITHOUT_R // (the address of it)",
+                 "// [[Rcpp::export]]",
+                 "SEXP ilike_model_entry() { return Rcpp::XPtr<ilike::ModelRegister>(new ilike::ModelRegister(&ilike_model_register), true); }",
+                 "#endif",
+                 "",
                  foreign$code),
                model_for_compilation_name)
     source_generated_cpp(model_for_compilation_name, filenames)
+    model = model_from_library(get("ilike_model_entry", envir = globalenv())())
+    functions = model$functions
     # the file named in the generated code's messages (C208: kept out of the
     # code, so that the compile cache does not depend on the path)
-    if (sets_file)
-      get("ilike_model_set_file", envir = globalenv())(lowered$element_file)
-    if (solves_odes) # (kept by a key, as the constants' below)
+    if (lowered$names_its_file)
+      model_set_file(model$library, lowered$element_file)
+    # (the models that are told something before a run, by a key)
+    if (lowered$solves_odes)
     {
-      ode_setter = paste0("model_", length(.ilike_env$ode_setters) + 1)
-      .ilike_env$ode_setters[[ode_setter]] = get("ilike_model_set_ode_solver", envir = globalenv())
-      .ilike_env$ode_counters[[ode_setter]] = get("ilike_model_ode_count", envir = globalenv())
+      ode_setter = paste0("model_", length(.ilike_env$ode_models) + 1)
+      .ilike_env$ode_models[[ode_setter]] = model$library
     }
-    # (C2520) kept by a key, since the next model's has the same name
     if (length(cpp_constants) > 0)
     {
-      constants_setter = paste0("model_", length(.ilike_env$constant_setters) + 1)
-      .ilike_env$constant_setters = c(.ilike_env$constant_setters,
-                                      stats::setNames(list(get("ilike_model_set_constants", envir = globalenv())), constants_setter))
+      constants_setter = paste0("model_", length(.ilike_env$models_with_constants) + 1)
+      .ilike_env$models_with_constants[[constants_setter]] = model$library
     }
   }
 
   recipe = with_importing_variables(lowered$variables, setdiff(quoted_names(lowered$user_code), lowered$declared_constants),
-                                    resolve_modules(replace_placeholders(lowered$recipe, types, foreign$getters), import_given))
-  recipe$algorithms = replace_placeholders(lowered$algorithms, types, foreign$getters)
+                                    resolve_modules(replace_placeholders(lowered$recipe, functions, types, foreign$getters), import_given))
+  recipe$algorithms = replace_placeholders(lowered$algorithms, functions, types, foreign$getters)
   # (the file's defaults, with the values given to compile() (C2520): a run's
   # own values override them)
   recipe$constants = lowered$constants
@@ -670,9 +673,9 @@ set_run_constants <- function(setters, constants)
     return(invisible(NULL)) # (neither this run nor the last has any)
   constants = lapply(constants, function(value) { storage.mode(value) = "double"; value })
   for (key in setdiff(.ilike_env$constants_set_by, setters))
-    .ilike_env$constant_setters[[key]](list())
+    model_set_constants(.ilike_env$models_with_constants[[key]], list())
   for (key in setters)
-    .ilike_env$constant_setters[[key]](constants)
+    model_set_constants(.ilike_env$models_with_constants[[key]], constants)
   .ilike_env$constants_set_by = setters
   invisible(NULL)
 }
@@ -702,10 +705,10 @@ watch_odes <- function(models, frame)
   if (length(models) == 0)
     return(invisible(NULL))
   for (key in models)
-    .ilike_env$ode_counters[[key]](TRUE)
+    model_ode_counts(.ilike_env$ode_models[[key]], TRUE)
   report = function()
   {
-    counts = Reduce(`+`, lapply(models, function(key) .ilike_env$ode_counters[[key]](TRUE)))
+    counts = Reduce(`+`, lapply(models, function(key) model_ode_counts(.ilike_env$ode_models[[key]], TRUE)))
     if (sum(counts[2:3]) == 0)
       return(invisible(NULL))
     number = function(v) format(v, big.mark = ",", scientific = FALSE, trim = TRUE)

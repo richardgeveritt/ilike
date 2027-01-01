@@ -29,6 +29,26 @@ options_set_by_section <- function(entry, settings, given, ignore_unknown) {
     .Call(`_ilike_options_set_by_section`, entry, settings, given, ignore_unknown)
 }
 
+model_from_library <- function(entry) {
+    .Call(`_ilike_model_from_library`, entry)
+}
+
+model_set_constants <- function(library, constants) {
+    invisible(.Call(`_ilike_model_set_constants`, library, constants))
+}
+
+model_set_file <- function(library, file) {
+    invisible(.Call(`_ilike_model_set_file`, library, file))
+}
+
+model_set_ode_solver <- function(library, method, tolerance, absolute_tolerance, max_steps, steps) {
+    invisible(.Call(`_ilike_model_set_ode_solver`, library, method, tolerance, absolute_tolerance, max_steps, steps))
+}
+
+model_ode_counts <- function(library, reset) {
+    .Call(`_ilike_model_ode_counts`, library, reset)
+}
+
 prepare_run_in_core <- function(entry, recipe, section, constants, options, defaults, calls, values, number_of_threads, can_compile_again, describe, settings_checked) {
     .Call(`_ilike_prepare_run_in_core`, entry, recipe, section, constants, options, defaults, calls, values, number_of_threads, can_compile_again, describe, settings_checked)
 }

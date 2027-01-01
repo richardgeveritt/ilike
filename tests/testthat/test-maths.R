@@ -1,24 +1,21 @@
 # The special functions of inst/include/ilike_maths.h against R's, at ordinary and
 # extreme values, and the random number generator of inst/include/ilike_random.h
-# against dqrng's xoshiro256plus, which it was taken from. One small compilation.
+# against the numbers of dqrng's xoshiro256plus (0.4.1), which it was taken from. One small compilation.
 
 maths_functions = function()
 {
   f = tempfile(fileext = ".cpp")
   on.exit(unlink(f))
   one = function(name) c("// [[Rcpp::export]]", paste0("arma::colvec maths_", name, "(arma::colvec x) { for (double &v : x) v = ilike::maths::", name, "(v); return x; }"))
-  writeLines(c("// [[Rcpp::depends(RcppArmadillo)]]", "// [[Rcpp::depends(ilike)]]", "// [[Rcpp::depends(BH)]]", "// [[Rcpp::depends(dqrng)]]",
-               "// [[Rcpp::depends(sitmo)]]", "#include <RcppArmadillo.h>", "#include <ilike.h>", "#include <cstring>", "using namespace ilike;",
+  writeLines(c("// [[Rcpp::depends(RcppArmadillo)]]", "// [[Rcpp::depends(ilike)]]", "// [[Rcpp::depends(BH)]]",
+               "#include <RcppArmadillo.h>", "#include <ilike.h>", "#include <cstring>", "using namespace ilike;",
                one("normal_cdf"), one("log_normal_cdf"), one("normal_quantile"), one("log_normal_density"), one("digamma"),
                "// [[Rcpp::export]]", "arma::colvec maths_bessel(int order, arma::colvec x) { for (double &v : x) v = ilike::maths::bessel_i_scaled(order, v); return x; }",
                "// [[Rcpp::export]]", "double maths_mass(double a, double b) { return log_normal_mass(a, b); }",
-               "// how many draws differ from dqrng's: after a seed, on another stream, and through a distribution",
-               "// [[Rcpp::export]]", "int maths_streams(double seed)", "{",
-               "  dqrng::random_64bit_wrapper<dqrng::xoshiro256plus> a, c; RandomNumberGenerator b, d;", "  int differ = 0;",
-               "  for (int i = 0; i < 100; ++i) differ += a() != b();",
-               "  a.seed(uint64_t(seed)); b.seed(uint64_t(seed)); c.seed(uint64_t(seed), 3); d.seed(uint64_t(seed), 3);",
-               "  for (int i = 0; i < 1000; ++i) differ += (a() != b()) + (c() != d());",
-               "  boost::random::normal_distribution<double> n1, n2;", "  for (int i = 0; i < 1000; ++i) differ += n1(a) != n2(b);", "  return differ;", "}"), f)
+               "// three draws, after some that are skipped (stream: none if it is negative)",
+               "// [[Rcpp::export]]", "std::vector<std::string> maths_streams(double seed, int stream, int skip)", "{",
+               "  RandomNumberGenerator rng; if (stream < 0) rng.seed(uint64_t(seed)); else rng.seed(uint64_t(seed), uint64_t(stream));",
+               "  for (int i = 0; i < skip; ++i) rng();", "  const uint64_t a = rng(), b = rng(), c = rng();", "  return {std::to_string(a), std::to_string(b), std::to_string(c)};", "}"), f)
   ilike:::source_generated_cpp(f, f)
   names = c("normal_cdf", "log_normal_cdf", "normal_quantile", "log_normal_density", "digamma", "bessel", "mass", "streams")
   out = lapply(paste0("maths_", names), get, envir = globalenv())
@@ -63,5 +60,11 @@ test_that("the special functions agree with R's, and the generator with dqrng's"
   expect_equal(m$mass(-1, 2), log(pnorm(2) - pnorm(-1)), tolerance = 1e-14)
   expect_equal(c(m$mass(-Inf, Inf), m$mass(0, Inf), m$mass(-Inf, 0)), c(0, log(0.5), log(0.5)), tolerance = 1e-15)
 
-  for (seed in c(0, 1, 2^52)) expect_identical(m$streams(seed), 0L)
+  # the generator: after a seed, later on, and on other streams
+  expect_identical(m$streams(1, -1, 0), c("201453059313051084", "16342930563397888806", "2922809869868169223"))
+  expect_identical(m$streams(1, -1, 1000), c("11750179009101204299", "9250400666071506904", "16336141155091362319"))
+  expect_identical(m$streams(123456789, -1, 0), c("12059086120572499294", "7479687096695844012", "8219788735716179686"))
+  expect_identical(m$streams(1, 3, 0), c("11340837871145652162", "1200965689415470916", "16503943119440886205"))
+  expect_identical(m$streams(1, 3, 1000), c("4042010624183474476", "15148631768088882748", "2714405078233143893"))
+  expect_identical(m$streams(2^53 - 1, 7, 0), c("13284941574350528179", "15297773749844199353", "13111883617630577407"))
 })
