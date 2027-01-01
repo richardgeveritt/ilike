@@ -10,9 +10,12 @@ front_end = c("results_path", "progress")
 
 test_that("the core describes each function's arguments, in order and with their defaults", {
   described = ilike:::entry_points_table()
-  expect_setequal(names(described), c("MCMC", "unbiased_MCMC", "IS", "SMC_with_MCMC", "SMC_marginal", "PF", "KF", "EnKF", "IENKI", "MFDS", "Laplace",
+  expect_setequal(names(described), c("MCMC", "unbiased_MCMC", "IS", "SMC_with_MCMC", "SMC_marginal", "SMC", "PF", "KF", "EnKF", "IENKI", "MFDS", "Laplace",
                                       "INLA", "evaluate_log"))
-  for (entry in names(described))
+  # (SMC gives its other arguments to one of the two samplers, so it has the options of both)
+  expect_identical(names(described$SMC$options), names(described$SMC_with_MCMC$options))
+  expect_true(all(names(described$SMC_marginal$options) %in% names(described$SMC$options)))
+  for (entry in setdiff(names(described), "SMC"))
   {
     arguments = formals(getExportedValue("ilike", entry))
     options = described[[entry]]$options

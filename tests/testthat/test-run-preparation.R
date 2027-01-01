@@ -122,3 +122,30 @@ test_that("options: given in the call, by the section, or by default; and refuse
   expect_error(ilike::MCMC(r, results_name = "p", results_path = file.path(path, "none")), "does not exist.", fixed = TRUE)
   expect_error(ilike::MCMC(r, results_name = file.path(path, "p")), "results_name is the name of a folder made in results_path, not a path", fixed = TRUE)
 })
+
+test_that("SMC() finds the sampler that runs a section, and the samplers check their options", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f), add = TRUE)
+  writeLines(c("constants { vector w = [0, 0.4, 1] }", "data { y = 1 }", "model {", "  theta ~ norm(0, 1)", "  y ~ norm(theta, 1)", "}",
+               "algorithm moves {", "  move = metropolis(norm_rw(theta, 1))", "  sequence = annealing(p, w)", "  particles = 30", "}",
+               "algorithm kernel {", "  kernel = norm_rw(theta, 1)", "  sequence = annealing(p, [0, 1])", "  particles = 30", "}",
+               "algorithm back {", "  kernel = norm_rw(theta, 1)", "  weighting = backward", "  sequence = annealing(p, [0, 1])", "  particles = 30", "}",
+               "algorithm tree {", "  move = metropolis(norm_rw(theta, 1))", "  tree = node(theta)", "  sequence = annealing(p, [0, 1])", "  particles = 30", "}"), f)
+  r = ilike::compile(f)
+  found = function(...) ilike:::from_core(ilike:::smc_weighting_in_core(r, ...))
+  expect_identical(c(found("moves", NULL), found("kernel", NULL), found("back", NULL), found("tree", NULL)), c("invariant", "marginal", "backward", "invariant"))
+  expect_identical(found("kernel", "backward"), "backward")
+  expect_error(found("tree", "marginal"), "SMC: with tree = ..., the weighting is each node's: node(..., weighting = marginal, kernel = k)", fixed = TRUE)
+  expect_error(found("moves", "other"), "SMC: weighting is \"invariant\", \"backward\" or \"marginal\".", fixed = TRUE)
+  quiet = function(...) suppressMessages(ilike::SMC(r, seed = 1, ...))
+  expect_identical(quiet(algorithm = "moves"), suppressMessages(ilike::SMC_with_MCMC(r, algorithm = "moves", seed = 1)))
+  expect_identical(quiet(algorithm = "back"), suppressMessages(ilike::SMC_marginal(r, algorithm = "back", seed = 1)))
+  # the sequence's values from a constant, and from one given for the run
+  steps = function(...) attr(quiet(algorithm = "moves", record_schedule = TRUE, ...), "schedule")
+  expect_equal(steps(), c(0, 0.4, 1))
+  expect_equal(steps(constants = list(w = c(0, 1))), c(0, 1))
+  # steps kept in memory: none is refused (it ended R), and any large number is all of them
+  expect_error(quiet(algorithm = "moves", smc_iterations_to_store = 0), "smc_iterations_to_store is at least 1.", fixed = TRUE)
+  expect_identical(quiet(algorithm = "moves", smc_iterations_to_store = Inf), quiet(algorithm = "moves"))
+  expect_error(ilike::SMC(r, algorithm = "moves", number_of_particles = "a"), "SMC_with_MCMC: number_of_particles is one number.", fixed = TRUE)
+})

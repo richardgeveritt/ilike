@@ -37,13 +37,16 @@ apply_algorithm_settings <- function(entry, settings, given, env, unknown = "ref
 #
 # entry: its name in the core; recipe: compiled; options: the arguments given in the call, by name
 # (options_given()); starting_values, values: functions that give them, called when they are needed.
-# frame: the function that runs it, whose end reports differential equations without a solution.
-prepare_run <- function(entry, recipe, algorithm, options, starting_values = NULL, values = NULL, frame = parent.frame())
+# check: a function of the prepared run, called before it is described or run. frame: the function that runs it, whose end reports differential equations without a solution.
+prepare_run <- function(entry, recipe, algorithm, options, starting_values = NULL, values = NULL, check = NULL, frame = parent.frame())
 {
   if (!isTRUE(getOption("ilike.mixture_gaussian", TRUE)))
     recipe$mixture_gaussian = FALSE # (internal, for tests: as in prepare_recipe())
   if (!is.null(algorithm))
     algorithm = as.character(algorithm)
+  # (in the old format, which names no language, a sequence's arguments are expressions of R)
+  if (is.null(recipe[["language"]]))
+    recipe$ilike_evaluated_sequences = list(smc_sequence = get_smc_sequences(recipe, options$constants), enk_sequence = get_enk_sequences(recipe, options$constants))
   constants = options$constants
   options$constants = NULL
   if (!is.null(options$results_path))
@@ -62,15 +65,19 @@ prepare_run <- function(entry, recipe, algorithm, options, starting_values = NUL
                         values, threads, can_compile_again, describe))
   run$recipe = run$recipe_used
   set_model_state(run)
+  if (!is.null(check))
+    check(run)
   if (describe)
   {
     d = run$description
     # (write_algorithm() stops here, and describes the run from these)
     prepared_run(entry, algorithm = algorithm, settings = d$settings, recipe = d$recipe, constants = d$constants, algorithm_parameters = list(),
-                 fixed = if (entry == "IS") d$recipe$held_values else list(), number_of_particles = d$options$number_of_importance_points,
+                 fixed = if (entry == "IS") d$recipe$held_values else list(),
+                 number_of_particles = if (entry == "IS") d$options$number_of_importance_points else d$options$number_of_particles,
                  options = d$options, initial_values = d$initial_values, frame = frame)
   }
-  watch_odes(unique(vapply(run$ode_solvers, function(s) s[[1]], character(1))), frame)
+  if (length(run$ode_solvers) > 0)
+    watch_odes(unique(vapply(run$ode_solvers, function(s) s[[1]], character(1))), frame)
   run
 }
 

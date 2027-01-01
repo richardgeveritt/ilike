@@ -36,29 +36,11 @@ SMC = function(recipe,
     recipe = do.call(compile, c(list(filenames = recipe, constants = constants), compile_arguments))
   }
   else if (!is.list(recipe))
-    stop('"recipe" argument must be either a compiled ilike recipe, the filename of an ilike file, or a vector of filenames of ilike files.')
+    stop('"recipe" argument must be either a compiled ilike recipe, the filename of an ilike file, or a vector of filenames of ilike files.', call. = FALSE)
 
-  if (is.null(weighting))
-  {
-    prepared = prepare_recipe(recipe, algorithm, constants)
-    weighting = prepared$settings$weighting
-    if (is.null(weighting))
-      weighting = if (!is.null(prepared$recipe$smc_kernel)) "marginal" else "invariant"
-  }
-  # (divide-and-conquer SMC) a tree's nodes are SMC with MCMC moves
-  if (!identical(weighting, "invariant"))
-  {
-    prepared = prepare_recipe(recipe, algorithm, constants)
-    if (!is.null(dc_tree_of(prepared$recipe)))
-      stop(paste("SMC: with tree = ..., the weighting is each node's: node(..., weighting = ", weighting,
-                 ", kernel = k), k a move of the section of the form metropolis_hastings(...) (the others are SMC with MCMC moves).",
-                 sep = ""), call. = FALSE)
-  }
+  weighting = from_core(smc_weighting_in_core(recipe, if (!is.null(algorithm)) as.character(algorithm), weighting))
   if (identical(weighting, "invariant"))
     return(SMC_with_MCMC(recipe, algorithm = algorithm, constants = constants,
                          weighting = weighting, ...))
-  if (identical(weighting, "marginal") || identical(weighting, "backward"))
-    return(SMC_marginal(recipe, algorithm = algorithm, constants = constants,
-                        weighting = weighting, ...))
-  stop("SMC: weighting is \"invariant\", \"backward\" or \"marginal\".", call. = FALSE)
+  SMC_marginal(recipe, algorithm = algorithm, constants = constants, weighting = weighting, ...)
 }

@@ -62,94 +62,9 @@ SMC_marginal = function(recipe,
                                                             julia_required_libraries = julia_required_libraries,
                                                             verify_cpp_function_types = verify_cpp_function_types,
                                                             keep_temporary_recipe_code = keep_temporary_recipe_code))
-  if (is.character(recipe))
-    recipe = compile(filenames = recipe,
-                     constants = constants,
-                     external_packages = external_packages,
-                     julia_bin_dir = julia_bin_dir,
-                     julia_required_libraries = julia_required_libraries,
-                     verify_cpp_function_types = verify_cpp_function_types,
-                     keep_temporary_recipe_code = keep_temporary_recipe_code)
-  else if (!is.list(recipe))
-    stop('"recipe" argument must be either a compiled ilike recipe, the filename of an ilike file, or a vector of filenames of ilike files.')
-
-  prepared = prepare_recipe(recipe, algorithm, constants)
-  warn_flat_evidence(prepared$recipe, "SMC")
-  recipe = prepared$recipe
-  constants = prepared$constants
-  apply_algorithm_settings("SMC_marginal", prepared$settings, names(match.call())[-1], environment())
-
-  # (TW-S1) the kernel sampler's two weightings
-  if (is.null(weighting))
-    weighting = "marginal"
-  if (!(weighting %in% c("marginal", "backward")))
-    stop(paste("SMC_marginal: weighting = ", weighting, " is not run by the kernel sampler (marginal or backward); run it with SMC().", sep = ""), call. = FALSE)
-  # the work at each particle that draws nothing (the target, the kernel's
-  # gradients and densities, the mixture) in parallel threads; parallel =
-  # TRUE refuses models that call R, and passes the number of threads
-  recipe = prepare_parallel(recipe, parallel)
-  recipe$marginal_parallel = isTRUE(parallel)
-  if (!is.numeric(grain_size) || (length(grain_size) != 1) || is.na(grain_size) || (grain_size < 1))
-    stop("SMC_marginal: grain_size is a number of particles, at least 1.", call. = FALSE)
-  recipe$marginal_grain_size = as.numeric(grain_size)
-  recipe$show_progress = isTRUE(progress)
-  recipe$write_factor_output = write_factor_output
-  recipe = set_stored_variables(recipe, store)
-
-  if (!results_name == "")
-    results_directory = make_results_directory(results_name,results_path)
-  else
-    results_directory = ""
-
-  seed_given = !is.null(seed)
-  seed = seed_run(recipe, seed)
-
-  adaptive_target_method = get_method(recipe,"adaptive_target")
-  if (is.null(adaptive_target_method))
-  {
-    message("No method set for adaptive sequence of target distributions in SMC: defaulting to moving directly from one distribution to another.")
-    adaptive_target_method = list(method='positive')
-  }
-
-  smc_sequencer_method = get_smc_sequences(recipe,constants)
-  if (is.null(smc_sequencer_method))
-  {
-    message("No SMC sequence set. Defaulting to importance sampling with prior as proposal.")
-    smc_sequencer_method = default_annealing_sequence(recipe)
-  }
-
-  smc_termination_method = get_method(recipe,"smc_termination")
-  if (is.null(smc_termination_method))
-    smc_termination_method = list()
-
-  # (TW-S2) the rejuvenation moves beside the kernel (weighting = backward):
-  # their termination (default one iteration) and weights
-  mcmc_termination_method = get_method(recipe, "mcmc_termination")
-  if (is.null(mcmc_termination_method))
-    mcmc_termination_method = list(method = "iterations", values = list(as.character(1)))
-  mcmc_weights_method = get_method(recipe, "mcmc_weights")
-  if (is.null(mcmc_weights_method))
-    mcmc_weights_method = list()
-
-  # (write_algorithm() stops here, and describes the run from these)
-  prepared_run("SMC_marginal", algorithm = algorithm, settings = prepared$settings, weighting = weighting, recipe = recipe,
-               constants = constants, algorithm_parameters = list(), fixed = list(),
-               number_of_particles = number_of_particles, termination = mcmc_termination_method, weights = mcmc_weights_method,
-               sequence = smc_sequencer_method, target = adaptive_target_method, smc_termination = smc_termination_method,
-               estimator = "product", seed = if (seed_given) seed else NULL)
-
-  return(do_smc_marginal(recipe,
-                         constants,
-                         proposal_constants(recipe, constants),
-                         number_of_particles,
-                         smc_sequencer_method,
-                         adaptive_target_method,
-                         smc_termination_method,
-                         max(2, smc_iterations_to_store),
-                         write_to_file_at_each_iteration,
-                         results_directory,
-                         seed,
-                         weighting,
-                         mcmc_termination_method,
-                         mcmc_weights_method))
+  recipe = compiled_recipe(recipe, constants, external_packages = external_packages, julia_bin_dir = julia_bin_dir,
+                           julia_required_libraries = julia_required_libraries, verify_cpp_function_types = verify_cpp_function_types,
+                           keep_temporary_recipe_code = keep_temporary_recipe_code)
+  run = prepare_run("SMC_marginal", recipe, algorithm, options_given(match.call(), environment(), but = "proposal"))
+  run_prepared(run$run)
 }

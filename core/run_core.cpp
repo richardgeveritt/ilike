@@ -277,6 +277,25 @@ int main(int argc, char **argv)
     std::vector<Told> said;
     check(prepare_run(request_for("IS", named("importance_points", 20000.0), named("seed", 1.0)), FrontEnd(), said)->run()["value"].as_double() == is_value,
           "importance sampling, prepared from a section, gives the same value");
+    // SMC, whose sampler the core finds from the section: 3 iterations of the move at each target
+    {
+      RunRequest request = request_for("SMC", named("particles", 2000.0), named("seed", 1.0));
+      RecipeValue sequence = RecipeValue::list(), termination = RecipeValue::list();
+      sequence.push_back("annealing", "type");
+      sequence.push_back("power", "variables");
+      sequence.push_back(RecipeValue::list({std::vector<double>{0.0, 0.1, 0.5, 1.0}}), "parameters");
+      termination.push_back("iterations", "type");
+      termination.push_back(RecipeValue::list({3.0}), "parameters");
+      RecipeValue sections = request.recipe["algorithms"], section = sections["a"];
+      section.set("method", RecipeValue::list({named("mcmc_termination", termination), named("smc_sequence", sequence)}));
+      sections.set("a", section);
+      request.recipe.set("algorithms", sections);
+      const auto run = prepare_run(request, FrontEnd(), said);
+      const double first = run->run()["value"].as_double();
+      check((first == annealed_smc(false)) && (said.size() == 1) && !said[0].warning, "SMC, prepared from a section, gives the same value, with one note: " + (said.empty() ? "" : said[0].text));
+      check(run->run()["value"].as_double() == first, "a prepared run can be run again");
+      said.clear();
+    }
     RecipeValue in_folder = named("seed", 1.0);
     in_folder.push_back("prepared", "results_name");
     in_folder.push_back(folder.string(), "results_path");

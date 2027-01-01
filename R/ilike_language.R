@@ -673,6 +673,8 @@ constant_text <- function(path, given)
 # replaced, so a run never reads another's.
 set_run_constants <- function(setters, constants)
 {
+  if ((length(setters) == 0) && (length(.ilike_env$constants_set_by) == 0))
+    return(invisible(NULL)) # (neither this run nor the last has any)
   constants = lapply(constants, function(value) { storage.mode(value) = "double"; value })
   for (key in setdiff(.ilike_env$constants_set_by, setters))
     .ilike_env$constant_setters[[key]](list())

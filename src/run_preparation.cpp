@@ -43,6 +43,30 @@ RecipeValue kept_numbers(size_t length, const std::vector<size_t> &dimensions)
   return RecipeValue::other(text);
 }
 
+std::string number_text(double value)
+{
+  if (std::isnan(value))
+    return "NaN";
+  if (std::isinf(value))
+    return (value > 0) ? "Inf" : "-Inf";
+  char text[64];
+  std::snprintf(text, sizeof(text), "%.14e", value);
+  const double rounded = std::strtod(text, NULL);
+  int digits = 1;
+  for (; digits < 15; ++digits)
+  {
+    std::snprintf(text, sizeof(text), "%.*e", digits - 1, value);
+    if (std::strtod(text, NULL) == rounded)
+      break;
+  }
+  std::snprintf(text, sizeof(text), "%.*e", digits - 1, value);
+  const std::string scientific = text;
+  const int exponent = std::atoi(scientific.substr(scientific.find('e') + 1).c_str());
+  char fixed[400];
+  std::snprintf(fixed, sizeof(fixed), "%.*f", std::max(0, digits - exponent - 1), value);
+  return (std::string(fixed).size() <= scientific.size()) ? fixed : scientific;
+}
+
 namespace
 {
 
@@ -84,31 +108,6 @@ Shape shape_of(const RecipeValue &x)
   if (x.is_matrix())
     shape.dimensions = {size_t(x.matrix().n_rows), size_t(x.matrix().n_cols)};
   return shape;
-}
-
-// a number as people write it: 15 significant digits at most, without those that say nothing
-std::string number_text(double value)
-{
-  if (std::isnan(value))
-    return "NaN";
-  if (std::isinf(value))
-    return (value > 0) ? "Inf" : "-Inf";
-  char text[64];
-  std::snprintf(text, sizeof(text), "%.14e", value);
-  const double rounded = std::strtod(text, NULL);
-  int digits = 1;
-  for (; digits < 15; ++digits)
-  {
-    std::snprintf(text, sizeof(text), "%.*e", digits - 1, value);
-    if (std::strtod(text, NULL) == rounded)
-      break;
-  }
-  std::snprintf(text, sizeof(text), "%.*e", digits - 1, value);
-  const std::string scientific = text;
-  const int exponent = std::atoi(scientific.substr(scientific.find('e') + 1).c_str());
-  char fixed[400];
-  std::snprintf(fixed, sizeof(fixed), "%.*f", std::max(0, digits - exponent - 1), value);
-  return (std::string(fixed).size() <= scientific.size()) ? fixed : scientific;
 }
 
 // whether a single number is missing (R's NA), and not the result of a calculation without one (NaN)
@@ -483,7 +482,8 @@ void find_ode_solvers(const RecipeValue &x, RecipeValue constants, std::vector<O
     find_ode_solvers(x[i], constants, solvers);
 }
 
-// The section to run, as a place in the recipe's list of them (-1: there is none)
+}
+
 int chosen_section(const RecipeValue &recipe, const std::vector<std::string> &section)
 {
   const std::vector<std::string> available = entry(recipe, "algorithms").names();
@@ -498,8 +498,6 @@ int chosen_section(const RecipeValue &recipe, const std::vector<std::string> &se
     ilike::stop("The recipe has no algorithm called " + joined(section) + " (algorithms: " +
                 (available.empty() ? "none" : joined(available)) + ").");
   return int(found - available.begin());
-}
-
 }
 
 PreparedRecipe prepare_recipe(const RecipeValue &recipe, const std::vector<std::string> &section_given,

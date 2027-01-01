@@ -33,8 +33,12 @@ prepare_run_in_core <- function(entry, recipe, section, constants, options, defa
     .Call(`_ilike_prepare_run_in_core`, entry, recipe, section, constants, options, defaults, calls, values, number_of_threads, can_compile_again, describe)
 }
 
-run_prepared <- function(prepared) {
-    .Call(`_ilike_run_prepared`, prepared)
+run_prepared <- function(prepared, changes = NULL, last = TRUE) {
+    .Call(`_ilike_run_prepared`, prepared, changes, last)
+}
+
+smc_weighting_in_core <- function(recipe, section, weighting) {
+    .Call(`_ilike_smc_weighting_in_core`, recipe, section, weighting)
 }
 
 ilike_language_syntax_tree <- function(text, file_name, json) {
@@ -91,18 +95,6 @@ mirror_default_target <- function(d) {
 
 do_unbiased_mcmc <- function(model_R, parameters_R, algorithm_parameter_list_R, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_pairs, length, lag, unmoved_variables, cap, parallel_in, grain_size_in, results_name_in, seed) {
     .Call(`_ilike_do_unbiased_mcmc`, model_R, parameters_R, algorithm_parameter_list_R, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_pairs, length, lag, unmoved_variables, cap, parallel_in, grain_size_in, results_name_in, seed)
-}
-
-do_smc_mcmc_move <- function(model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, mcmc_termination_method_R, mcmc_weights_method_R, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed) {
-    .Call(`_ilike_do_smc_mcmc_move`, model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, mcmc_termination_method_R, mcmc_weights_method_R, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed)
-}
-
-do_smc_marginal <- function(model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, results_name_in, seed, weighting, mcmc_termination_method_R, mcmc_weights_method_R) {
-    .Call(`_ilike_do_smc_marginal`, model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, results_name_in, seed, weighting, mcmc_termination_method_R, mcmc_weights_method_R)
-}
-
-do_dc_smc <- function(model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, mcmc_termination_method_R, mcmc_weights_method_R, smc_sequencer_method_R, adaptive_target_method_R, smc_iterations_to_store, parallel_in, grain_size_in, results_name_in, seed) {
-    .Call(`_ilike_do_dc_smc`, model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, mcmc_termination_method_R, mcmc_weights_method_R, smc_sequencer_method_R, adaptive_target_method_R, smc_iterations_to_store, parallel_in, grain_size_in, results_name_in, seed)
 }
 
 do_dc_tree <- function(model_R, parameters_R, seed) {

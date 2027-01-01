@@ -119,13 +119,28 @@ BEGIN_RCPP
 END_RCPP
 }
 // run_prepared
-SEXP run_prepared(SEXP prepared);
-RcppExport SEXP _ilike_run_prepared(SEXP preparedSEXP) {
+SEXP run_prepared(SEXP prepared, SEXP changes, bool last);
+RcppExport SEXP _ilike_run_prepared(SEXP preparedSEXP, SEXP changesSEXP, SEXP lastSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< SEXP >::type prepared(preparedSEXP);
-    rcpp_result_gen = Rcpp::wrap(run_prepared(prepared));
+    Rcpp::traits::input_parameter< SEXP >::type changes(changesSEXP);
+    Rcpp::traits::input_parameter< bool >::type last(lastSEXP);
+    rcpp_result_gen = Rcpp::wrap(run_prepared(prepared, changes, last));
+    return rcpp_result_gen;
+END_RCPP
+}
+// smc_weighting_in_core
+SEXP smc_weighting_in_core(const Rcpp::List& recipe, SEXP section, SEXP weighting);
+RcppExport SEXP _ilike_smc_weighting_in_core(SEXP recipeSEXP, SEXP sectionSEXP, SEXP weightingSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type recipe(recipeSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type section(sectionSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type weighting(weightingSEXP);
+    rcpp_result_gen = Rcpp::wrap(smc_weighting_in_core(recipe, section, weighting));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -307,78 +322,6 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< const std::string& >::type results_name_in(results_name_inSEXP);
     Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
     rcpp_result_gen = Rcpp::wrap(do_unbiased_mcmc(model_R, parameters_R, algorithm_parameter_list_R, initial_values, mcmc_termination_method_R, mcmc_weights_method_R, number_of_pairs, length, lag, unmoved_variables, cap, parallel_in, grain_size_in, results_name_in, seed));
-    return rcpp_result_gen;
-END_RCPP
-}
-// do_smc_mcmc_move
-Rcpp::NumericVector do_smc_mcmc_move(const Rcpp::List& model_R, const Rcpp::List& parameters_R, const Rcpp::List& algorithm_parameter_list_R, size_t number_of_particles, const Rcpp::List& mcmc_termination_method_R, const Rcpp::List& mcmc_weights_method_R, const Rcpp::List& smc_sequencer_method_R, const Rcpp::List& adaptive_target_method_R, const Rcpp::List& smc_termination_method_R, size_t smc_iterations_to_store, bool write_to_file_at_each_iteration, bool parallel_in, size_t grain_size_in, const std::string& results_name_in, size_t seed);
-RcppExport SEXP _ilike_do_smc_mcmc_move(SEXP model_RSEXP, SEXP parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP number_of_particlesSEXP, SEXP mcmc_termination_method_RSEXP, SEXP mcmc_weights_method_RSEXP, SEXP smc_sequencer_method_RSEXP, SEXP adaptive_target_method_RSEXP, SEXP smc_termination_method_RSEXP, SEXP smc_iterations_to_storeSEXP, SEXP write_to_file_at_each_iterationSEXP, SEXP parallel_inSEXP, SEXP grain_size_inSEXP, SEXP results_name_inSEXP, SEXP seedSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_R(parameters_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type algorithm_parameter_list_R(algorithm_parameter_list_RSEXP);
-    Rcpp::traits::input_parameter< size_t >::type number_of_particles(number_of_particlesSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type mcmc_termination_method_R(mcmc_termination_method_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type mcmc_weights_method_R(mcmc_weights_method_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type smc_sequencer_method_R(smc_sequencer_method_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type adaptive_target_method_R(adaptive_target_method_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type smc_termination_method_R(smc_termination_method_RSEXP);
-    Rcpp::traits::input_parameter< size_t >::type smc_iterations_to_store(smc_iterations_to_storeSEXP);
-    Rcpp::traits::input_parameter< bool >::type write_to_file_at_each_iteration(write_to_file_at_each_iterationSEXP);
-    Rcpp::traits::input_parameter< bool >::type parallel_in(parallel_inSEXP);
-    Rcpp::traits::input_parameter< size_t >::type grain_size_in(grain_size_inSEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type results_name_in(results_name_inSEXP);
-    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
-    rcpp_result_gen = Rcpp::wrap(do_smc_mcmc_move(model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, mcmc_termination_method_R, mcmc_weights_method_R, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed));
-    return rcpp_result_gen;
-END_RCPP
-}
-// do_smc_marginal
-Rcpp::NumericVector do_smc_marginal(const Rcpp::List& model_R, const Rcpp::List& parameters_R, const Rcpp::List& algorithm_parameter_list_R, size_t number_of_particles, const Rcpp::List& smc_sequencer_method_R, const Rcpp::List& adaptive_target_method_R, const Rcpp::List& smc_termination_method_R, size_t smc_iterations_to_store, bool write_to_file_at_each_iteration, const std::string& results_name_in, size_t seed, const std::string& weighting, const Rcpp::List& mcmc_termination_method_R, const Rcpp::List& mcmc_weights_method_R);
-RcppExport SEXP _ilike_do_smc_marginal(SEXP model_RSEXP, SEXP parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP number_of_particlesSEXP, SEXP smc_sequencer_method_RSEXP, SEXP adaptive_target_method_RSEXP, SEXP smc_termination_method_RSEXP, SEXP smc_iterations_to_storeSEXP, SEXP write_to_file_at_each_iterationSEXP, SEXP results_name_inSEXP, SEXP seedSEXP, SEXP weightingSEXP, SEXP mcmc_termination_method_RSEXP, SEXP mcmc_weights_method_RSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_R(parameters_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type algorithm_parameter_list_R(algorithm_parameter_list_RSEXP);
-    Rcpp::traits::input_parameter< size_t >::type number_of_particles(number_of_particlesSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type smc_sequencer_method_R(smc_sequencer_method_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type adaptive_target_method_R(adaptive_target_method_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type smc_termination_method_R(smc_termination_method_RSEXP);
-    Rcpp::traits::input_parameter< size_t >::type smc_iterations_to_store(smc_iterations_to_storeSEXP);
-    Rcpp::traits::input_parameter< bool >::type write_to_file_at_each_iteration(write_to_file_at_each_iterationSEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type results_name_in(results_name_inSEXP);
-    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type weighting(weightingSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type mcmc_termination_method_R(mcmc_termination_method_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type mcmc_weights_method_R(mcmc_weights_method_RSEXP);
-    rcpp_result_gen = Rcpp::wrap(do_smc_marginal(model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, smc_sequencer_method_R, adaptive_target_method_R, smc_termination_method_R, smc_iterations_to_store, write_to_file_at_each_iteration, results_name_in, seed, weighting, mcmc_termination_method_R, mcmc_weights_method_R));
-    return rcpp_result_gen;
-END_RCPP
-}
-// do_dc_smc
-Rcpp::NumericVector do_dc_smc(const Rcpp::List& model_R, const Rcpp::List& parameters_R, const Rcpp::List& algorithm_parameter_list_R, size_t number_of_particles, const Rcpp::List& mcmc_termination_method_R, const Rcpp::List& mcmc_weights_method_R, const Rcpp::List& smc_sequencer_method_R, const Rcpp::List& adaptive_target_method_R, size_t smc_iterations_to_store, bool parallel_in, size_t grain_size_in, const std::string& results_name_in, size_t seed);
-RcppExport SEXP _ilike_do_dc_smc(SEXP model_RSEXP, SEXP parameters_RSEXP, SEXP algorithm_parameter_list_RSEXP, SEXP number_of_particlesSEXP, SEXP mcmc_termination_method_RSEXP, SEXP mcmc_weights_method_RSEXP, SEXP smc_sequencer_method_RSEXP, SEXP adaptive_target_method_RSEXP, SEXP smc_iterations_to_storeSEXP, SEXP parallel_inSEXP, SEXP grain_size_inSEXP, SEXP results_name_inSEXP, SEXP seedSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type model_R(model_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type parameters_R(parameters_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type algorithm_parameter_list_R(algorithm_parameter_list_RSEXP);
-    Rcpp::traits::input_parameter< size_t >::type number_of_particles(number_of_particlesSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type mcmc_termination_method_R(mcmc_termination_method_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type mcmc_weights_method_R(mcmc_weights_method_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type smc_sequencer_method_R(smc_sequencer_method_RSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::List& >::type adaptive_target_method_R(adaptive_target_method_RSEXP);
-    Rcpp::traits::input_parameter< size_t >::type smc_iterations_to_store(smc_iterations_to_storeSEXP);
-    Rcpp::traits::input_parameter< bool >::type parallel_in(parallel_inSEXP);
-    Rcpp::traits::input_parameter< size_t >::type grain_size_in(grain_size_inSEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type results_name_in(results_name_inSEXP);
-    Rcpp::traits::input_parameter< size_t >::type seed(seedSEXP);
-    rcpp_result_gen = Rcpp::wrap(do_dc_smc(model_R, parameters_R, algorithm_parameter_list_R, number_of_particles, mcmc_termination_method_R, mcmc_weights_method_R, smc_sequencer_method_R, adaptive_target_method_R, smc_iterations_to_store, parallel_in, grain_size_in, results_name_in, seed));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -1080,7 +1023,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_setting_aliases", (DL_FUNC) &_ilike_setting_aliases, 1},
     {"_ilike_options_set_by_section", (DL_FUNC) &_ilike_options_set_by_section, 4},
     {"_ilike_prepare_run_in_core", (DL_FUNC) &_ilike_prepare_run_in_core, 11},
-    {"_ilike_run_prepared", (DL_FUNC) &_ilike_run_prepared, 1},
+    {"_ilike_run_prepared", (DL_FUNC) &_ilike_run_prepared, 3},
+    {"_ilike_smc_weighting_in_core", (DL_FUNC) &_ilike_smc_weighting_in_core, 3},
     {"_ilike_ilike_language_syntax_tree", (DL_FUNC) &_ilike_ilike_language_syntax_tree, 3},
     {"_ilike_is_ilike_language_text", (DL_FUNC) &_ilike_is_ilike_language_text, 1},
     {"_ilike_ilike_language_lower", (DL_FUNC) &_ilike_ilike_language_lower, 3},
@@ -1095,9 +1039,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_mfds_moments", (DL_FUNC) &_ilike_mfds_moments, 2},
     {"_ilike_mirror_default_target", (DL_FUNC) &_ilike_mirror_default_target, 1},
     {"_ilike_do_unbiased_mcmc", (DL_FUNC) &_ilike_do_unbiased_mcmc, 15},
-    {"_ilike_do_smc_mcmc_move", (DL_FUNC) &_ilike_do_smc_mcmc_move, 15},
-    {"_ilike_do_smc_marginal", (DL_FUNC) &_ilike_do_smc_marginal, 14},
-    {"_ilike_do_dc_smc", (DL_FUNC) &_ilike_do_dc_smc, 13},
     {"_ilike_do_dc_tree", (DL_FUNC) &_ilike_do_dc_tree, 3},
     {"_ilike_do_dc_tree_given", (DL_FUNC) &_ilike_do_dc_tree_given, 4},
     {"_ilike_do_enki", (DL_FUNC) &_ilike_do_enki, 15},

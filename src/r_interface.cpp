@@ -309,6 +309,9 @@ SEXP prepare_run_in_core(const std::string &entry, const Rcpp::List &recipe, SEX
     if (recipe.containsElementNamed("held_values") && (TYPEOF(recipe["held_values"]) == VECSXP))
       front_end.held_values = [held = Rcpp::List(recipe["held_values"])]() { return ilike::list_to_parameters(held); };
 
+    if (recipe.containsElementNamed("continue_particles") && (TYPEOF(recipe["continue_particles"]) == VECSXP))
+      front_end.continue_particles = [points = Rcpp::List(recipe["continue_particles"])]() { return ilike::make_initial_points(points); };
+
     std::unique_ptr<ilike::PreparedRun> run = ilike::prepare_run(request, front_end, told);
     const ilike::PreparedRecipe &prepared = run->prepared;
     if (!prepared.compile_again.empty())
@@ -329,22 +332,64 @@ SEXP prepare_run_in_core(const std::string &entry, const Rcpp::List &recipe, SEX
         Rcpp::Named("constant_setters") = prepared.constant_setters,
         Rcpp::Named("read_constants") = Rcpp::RObject(prepared.read_constants.is_null() ? R_NilValue : objects.give(prepared.read_constants)),
         Rcpp::Named("ode_solvers") = ode_solvers_to_R(prepared.ode_solvers), Rcpp::Named("description") = to_describe);
+    if (run->over_data)
+      result["over_data"] = true;
+    if (!run->several_runs.is_null())
+      result["several_runs"] = Rcpp::RObject(recipe_to_R(run->several_runs));
+    if (!run->sequence_to_check.is_null())
+    {
+      result["sequence_to_check"] = Rcpp::RObject(recipe_to_R(run->sequence_to_check));
+      result["seed"] = run->seed;
+    }
     result["run"] = Rcpp::XPtr<HeldRun>(new HeldRun{std::move(run), recipe}, true);
     return result;
   });
   return with_told(output, told);
 }
 
-// Runs it, once: what it held is let go when it ends.
+// Runs it. changes: what is different this time (PreparedRun::run), or NULL. last: whether it is
+// not run again, so that what it held is let go when it ends. (The populations that a run's adaptors
+// were given are an object of the engine that R holds for the next round, and frees.)
 // [[Rcpp::export]]
-SEXP run_prepared(SEXP prepared)
+SEXP run_prepared(SEXP prepared, SEXP changes = R_NilValue, bool last = true)
 {
   Rcpp::XPtr<HeldRun> held(prepared);
   if (!held->run)
     ilike::stop("This run has been made already.");
-  const std::unique_ptr<ilike::PreparedRun> run = std::move(held->run);
-  const RecipeValue result = run->run();
-  return result.is_null() ? R_NilValue : SEXP(result_to_R(result, {"components"}));
+  std::unique_ptr<ilike::PreparedRun> ends;
+  if (last)
+    ends = std::move(held->run);
+  ilike::PreparedRun &run = last ? *ends : *held->run;
+  const RecipeValue result = run.run(Rf_isNull(changes) ? RecipeValue() : value_from_R(changes));
+  if (result.is_null())
+    return R_NilValue;
+  // (a value with nothing beside it, as evaluate_log() gives: no need of what is below, which takes
+  // as long as some evaluations)
+  if ((result.size() == 1) && !run.adaptation_record)
+    return Rcpp::wrap(result[0].reals());
+  std::map<std::string, Rcpp::RObject> made;
+  if (run.adaptation_record)
+    made["adaptation_record"] = Rcpp::XPtr<ilike::AdaptationRecord>(run.adaptation_record.release(), true);
+  if (result.contains("restored_shifts")) // (numbers with names)
+  {
+    const RecipeValue &shifts = result["restored_shifts"];
+    Rcpp::NumericVector numbers(shifts.size());
+    for (size_t i = 0; i < shifts.size(); ++i)
+      numbers[i] = shifts[i].as_double();
+    numbers.attr("names") = Rcpp::wrap(shifts.names());
+    made["restored_shifts"] = numbers;
+  }
+  return result_to_R(result, {"components", "models", "nodes"}, made);
+}
+
+// Which of the SMC samplers runs a section (smc_weighting() in runs.h). weighting: as given, or NULL.
+// [[Rcpp::export]]
+SEXP smc_weighting_in_core(const Rcpp::List &recipe, SEXP section, SEXP weighting)
+{
+  return or_refusal([&]() -> SEXP {
+    return Rcpp::wrap(ilike::smc_weighting(value_from_R(recipe), Rf_isNull(section) ? std::vector<std::string>() : Rcpp::as<std::vector<std::string>>(section),
+                                           value_from_R(weighting)));
+  });
 }
 
 // ---- the language and the built-in functions
@@ -459,94 +504,6 @@ Rcpp::IntegerVector do_unbiased_mcmc(const Rcpp::List &model_R, const Rcpp::List
       model, parameters, algorithm_parameters, initial_values.size() > 0,
       [&]() { return ilike::make_initial_points(initial_values); }, mcmc_termination_method, mcmc_weights_method,
       number_of_pairs, length, lag, unmoved_variables, cap, parallel_in, grain_size_in, results_name_in, seed));
-}
-
-// The populations that this run's adaptors were given are an object of the engine
-// that R holds for the next round, and frees.
-// [[Rcpp::export]]
-Rcpp::NumericVector do_smc_mcmc_move(
-    const Rcpp::List &model_R, const Rcpp::List &parameters_R,
-    const Rcpp::List &algorithm_parameter_list_R, size_t number_of_particles,
-    const Rcpp::List &mcmc_termination_method_R, const Rcpp::List &mcmc_weights_method_R,
-    const Rcpp::List &smc_sequencer_method_R, const Rcpp::List &adaptive_target_method_R,
-    const Rcpp::List &smc_termination_method_R, size_t smc_iterations_to_store,
-    bool write_to_file_at_each_iteration, bool parallel_in,
-    size_t grain_size_in, const std::string &results_name_in, size_t seed)
-{
-  const RecipeValue model = recipe_from_R(model_R);
-  const RecipeValue parameters = recipe_from_R(parameters_R);
-  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
-  const RecipeValue mcmc_termination_method = recipe_from_R(mcmc_termination_method_R);
-  const RecipeValue mcmc_weights_method = recipe_from_R(mcmc_weights_method_R);
-  const RecipeValue smc_sequencer_method = recipe_from_R(smc_sequencer_method_R);
-  const RecipeValue adaptive_target_method = recipe_from_R(adaptive_target_method_R);
-  const RecipeValue smc_termination_method = recipe_from_R(smc_termination_method_R);
-  std::unique_ptr<ilike::AdaptationRecord> adaptation_record;
-  const RecipeValue result = ilike::do_smc_mcmc_move(
-      model, parameters, algorithm_parameters, number_of_particles, mcmc_termination_method, mcmc_weights_method,
-      smc_sequencer_method, adaptive_target_method, smc_termination_method, smc_iterations_to_store,
-      write_to_file_at_each_iteration, parallel_in, grain_size_in, results_name_in, seed,
-      [&](const std::string &kind) { return ilike::list_to_parameters(Rcpp::as<Rcpp::List>(Rcpp::as<Rcpp::List>(model_R[kind])["start"])); },
-      [&]() { return ilike::make_initial_points(Rcpp::List(model_R["continue_particles"])); }, adaptation_record);
-  std::map<std::string, Rcpp::RObject> made;
-  if (adaptation_record)
-    made["adaptation_record"] = Rcpp::XPtr<ilike::AdaptationRecord>(adaptation_record.release(), true);
-  if (result.contains("restored_shifts")) // (numbers with names)
-  {
-    const RecipeValue &shifts = result["restored_shifts"];
-    Rcpp::NumericVector numbers(shifts.size());
-    for (size_t i = 0; i < shifts.size(); ++i)
-      numbers[i] = shifts[i].as_double();
-    numbers.attr("names") = Rcpp::wrap(shifts.names());
-    made["restored_shifts"] = numbers;
-  }
-  return result_to_R(result, {"components", "models"}, made);
-}
-
-// [[Rcpp::export]]
-Rcpp::NumericVector do_smc_marginal(
-    const Rcpp::List &model_R, const Rcpp::List &parameters_R,
-    const Rcpp::List &algorithm_parameter_list_R, size_t number_of_particles,
-    const Rcpp::List &smc_sequencer_method_R, const Rcpp::List &adaptive_target_method_R,
-    const Rcpp::List &smc_termination_method_R, size_t smc_iterations_to_store,
-    bool write_to_file_at_each_iteration, const std::string &results_name_in, size_t seed,
-    const std::string &weighting,
-    const Rcpp::List &mcmc_termination_method_R, const Rcpp::List &mcmc_weights_method_R)
-{
-  const RecipeValue model = recipe_from_R(model_R);
-  const RecipeValue parameters = recipe_from_R(parameters_R);
-  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
-  const RecipeValue smc_sequencer_method = recipe_from_R(smc_sequencer_method_R);
-  const RecipeValue adaptive_target_method = recipe_from_R(adaptive_target_method_R);
-  const RecipeValue smc_termination_method = recipe_from_R(smc_termination_method_R);
-  const RecipeValue mcmc_termination_method = recipe_from_R(mcmc_termination_method_R);
-  const RecipeValue mcmc_weights_method = recipe_from_R(mcmc_weights_method_R);
-  return result_to_R(ilike::do_smc_marginal(
-      model, parameters, algorithm_parameters, number_of_particles, smc_sequencer_method, adaptive_target_method,
-      smc_termination_method, smc_iterations_to_store, write_to_file_at_each_iteration, results_name_in, seed,
-      weighting, mcmc_termination_method, mcmc_weights_method), {"components"});
-}
-
-// [[Rcpp::export]]
-Rcpp::NumericVector do_dc_smc(
-    const Rcpp::List &model_R, const Rcpp::List &parameters_R,
-    const Rcpp::List &algorithm_parameter_list_R, size_t number_of_particles,
-    const Rcpp::List &mcmc_termination_method_R, const Rcpp::List &mcmc_weights_method_R,
-    const Rcpp::List &smc_sequencer_method_R, const Rcpp::List &adaptive_target_method_R,
-    size_t smc_iterations_to_store, bool parallel_in, size_t grain_size_in,
-    const std::string &results_name_in, size_t seed)
-{
-  const RecipeValue model = recipe_from_R(model_R);
-  const RecipeValue parameters = recipe_from_R(parameters_R);
-  const Parameters algorithm_parameters = ilike::list_to_parameters(algorithm_parameter_list_R);
-  const RecipeValue mcmc_termination_method = recipe_from_R(mcmc_termination_method_R);
-  const RecipeValue mcmc_weights_method = recipe_from_R(mcmc_weights_method_R);
-  const RecipeValue smc_sequencer_method = recipe_from_R(smc_sequencer_method_R);
-  const RecipeValue adaptive_target_method = recipe_from_R(adaptive_target_method_R);
-  return result_to_R(ilike::do_dc_smc(
-      model, parameters, algorithm_parameters, number_of_particles, mcmc_termination_method, mcmc_weights_method,
-      smc_sequencer_method, adaptive_target_method, smc_iterations_to_store, parallel_in, grain_size_in,
-      results_name_in, seed), {"nodes"});
 }
 
 // [[Rcpp::export]]

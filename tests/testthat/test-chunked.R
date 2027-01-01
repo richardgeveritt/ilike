@@ -335,16 +335,25 @@ test_that("waste-free SMC targets the posterior and gives the evidence, the same
 # (C2320) the default chunk of a waste-free run is about 64 particles' worth of
 # chains: 64 chains would put few, long chains in one chunk, on one thread
 test_that("waste-free SMC's default grain_size follows the length of the chains; one given is kept", {
-  chunk = ilike:::default_waste_free_chunk_size
-  expect_identical(chunk(800, 40, 64), 4)     # chains of 20 states
-  expect_identical(chunk(10000, 100, 64), 1)  # chains longer than 64
-  expect_identical(chunk(100, 100, 64), 64)   # chains of one state
   f = tempfile(fileext = ".ilike")
   model = c("data { y = 1 }", "model {", "  theta ~ norm(0, 1)", "  y ~ norm(theta, 1)", "}",
             "algorithm smc {", "  move m = metropolis(norm_rw(theta, 1))", "  termination = iterations(1)",
             "  sequence = annealing(power, [0, 0.5, 1])", "  particles = 800", "  waste_free_chains = 40")
   writeLines(c(model, "}"), f)
   recipe = suppressMessages(ilike::compile(f))
+  # (the recipe that a run is given, stopped just before it, as write_algorithm() does)
+  chunk = function(...)
+  {
+    state = ilike:::.ilike_env
+    state$describing = TRUE
+    on.exit(state$describing <- NULL)
+    withRestarts(withCallingHandlers(suppressMessages(ilike::SMC_with_MCMC(recipe, ...)),
+                                     ilike_prepared_run = function(c) invokeRestart("prepared", c$run$recipe$waste_free_chunk_size)), prepared = function(x) x)
+  }
+  expect_identical(chunk(), 4)                                                        # chains of 20 states
+  expect_identical(chunk(number_of_particles = 10000, waste_free_chains = 100), 1)    # chains longer than 64
+  expect_identical(chunk(number_of_particles = 100, waste_free_chains = 100), 64)     # chains of one state
+  expect_null(chunk(grain_size = 64))
   run = function(...) as.numeric(suppressMessages(ilike::SMC_with_MCMC(recipe, seed = 1, ...)))
   z = run()
   expect_identical(run(parallel = TRUE), z)

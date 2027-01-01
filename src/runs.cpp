@@ -1,6 +1,7 @@
 #include "runs.h"
 #include "entry_points.h"
 #include "hooks.h"
+#include "smc_mcmc_move.h" // (AdaptationRecord)
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -8,6 +9,9 @@
 
 namespace ilike
 {
+
+PreparedRun::PreparedRun() {}
+PreparedRun::~PreparedRun() {}
 
 // ---- the folder for the results
 
@@ -68,6 +72,12 @@ public:
   Options(const RunRequest &request, const RecipeValue &settings, bool ignore_unknown)
     : who(request.entry), given(request.options), values(RecipeValue::list())
   {
+    for (const std::string &name : this->given.names())
+    {
+      const std::vector<EntryOption> &known = entry_point(this->who).options;
+      if (std::none_of(known.begin(), known.end(), [&](const EntryOption &o) { return o.name == name; }))
+        ilike::stop(this->who + " has no option called " + name + ".");
+    }
     const std::vector<std::string> names = settings.names();
     const std::vector<std::string> set = names.empty() ? names : options_set_by_section(this->who, names, this->given.names(), ignore_unknown);
     for (const EntryOption &option : entry_point(this->who).options)
@@ -121,6 +131,15 @@ public:
     if (value < 0.0)
       ilike::stop(this->who + ": " + name + " is a number, 0 or more.");
     return size_t(value);
+  }
+  // a number of steps kept in memory: at least one. (More than a run has are as good as all of
+  // them; very large numbers, for which the engine cannot make room, end the program.)
+  size_t steps(const char *name) const
+  {
+    const size_t value = this->count(name);
+    if (value == 0)
+      ilike::stop(this->who + ": " + name + " is at least 1.");
+    return std::min(value, size_t(1000000));
   }
   bool flag(const char *name) const
   {
@@ -246,8 +265,95 @@ struct Preparation
     return found;
   }
 
+  // The SMC sequences of the section, as calls of built-in functions: {sequences: [{builtin, arguments}, ...]}.
+  // The variable is a text; another argument that is one is a constant's name. Null if there are none.
+  RecipeValue sequences(const std::string &name)
+  {
+    // (of a recipe in the old format, whose arguments are expressions of R: R has evaluated them)
+    if (!entry_of(this->recipe(), "ilike_evaluated_sequences").is_null())
+      return entry_of(this->recipe()["ilike_evaluated_sequences"], name.c_str());
+    RecipeValue found = RecipeValue::list();
+    const RecipeValue &methods = entry_of(this->recipe(), "method"), &constants = this->output.prepared.constants;
+    for (size_t i = 0; methods.is_list() && (i < methods.size()); ++i)
+    {
+      if (!methods[i].contains(name))
+        continue;
+      const RecipeValue &block = methods[i][name];
+      if (!block.contains("type") || !block.contains("variables") || !block.contains("parameters"))
+        continue;
+      RecipeValue arguments = RecipeValue::list();
+      const RecipeValue &variable = block["variables"], &given = block["parameters"];
+      if (!variable.is_string() || (variable.size() != 1) || !variable.as_string().empty())
+        arguments.push_back(variable);
+      for (size_t k = 0; k < given.size(); ++k)
+      {
+        const std::string &argument = given.name_of(k);
+        if (!given[k].is_string() || (given[k].size() != 1))
+        {
+          arguments.push_back(given[k], argument);
+          continue;
+        }
+        const std::string text = given[k].as_string();
+        if (text.empty())
+          continue;
+        const RecipeValue &constant = entry_of(constants, text.c_str());
+        if (constant.is_null() && argument.empty())
+          ilike::stop(name + " ilike::" + block["type"].as_string() + ": " + text + " uses " + text + ", which is not a run-time constant (in constants).");
+        arguments.push_back(constant.is_null() ? given[k] : constant, argument);
+      }
+      RecipeValue sequence = RecipeValue::list();
+      sequence.push_back(block["type"], "builtin");
+      sequence.push_back(arguments, "arguments");
+      found.push_back(sequence);
+    }
+    if (found.size() == 0)
+      return RecipeValue();
+    RecipeValue output = RecipeValue::list();
+    output.push_back(found, "sequences");
+    return output;
+  }
+
+  // With no sequence given: anneal from the prior (power 0) to the posterior (power 1) in one step.
+  // The power is a variable called power, set in every particle, so a model with a variable of that
+  // name has to give it another (its variable would be held at the power, and the evidence be wrong).
+  RecipeValue default_annealing()
+  {
+    const RecipeValue &taken = entry_of(this->recipe(), "power_is_a_variable");
+    if ((taken.kind() == RecipeValue::Kind::Logical) && (taken.size() == 1) && taken.as_bool())
+      ilike::stop("The algorithm section has no sequence, so the likelihood's power is called power, which is also a variable of this model. "
+                  "Give the power another name in the section, for example sequence = annealing(beta, [0, 1]).");
+    RecipeValue sequence = RecipeValue::list(), output = RecipeValue::list();
+    sequence.push_back("annealing", "builtin");
+    sequence.push_back(RecipeValue::list({"power", std::vector<double>{0.0, 1.0}}), "arguments");
+    output.push_back(RecipeValue::list({sequence}), "sequences");
+    return output;
+  }
+
+  // The target and the sequence of an SMC sampler, with their defaults
+  void smc_target_default(RecipeValue &target)
+  {
+    if (!target.is_null())
+      return;
+    this->message("No method set for adaptive sequence of target distributions in SMC: defaulting to moving directly from one distribution to another.");
+    target = RecipeValue::list();
+    target.push_back("positive", "method");
+  }
+  RecipeValue smc_sequence()
+  {
+    const RecipeValue sequence = this->sequences("smc_sequence");
+    if (!sequence.is_null())
+      return sequence;
+    this->message("No SMC sequence set. Defaulting to importance sampling with prior as proposal.");
+    return this->default_annealing();
+  }
+  RecipeValue method_or_none(const std::string &name)
+  {
+    const RecipeValue found = this->method(name);
+    return found.is_null() ? RecipeValue::list() : found;
+  }
+
   // an improper flat prior: the evidence has no meaning on its own
-  void warn_flat_evidence()
+  void warn_flat_evidence(const std::string &who)
   {
     const RecipeValue &flat = entry_of(this->request.recipe, "flat_priors");
     if (!flat.is_string() || (flat.size() == 0))
@@ -255,7 +361,7 @@ struct Preparation
     std::string names;
     for (const std::string &name : flat.strings())
       names += (names.empty() ? "" : ", ") + name;
-    this->warning(this->who() + ": the flat prior of " + names + " is improper, so the evidence is defined only up to a constant factor: "
+    this->warning(who + ": the flat prior of " + names + " is improper, so the evidence is defined only up to a constant factor: "
                   "do not compare it with that of a model with other priors.");
   }
 
@@ -417,6 +523,20 @@ RecipeValue method_with(const std::string &name, const std::string &value)
   return method;
 }
 
+// The values of variables in a list, as the engine takes them
+Parameters parameters_of(const RecipeValue &values)
+{
+  Parameters output;
+  for (size_t i = 0; values.is_list() && (i < values.size()); ++i)
+  {
+    const RecipeValue &value = values[i];
+    if (!value.is_numeric())
+      ilike::stop("The value of " + values.name_of(i) + " is not numeric.");
+    output[values.name_of(i)] = value.as_matrix();
+  }
+  return output;
+}
+
 // ---- the entry points
 
 void prepare_mcmc(Preparation &p)
@@ -505,9 +625,9 @@ void prepare_mcmc(Preparation &p)
   options.set("termination", termination);
   options.set("weights", weights);
   p.output.options = options.all();
-  p.output.run = [recipe, constants = p.output.prepared.constants, started, points = start.points, termination,
+  p.output.runner = [recipe, constants = p.output.prepared.constants, started, points = start.points, termination,
                   weights, chains = size_t(number_of_chains), parallel, grain_size = options.count("grain_size"),
-                  prefix = p.output.folder->prefix(), seed]() {
+                  prefix = p.output.folder->prefix(), seed](const RecipeValue &) {
     do_mcmc(recipe, constants, proposal_parameters(constants, recipe), started, points, termination, weights, chains, parallel, grain_size, prefix, size_t(seed));
     return RecipeValue();
   };
@@ -517,7 +637,7 @@ void prepare_importance_sampling(Preparation &p)
 {
   if (!p.prepare_the_recipe())
     return;
-  p.warn_flat_evidence();
+  p.warn_flat_evidence("IS");
   p.note_what_is_read();
   const Options options(p.request, p.output.prepared.settings, false);
   RecipeValue &recipe = p.recipe();
@@ -548,12 +668,281 @@ void prepare_importance_sampling(Preparation &p)
   const double seed = p.settle_seed(options["seed"]);
 
   p.output.options = options.all();
-  p.output.run = [recipe, constants = p.output.prepared.constants, holds, held_values = p.front_end.held_values,
+  p.output.runner = [recipe, constants = p.output.prepared.constants, holds, held_values = p.front_end.held_values,
                   points = options.count("number_of_importance_points"), parallel, grain_size = options.count("grain_size"),
-                  prefix = p.output.folder->prefix(), seed]() {
+                  prefix = p.output.folder->prefix(), seed](const RecipeValue &) {
     if (!holds)
       return do_importance_sampler(recipe, constants, proposal_parameters(constants, recipe), points, parallel, grain_size, prefix, size_t(seed));
     return do_importance_sampler_with_fixed_params(recipe, constants, proposal_parameters(constants, recipe), held_values, points, parallel, grain_size, prefix, size_t(seed));
+  };
+}
+
+// tree = node(...) in the section: divide-and-conquer SMC
+RecipeValue tree_of(const RecipeValue &recipe)
+{
+  const RecipeValue &methods = entry_of(recipe, "method");
+  for (size_t i = 0; methods.is_list() && (i < methods.size()); ++i)
+    if (methods[i].contains("dc_tree"))
+      return methods[i]["dc_tree"];
+  return RecipeValue();
+}
+
+// An SMC sampler with MCMC moves, or a tree of them: all that the engine is given, some of which may
+// be different from one run to the next
+struct SmcRun
+{
+  RecipeValue recipe, constants, termination, weights, sequence, target, smc_termination;
+  size_t particles = 0, iterations_to_store = 0, grain_size = 0;
+  bool write_each = true, parallel = false, tree = false;
+  std::string prefix;
+  double seed = 0.0;
+  std::function<std::vector<Parameters>()> continue_particles;
+
+  void change(const RecipeValue &changes)
+  {
+    const RecipeValue &entries = entry_of(changes, "recipe");
+    for (size_t i = 0; entries.is_list() && (i < entries.size()); ++i)
+      this->recipe.set(entries.name_of(i), entries[i]);
+    auto take = [&](const char *name, RecipeValue &value) { if (changes.contains(name)) value = changes[name]; };
+    take("sequence", this->sequence);
+    take("target", this->target);
+    take("smc_termination", this->smc_termination);
+    if (changes.contains("prefix"))
+      this->prefix = changes["prefix"].as_string();
+    if (changes.contains("add_to_seed"))
+      this->seed += changes["add_to_seed"].as_double();
+  }
+
+  RecipeValue run(std::unique_ptr<AdaptationRecord> &record) const
+  {
+    const Parameters proposal = proposal_parameters(this->constants, this->recipe);
+    if (this->tree)
+      return do_dc_smc(this->recipe, this->constants, proposal, this->particles, this->termination, this->weights, this->sequence, this->target,
+                       this->iterations_to_store, this->parallel, this->grain_size, this->prefix, size_t(this->seed));
+    return do_smc_mcmc_move(
+        this->recipe, this->constants, proposal, this->particles, this->termination, this->weights, this->sequence, this->target,
+        this->smc_termination, this->iterations_to_store, this->write_each, this->parallel, this->grain_size, this->prefix, size_t(this->seed),
+        [this](const std::string &kind) { return parameters_of(entry_of(this->recipe[kind], "start")); },
+        [this]() { return this->continue_particles ? this->continue_particles() : std::vector<Parameters>(); }, record);
+  }
+};
+
+// adapt = ... on a move of SMC: refused, since it does not leave the target unchanged
+void refuse_chain_adaptation(const RecipeValue &recipe)
+{
+  for (const std::string kind : {"m", "mh", "imh"})
+  {
+    const RecipeValue &moves = entry_of(recipe, (kind + "_proposal").c_str());
+    for (size_t i = 0; moves.is_list() && (i < moves.size()); ++i)
+    {
+      const RecipeValue &move = moves[i];
+      if (move.is_list() && (move.contains(kind + "_adaptor") || move.contains(kind + "_adaptors") || move.contains("adapt_" + kind + "_proposal") ||
+                             !entry_of(entry_of(move, (kind + "_elements").c_str()), "adapt").is_null()))
+        ilike::stop("adapt = ... on a move of SMC is not available: each particle's chain adapts from the beginning again at every step of the sequence, "
+                    "from the few states it visits there, and while it adapts it does not leave the target unchanged, so the estimate of the evidence is "
+                    "wrong, however many particles there are. Use smc_adapt = ... (such as gaussian()), which sets the move from all the particles before "
+                    "the step. adapt = ... is for MCMC(), which runs this section as it is.");
+    }
+  }
+}
+
+// whether a move is adapted to the particles
+bool moves_use_particles(const RecipeValue &recipe)
+{
+  for (const char *kind : {"m_proposal", "mh_proposal", "imh_proposal", "unadjusted_proposal"})
+  {
+    const RecipeValue &moves = entry_of(recipe, kind);
+    for (size_t i = 0; moves.is_list() && (i < moves.size()); ++i)
+      if (!entry_of(moves[i], "smc_adaptor").is_null() || !entry_of(entry_of(moves[i], "m_elements"), "smc_adapt").is_null())
+        return true;
+  }
+  return false;
+}
+
+void prepare_smc_with_mcmc(Preparation &p)
+{
+  if (!p.prepare_the_recipe())
+    return;
+  p.warn_flat_evidence("SMC_with_MCMC");
+  p.note_what_is_read();
+  Options options(p.request, p.output.prepared.settings, false);
+  const RecipeValue &weighting = options["weighting"];
+  if (!weighting.is_null() && (options.text("weighting") != "invariant"))
+    ilike::stop("SMC_with_MCMC: weighting = " + options.text("weighting") + " is not SMC with MCMC moves (weighting = invariant); run it with SMC().");
+
+  RecipeValue &recipe = p.recipe();
+  SmcRun run;
+  // divide-and-conquer SMC: each node an SMC with MCMC moves, run from its children's populations
+  const RecipeValue tree = tree_of(recipe);
+  run.tree = !tree.is_null();
+  const std::string estimator = options.text("estimator");
+  const bool unbiased = options.is_true("unbiased");
+  const double waste_free_chains = options.number("waste_free_chains");
+  const RecipeValue &rounds = options["rounds"]; // (checked by the front end, which makes them)
+  const bool one_round = rounds.is_numeric() && (rounds.size() == 1) && (rounds.as_double() == 1.0);
+  if (run.tree)
+  {
+    recipe.set("dc_tree", tree);
+    const std::string start = "SMC with tree = ...: ";
+    if (unbiased || (estimator != "product"))
+      ilike::stop(start + "the evidence is the product of the nodes' estimates (unbiased = TRUE and other estimators are not available).");
+    if (waste_free_chains > 0.0)
+      ilike::stop(start + "waste-free SMC is not available with a tree yet.");
+    if (options.number("initial_points") != 0.0)
+      ilike::stop(start + "initial_points is not available with a tree (each node draws its own first points).");
+    if (options.is_true("move_only_after_resampling"))
+      ilike::stop(start + "move_only_after_resampling is not available with a tree yet.");
+    if (!p.method("smc_termination").is_null())
+      ilike::stop(start + "each node runs its annealing to the end; termination = ... is not available.");
+    // (each node starts from its own prior or its own proposal)
+    if (!entry_of(recipe, "is_proposal").is_null())
+      ilike::stop(start + "a proposal belongs to a node, node(..., proposal = ...); the section's proposal (or the proposal argument) is not used with a tree.");
+  }
+
+  run.parallel = options.flag("parallel");
+  p.prepare_threads(run.parallel);
+  // surrogate factors (outside the target) are read only by the moves' screens (delayed acceptance);
+  // the sampler evaluates them in its first generation, and the moves keep them up to date
+  recipe.set("ilike_surrogates_allowed", true);
+  // smc_adapt = pass(eps, A): a screen's tolerance chosen from the particles
+  recipe.set("ilike_pass_allowed", true);
+  recipe.set("show_progress", options.is_true("progress"));
+  // the sequence variable's value at each step, in the result's "schedule" (with "cess" and "barrier"):
+  // another run can reuse it as a fixed schedule
+  if (options.is_true("record_schedule"))
+    recipe.set("record_schedule", true);
+  recipe.set("write_factor_output", options.flag("write_factor_output"));
+  p.store_variables(options["store"]);
+  recipe.set("waste_free_chains", waste_free_chains);
+  run.particles = options.count("number_of_particles");
+  run.grain_size = options.count("grain_size");
+  // waste-free chunks count chains, each of N/M states: by default about 64 particles' worth of chains,
+  // as in standard SMC (64 chains would put M <= 64 long chains in one chunk, on one thread). The first
+  // generation and the reweighting keep chunks of grain_size particles. (More chains than particles are
+  // refused by the engine.)
+  if ((waste_free_chains > 0.0) && !options.in_call("grain_size") && !p.output.prepared.settings.contains("grain_size"))
+    recipe.set("waste_free_chunk_size", std::max(1.0, std::ceil(double(run.grain_size) * waste_free_chains / double(run.particles))));
+  // the first generation from A points, each copied
+  const double initial_points = options.whole("initial_points", 0.0, "initial_points must be 0 or a positive whole number.");
+  if (initial_points > 0.0)
+  {
+    if (std::fmod(double(run.particles), initial_points) != 0.0)
+      ilike::stop("initial_points (" + number_text(initial_points) + ") must divide number_of_particles (" + number_text(double(run.particles)) + ").");
+    recipe.set("initial_points", initial_points);
+  }
+  // move only at the steps with resampling (as in SMC^2)
+  recipe.set("move_only_after_resampling", options.is_true("move_only_after_resampling"));
+  p.make_folder(options);
+  run.seed = p.settle_seed(options["seed"]);
+
+  run.termination = p.method("mcmc_termination");
+  if (run.termination.is_null())
+  {
+    p.message("No MCMC termination method provided: using default of 1 iteration.");
+    run.termination = method_with("iterations", "1");
+  }
+  run.target = p.method("adaptive_target");
+  // one particle (simulated annealing): its effective sample size is always 1, so an adaptive target
+  // cannot place the next target
+  if (!run.target.is_null() && (run.particles == 1))
+    ilike::stop("SMC_with_MCMC: with one particle an adaptive target (target = ...) cannot choose the next target (its effective sample size is always 1): "
+                "give a fixed schedule, e.g. annealing(power, [0, 1, 1000], steps = 2000).");
+  p.smc_target_default(run.target);
+  run.sequence = p.smc_sequence();
+  const RecipeValue &sequences = run.sequence["sequences"];
+  if ((sequences.size() == 1) && (sequences[0]["builtin"].as_string() == "parameter") && sequences[0]["arguments"].contains("factors"))
+    p.output.sequence_to_check = run.sequence;
+  for (size_t i = 0; i < sequences.size(); ++i)
+    p.output.over_data = p.output.over_data || (sequences[i]["builtin"].as_string() == "data");
+  run.smc_termination = p.method_or_none("smc_termination");
+  run.weights = p.method_or_none("mcmc_weights");
+  recipe.set("check_factor_index", options.flag("check_factor_index"));
+  recipe.set("smc_estimator", estimator);
+  refuse_chain_adaptation(recipe);
+
+  options.set("weighting", "invariant");
+  options.set("unbiased", unbiased);
+  options.set("termination", run.termination);
+  options.set("weights", run.weights);
+  options.set("sequence", run.sequence);
+  options.set("target", run.target);
+  options.set("smc_termination", run.smc_termination);
+  p.output.options = options.all();
+  p.output.seed = run.seed;
+  if (unbiased || !one_round)
+  {
+    RecipeValue several = RecipeValue::list();
+    for (const char *name : {"unbiased", "rounds", "round_growth", "record_schedule", "waste_free_chains", "number_of_particles", "sequence"})
+      several.push_back(p.output.options[name], name);
+    several.push_back(run.tree, "tree");
+    several.push_back(moves_use_particles(recipe), "adapts");
+    p.output.several_runs = several;
+  }
+  run.iterations_to_store = options.steps("smc_iterations_to_store");
+  run.write_each = options.flag("write_to_file_at_each_iteration");
+  run.prefix = p.output.folder->prefix();
+  run.constants = p.output.prepared.constants;
+  run.continue_particles = p.front_end.continue_particles;
+  run.recipe = recipe;
+  p.output.runner = [run, output = &p.output](const RecipeValue &changes) {
+    if (changes.is_null())
+      return run.run(output->adaptation_record);
+    SmcRun changed = run;
+    changed.change(changes);
+    return changed.run(output->adaptation_record);
+  };
+}
+
+void prepare_smc_marginal(Preparation &p)
+{
+  if (!p.prepare_the_recipe())
+    return;
+  p.warn_flat_evidence("SMC");
+  p.note_what_is_read();
+  Options options(p.request, p.output.prepared.settings, false);
+  // the two weightings of the kernel sampler
+  const std::string weighting = options["weighting"].is_null() ? "marginal" : options.text("weighting");
+  if ((weighting != "marginal") && (weighting != "backward"))
+    ilike::stop("SMC_marginal: weighting = " + weighting + " is not run by the kernel sampler (marginal or backward); run it with SMC().");
+  // the work at each particle that draws nothing (the target, the kernel's gradients and densities,
+  // the mixture) in parallel threads
+  const bool parallel = options.flag("parallel");
+  p.prepare_threads(parallel);
+  RecipeValue &recipe = p.recipe();
+  recipe.set("marginal_parallel", parallel);
+  const RecipeValue &grain_size = options["grain_size"];
+  if (!grain_size.is_numeric() || (grain_size.size() != 1) || !(grain_size.as_double() >= 1.0))
+    ilike::stop("SMC_marginal: grain_size is a number of particles, at least 1.");
+  recipe.set("marginal_grain_size", grain_size.as_double());
+  recipe.set("show_progress", options.is_true("progress"));
+  recipe.set("write_factor_output", options.flag("write_factor_output"));
+  p.store_variables(options["store"]);
+  p.make_folder(options);
+  const double seed = p.settle_seed(options["seed"]);
+
+  RecipeValue target = p.method("adaptive_target");
+  p.smc_target_default(target);
+  const RecipeValue sequence = p.smc_sequence(), smc_termination = p.method_or_none("smc_termination");
+  // the rejuvenation moves beside the kernel (weighting = backward): their termination (default one
+  // iteration) and weights
+  RecipeValue termination = p.method("mcmc_termination");
+  if (termination.is_null())
+    termination = method_with("iterations", "1");
+  const RecipeValue weights = p.method_or_none("mcmc_weights");
+
+  options.set("weighting", weighting);
+  options.set("termination", termination);
+  options.set("weights", weights);
+  options.set("sequence", sequence);
+  options.set("target", target);
+  options.set("smc_termination", smc_termination);
+  options.set("estimator", "product");
+  p.output.options = options.all();
+  p.output.runner = [recipe, constants = p.output.prepared.constants, particles = options.count("number_of_particles"), sequence, target, smc_termination,
+                     to_store = std::max(size_t(2), options.steps("smc_iterations_to_store")), write_each = options.flag("write_to_file_at_each_iteration"),
+                     prefix = p.output.folder->prefix(), seed, weighting, termination, weights](const RecipeValue &) {
+    return do_smc_marginal(recipe, constants, proposal_parameters(constants, recipe), particles, sequence, target, smc_termination, to_store,
+                           write_each, prefix, size_t(seed), weighting, termination, weights);
   };
 }
 
@@ -573,8 +962,8 @@ void prepare_evaluation(Preparation &p)
   if (!options["index"].is_numeric())
     ilike::stop("evaluate_log: index holds the numbers of factors, from 1.");
   p.output.options = options.all();
-  p.output.run = [recipe = p.recipe(), constants = p.output.prepared.constants, parameters = p.front_end.parameters,
-                  index = options["index"].as_ints(), prefix = p.output.folder->prefix(), seed]() {
+  p.output.runner = [recipe = p.recipe(), constants = p.output.prepared.constants, parameters = p.front_end.parameters,
+                  index = options["index"].as_ints(), prefix = p.output.folder->prefix(), seed](const RecipeValue &) {
     double sign = 0.0;
     RecipeValue result = RecipeValue::list();
     result.push_back(do_evaluate_log(recipe, constants, proposal_parameters(constants, recipe), parameters ? parameters() : Parameters(), index, prefix, size_t(seed), sign), "value");
@@ -586,14 +975,53 @@ void prepare_evaluation(Preparation &p)
 
 }
 
+std::string smc_weighting(const RecipeValue &recipe, const std::vector<std::string> &section, const RecipeValue &weighting)
+{
+  const RecipeValue &language = entry_of(recipe, "language");
+  const bool sections = language.is_string() && (language.as_string() == "ilike");
+  if (!sections && !section.empty())
+    ilike::stop("algorithm: only recipes in the ilike language have named algorithms.");
+  const int number = sections ? chosen_section(recipe, section) : -1;
+  const RecipeValue &chosen = (number >= 0) ? recipe["algorithms"][number] : nothing;
+  std::string found;
+  if (!weighting.is_null())
+    found = (weighting.is_string() && (weighting.size() == 1)) ? weighting.as_string() : "";
+  else if (!entry_of(entry_of(chosen, "settings"), "weighting").is_null())
+    found = chosen["settings"]["weighting"].as_string();
+  else
+    found = (entry_of(chosen, "smc_kernel").is_null() && entry_of(recipe, "smc_kernel").is_null()) ? "invariant" : "marginal";
+  // (a tree's nodes are SMC with MCMC moves)
+  if ((found != "invariant") && (!tree_of(chosen).is_null() || !tree_of(recipe).is_null()))
+    ilike::stop("SMC: with tree = ..., the weighting is each node's: node(..., weighting = " + found + ", kernel = k), k a move of the section of the form "
+                "metropolis_hastings(...) (the others are SMC with MCMC moves).");
+  if ((found != "invariant") && (found != "marginal") && (found != "backward"))
+    ilike::stop("SMC: weighting is \"invariant\", \"backward\" or \"marginal\".");
+  return found;
+}
+
 std::unique_ptr<PreparedRun> prepare_run(const RunRequest &request, const FrontEnd &front_end, std::vector<Told> &told)
 {
+  if (request.entry == "SMC")
+  {
+    // (one of the two samplers below, settled by the weighting)
+    const std::string weighting = smc_weighting(request.recipe, request.section, entry_of(request.options, "weighting"));
+    RunRequest chosen = request;
+    chosen.entry = (weighting == "invariant") ? "SMC_with_MCMC" : "SMC_marginal";
+    if (chosen.options.is_null())
+      chosen.options = RecipeValue::list();
+    chosen.options.set("weighting", weighting);
+    return prepare_run(chosen, front_end, told);
+  }
   std::unique_ptr<PreparedRun> output(new PreparedRun);
   Preparation preparation = {request, front_end, told, *output};
   if (request.entry == "MCMC")
     prepare_mcmc(preparation);
   else if (request.entry == "IS")
     prepare_importance_sampling(preparation);
+  else if (request.entry == "SMC_with_MCMC")
+    prepare_smc_with_mcmc(preparation);
+  else if (request.entry == "SMC_marginal")
+    prepare_smc_marginal(preparation);
   else if (request.entry == "evaluate_log")
     prepare_evaluation(preparation);
   else

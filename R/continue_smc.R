@@ -15,9 +15,8 @@ data_record = function(data)
 write_data_record = function(recipe, results_directory)
 {
   # (results_directory is the prefix of the results' files, inside the directory)
-  over_data = any(sapply(recipe$method, function(m) is.list(m) && is.list(m$smc_sequence) && identical(m$smc_sequence$type, "data")))
   directory = dirname(results_directory)
-  if (!over_data || !dir.exists(directory))
+  if (!dir.exists(directory))
     return(invisible(NULL))
   tryCatch(saveRDS(data_record(do_get_data(recipe)), file.path(directory, "ilike_data_record.rds")),
            error = function(e) NULL)

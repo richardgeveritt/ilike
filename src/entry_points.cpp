@@ -197,6 +197,13 @@ static std::vector<EntryPoint> make_entry_points()
     optional("weighting", "text", "How a moved particle is weighted: marginal or backward. Without it, marginal."),
     proposal(), grain_size(64.0, "particles")});
 
+  // one of the two above, settled by the weighting: it takes the options of both
+  std::vector<EntryOption> smc = all[all.size() - 2].options;
+  for (EntryOption &option : smc)
+    if (option.name == "weighting")
+      option.help = "How a moved particle is weighted: invariant, backward or marginal. Without it, as the section says, or marginal for one with a kernel and invariant for others.";
+  add("SMC", smc);
+
   add("PF", {
     results_name(), results_path(), write_factor_output(true), number_of_particles(), parallel(),
     iterations_to_store("smc_iterations_to_store"), write_at_each_iteration(), constants(), seed(),

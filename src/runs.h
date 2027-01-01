@@ -35,6 +35,8 @@ struct FrontEnd
   std::function<bool(const std::string &folder)> may_replace;
   // Values of variables: those at which a model is evaluated, and those held in a run
   std::function<Parameters()> parameters, held_values;
+  // The points from which a continued run starts, one for each particle
+  std::function<std::vector<Parameters>()> continue_particles;
 };
 
 // What the user is told while a run is prepared, in this order, also when it is refused.
@@ -74,16 +76,39 @@ private:
 
 struct PreparedRun
 {
+  PreparedRun();
+  ~PreparedRun();
+
   // (compile_again and given of PreparedRecipe: if set, there is nothing to run yet)
   PreparedRecipe prepared;
   // every option as it will be used, by name, with "seed" null if none was given; and the
   // methods read from the section ("termination", "weights")
   RecipeValue options;
   std::unique_ptr<ResultsFolder> folder;
-  // Runs it, once. The result is a named list whose first entry is "value" (null: the entry
-  // point has no value, only its folder).
-  std::function<RecipeValue()> run;
+  // For a method that makes several runs, each with run(changes): what it needs of the options
+  // and of the recipe (null: one run is all there is to do)
+  RecipeValue several_runs;
+  // The sequence of an SMC sampler, if it is parameter(..., factors = [...]): whether these are
+  // all the factors that change along it is checked by the front end (null: nothing to check)
+  RecipeValue sequence_to_check;
+  double seed = 0.0;
+  // whether the sequence of an SMC sampler goes over the data
+  bool over_data = false;
+  // The populations that the last run's adaptors were given, if it recorded them ("record_adaptation"
+  // in the recipe): for the front end to take, and to give back in the recipe of the next run
+  std::unique_ptr<AdaptationRecord> adaptation_record;
+
+  // Runs it. The result is a named list whose first entry is "value" (null: the entry point has
+  // no value, only its folder). changes: a list of what is to be different this time (null: nothing),
+  // for the SMC samplers with MCMC moves: "recipe" (entries to set), "sequence", "target",
+  // "smc_termination", "prefix" (of the results' files) and "add_to_seed".
+  RecipeValue run(const RecipeValue &changes = RecipeValue()) { return this->runner(changes); }
+  std::function<RecipeValue(const RecipeValue &)> runner;
 };
+
+// Which of the SMC samplers runs a section: "invariant" (SMC_with_MCMC), "backward" or "marginal"
+// (SMC_marginal). weighting: as given, or null for the section's own.
+std::string smc_weighting(const RecipeValue &recipe, const std::vector<std::string> &section, const RecipeValue &weighting);
 
 // told: filled in as the run is prepared
 std::unique_ptr<PreparedRun> prepare_run(const RunRequest &request, const FrontEnd &front_end, std::vector<Told> &told);

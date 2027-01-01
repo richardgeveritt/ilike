@@ -16,6 +16,9 @@ namespace ilike
 // that a language whose numbers are doubles holds it, and seed + 1, exactly.
 size_t default_seed();
 
+// A number as people write it: 15 significant digits at most, without those that say nothing.
+std::string number_text(double value);
+
 // Numbers that the front end keeps and does not copy into the value it gives:
 // their sizes only (one: a vector; none given: a vector of that length). For
 // long constants, which the preparation of a recipe passes on.
@@ -64,6 +67,10 @@ struct PreparedRecipe
 PreparedRecipe prepare_recipe(const RecipeValue &recipe, const std::vector<std::string> &section,
                               const RecipeValue &constants_given, const PreparationOptions &options,
                               std::vector<std::string> &warnings);
+
+// The section to run, as a place in the recipe's list "algorithms": that with the name given, or the
+// only one (-1: there is none).
+int chosen_section(const RecipeValue &recipe, const std::vector<std::string> &section);
 
 // Starting values (a list, one for each chain) against the declarations of the
 // parameters section: kind, sizes and range. Variables not declared, or not

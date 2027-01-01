@@ -692,7 +692,8 @@ moves_sampler_steps <- function(run, w, first, choice, resampling, iterations, e
 }
 
 # whether a move of the recipe is adapted to the particles
-uses_particles <- function(recipe) moves_use_particles(recipe)
+uses_particles <- function(recipe)
+  any(vapply(move_kinds, function(kind) any(vapply(recipe[[kind]], function(e) !is.null(e$smc_adaptor) || !is.null(e$m_elements$smc_adapt), logical(1))), logical(1)))
 
 kernel_sampler_steps <- function(run, w, first, sequence, choice, resampling, iterations, ending, sweep, kernel, plan = NULL, smoothing = NULL)
 {
