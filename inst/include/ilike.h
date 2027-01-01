@@ -7,6 +7,7 @@
 
 #include "parameters.h"
 #include "distributions.h"
+#include "ilike_cpp_distributions.h"
 #include "utils.h"
 #include "ilike_spectral.h"
 #include "ilike_model_interface.h"

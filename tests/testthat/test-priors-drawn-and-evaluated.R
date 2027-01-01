@@ -221,3 +221,21 @@ test_that("draws of beta and dirichlet with tiny parameters, and of large binomi
   expect_identical(of("m", 1) + of("m", 3) + of("m", 4), rep(60, n))
   expect_lt(abs(cov(of("m", 1), of("m", 3)) + 60*0.2*0.5), 0.35)
 })
+
+test_that("draws of vonmises with a huge concentration end, and lkj with a tiny shape has no NaN", {
+  f = p_file("model {", "  a ~ vonmises(0.5, 1e18)", "  R ~ lkj(0.001, 2)", "  S ~ lkj(0.002, 3)", "}")
+  name = basename(tempfile("draws_"))
+  on.exit(unlink(name, recursive = TRUE), add = TRUE)
+  n = 5000
+  suppressWarnings(suppressMessages(ilike::IS(f, number_of_importance_points = n, seed = 1, results_name = name)))
+  x = ilike::load_smc_output(name)
+  of = function(v, k = 1) x$Value[(x$ParameterName == v) & (x$Dimension == k)]
+  expect_false(anyNA(x$Value))
+  z = (of("a") - 0.5)*1e9
+  expect_lt(abs(mean(z)), 5/sqrt(n))
+  expect_equal(var(z), 1, tolerance = 0.1)
+  # (a correlation that is nearly always close to -1 or 1, each half of the time)
+  expect_identical(of("R", 1), rep(1, n))
+  expect_gt(mean(abs(of("R", 2)) > 0.99), 0.95)
+  expect_lt(abs(mean(of("R", 2))), 5/sqrt(n))
+})

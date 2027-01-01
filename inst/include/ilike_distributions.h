@@ -278,6 +278,9 @@ inline double ilike_model_rvonmises(RandomNumberGenerator &rng, double mu, doubl
   // Best & Fisher (1979)
   const double pi = 3.14159265358979323846;
   if (kappa < 1e-8) return mu + pi*(2.0*runif(rng) - 1.0);
+  // (so concentrated, it is the normal distribution, and below r would round to 1: from
+  // about 1e16 on nothing would be accepted, and the loop not end. A NaN gives NaN)
+  if (!(kappa <= 1e14)) return rnorm(rng, mu, 1.0/std::sqrt(kappa));
   double tau = 1.0 + std::sqrt(1.0 + 4.0*kappa*kappa);
   double rho = (tau - std::sqrt(2.0*tau))/(2.0*kappa);
   double r = (1.0 + rho*rho)/(2.0*rho);
@@ -523,8 +526,7 @@ inline arma::mat ilike_model_rlkj(RandomNumberGenerator &rng, double eta, size_t
     double b = eta + 0.5*(double(d) - 2.0 - double(k));
     for (size_t i = k + 1; i < d; ++i)
     {
-      double g1 = rgamma(rng, b, 1.0), g2 = rgamma(rng, b, 1.0);
-      P(k, i) = 2.0*g1/(g1 + g2) - 1.0;
+      P(k, i) = 2.0*ilike_model_rbeta(rng, b, b) - 1.0;
       double p = P(k, i);
       for (int l = int(k) - 1; l >= 0; --l)
         p = p*std::sqrt((1.0 - P(l, i)*P(l, i))*(1.0 - P(l, k)*P(l, k))) + P(l, i)*P(l, k);

@@ -158,6 +158,15 @@ chat assistant of its own. Its Results tab keeps the results in a folder for the
   `jl::f`. In C++ code, the density functions of ilike (`dnorm`, …) return the
   **log** density, and a log likelihood has the signature
   `double f(const Parameters &parameters, const Data &data)`.
+- In C++ there are draws `r…(rng, …)` and LOG densities `d…(x, …)`, with R's names and
+  arguments, for norm, tnorm, lnorm, exp, gamma (rate), pois, unif, beta, bern, binom,
+  nbinom, geom, t (`df` or `df, location, scale`), cauchy, chisq, invgamma, weibull,
+  laplace, logis, halfnorm, halfcauchy, halft, vonmises, dis (categories from 0),
+  multinom, dirichlet, mvnorm, mvt, wishart, invwishart, matnorm and lkj; example
+  `lang_cpp_distributions.ilike`. For others use Boost's with `rng`. Never draw with
+  R's or Rcpp's generators. Stop with `ilike::stop("…")`, print with
+  `ilike::message("…")`, and return the `weights` of moves as `arma::colvec`, not
+  Rcpp's `stop`, `Rcout` and `NumericVector`, which work only in R.
 - In C++, a copy of a `Parameters` (`Parameters q = parameters;`, `merge`, `duplicate`)
   shares its matrices with the original: writing `q["x"](0) = …` changes the caller's
   parameters even through `const Parameters &`, silently corrupting a run. Take

@@ -38,7 +38,7 @@ arma::mat prior_gradient_eval(const std::string &variable,
     grad(0, 0) = -(parameters["theta"][0] - prior_mean) / (prior_sd * prior_sd);
     return grad;
   } else {
-    Rcpp::stop("Unknown variable in prior gradient.");
+    ilike::stop("Unknown variable in prior gradient.");
   }
 }
 
@@ -55,7 +55,7 @@ arma::mat likelihood_gradient_eval(const std::string &variable,
     grad(0, 0) = arma::sum((y - parameters["theta"][0]) / (obs_sd * obs_sd));
     return grad;
   } else {
-    Rcpp::stop("Unknown variable in likelihood gradient.");
+    ilike::stop("Unknown variable in likelihood gradient.");
   }
 }
 }
