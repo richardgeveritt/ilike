@@ -27,6 +27,7 @@ weighted_moments <- function(output)
 }
 
 test_that("chunked IS with one chunk gives exactly the unchunked results and output", {
+  skip_if_not_installed("hdf5r")
   on.exit(unlink(c("chunk_one", "chunk_rich"), recursive = TRUE), add = TRUE)
 
   z_chunked = ilike::IS(chunk_recipe("test_gaussian_posterior.ilike"), results_name = "chunk_one",

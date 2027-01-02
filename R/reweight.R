@@ -286,7 +286,7 @@ reweight_points = function(sample, burn_in, who)
   {
     if (length(sample) != 1 || !dir.exists(sample))
       stop(paste(who, ": sample is the folder of a run's output, or its loaded output.", sep = ""), call. = FALSE)
-    sample = if (reweight_is_mcmc_folder(sample)) load_mcmc_output(sample) else load_smc_output(sample)
+    sample = if (is_mcmc_results(sample)) load_mcmc_output(sample) else load_smc_output(sample)
   }
   if (!is.data.frame(sample) || !all(c("ParameterName", "Dimension", "Value") %in% names(sample)))
     stop(paste(who, ": sample is a run's output in the long format (as load_mcmc_output or load_smc_output give it, ",
@@ -317,17 +317,6 @@ reweight_points = function(sample, burn_in, who)
   log_weights = log_weights - max(log_weights)
   log_weights = log_weights - log(sum(exp(log_weights)))
   list(points = unname(lapply(particles, rate_point)), log_weights = unname(log_weights))
-}
-
-# (GB20) whether a folder holds an MCMC run's output: MCMC records its burn-in and thinning in the file (C420)
-reweight_is_mcmc_folder = function(folder)
-{
-  path = padded_output_file(folder)
-  if (path == "")
-    return(FALSE)
-  h5f = hdf5r::H5File$new(path, mode = "r")
-  on.exit(try(h5f$close_all(), silent = TRUE), add = TRUE)
-  "mcmc_burn_in" %in% hdf5r::h5attr_names(h5f)
 }
 
 # (GB20) the recipe prepared for evaluations (its algorithm sections' settings are not an evaluation's)

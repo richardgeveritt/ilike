@@ -152,6 +152,7 @@ test_that("an imported file has its own constants, given from the outer run by t
 })
 
 test_that("nested output: inner SMC runs with different numbers of targets", {
+  skip_if_not_installed("hdf5r")
   # (C3320) each inner run chooses its own targets: a stored iteration holds
   # only the runs that reached it, each at its own value of the sequence
   skip_on_cran()

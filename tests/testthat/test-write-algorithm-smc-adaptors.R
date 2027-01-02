@@ -27,6 +27,7 @@ engine_runs = function(model, move, text, columns, variables, runs, iterations =
     {
       suppressWarnings(ilike::SMC(recipe, number_of_particles = P, seed = s, results_name = "r", progress = FALSE))
       # (read directly: load_smc_tuning() and load_smc_output() take most of the time of runs as small as these)
+      skip_if_not_installed("hdf5r")
       stored = hdf5r::H5File$new(file.path("r", "ilike_smc", "output.h5"), mode = "r")
       tuning = unlist(lapply(columns, function(v) as.numeric(stored[[paste0("tuning/1/", v)]]$read())))
       x = matrix(stored[[paste0("iteration/", length(powers), "/vector_points")]]$read(), ncol = P)

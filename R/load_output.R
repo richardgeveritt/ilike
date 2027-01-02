@@ -246,6 +246,16 @@ load_mcmc_output = function(results_directory,
   output
 }
 
+# What one HDF5 file holds, as it is stored, for methods that need more than the tables: a list of the datasets named in
+# ..., with NULL for those that are not there ("@name": an attribute of the file). A dataset with rows and columns is a
+# matrix with one column for each of its rows.
+stored_values <- function(path, ...)
+  read_stored_in_core(path.expand(path), c(...))
+
+# the names in a group of the file
+stored_names <- function(path, group = "/")
+  stored_names_in_core(path.expand(path), group)
+
 # The output file of a run of MCMC, IS, SMC, a particle filter or Laplace ("": none)
 padded_output_file <- function(results_directory)
 {

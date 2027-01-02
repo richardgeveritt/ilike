@@ -126,6 +126,7 @@ jump_log_pi = function(m) log(jump_prior[length(m)]) + sum(dnorm(m, 0, 1, log = 
 # the values of mu at a stored target, with the entries after the first k as they are in the file
 raw_mu = function(name, t)
 {
+  skip_if_not_installed("hdf5r")
   h = hdf5r::H5File$new(file.path(name, "ilike_smc", "output.h5"), "r")
   on.exit(h$close_all())
   names = h$attr_open("variable_names")$read()

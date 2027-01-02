@@ -313,3 +313,31 @@ read_table_in_core <- function(folder, name, who, targets = NULL, variable = NUL
     .Call(`_ilike_read_table_in_core`, folder, name, who, targets, variable)
 }
 
+read_pairs_in_core <- function(folder, record, times, nonzero) {
+    .Call(`_ilike_read_pairs_in_core`, folder, record, times, nonzero)
+}
+
+weighting_times_in_core <- function(meeting_times, cap, truncate, who) {
+    .Call(`_ilike_weighting_times_in_core`, meeting_times, cap, truncate, who)
+}
+
+weights_of_pairs_in_core <- function(time, of_x, meeting_time, burn_in, length, lag) {
+    .Call(`_ilike_weights_of_pairs_in_core`, time, of_x, meeting_time, burn_in, length, lag)
+}
+
+read_grouped_chains_in_core <- function(folder, groups) {
+    .Call(`_ilike_read_grouped_chains_in_core`, folder, groups)
+}
+
+describe_results_in_core <- function(folder) {
+    .Call(`_ilike_describe_results_in_core`, folder)
+}
+
+read_stored_in_core <- function(path, names) {
+    .Call(`_ilike_read_stored_in_core`, path, names)
+}
+
+stored_names_in_core <- function(path, group) {
+    .Call(`_ilike_stored_names_in_core`, path, group)
+}
+

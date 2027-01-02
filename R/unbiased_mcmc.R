@@ -287,37 +287,10 @@ read_unbiased_mcmc_info <- function(results_directory)
 unbiased_weighting_times <- function(tau, cap, capped, caller)
 {
   capped = match.arg(capped, c("refuse", "truncate"))
-  missing = which(is.na(tau))
-  if (base::length(missing) == 0)
-    return(tau)
-  if (capped == "refuse")
-    stop(paste0(caller, ": pair", if (base::length(missing) > 1) "s " else " ", paste(missing, collapse = ", "),
-                " did not meet by the cap, so there is no unbiased estimate. Rerun with a larger cap, or give capped = \"truncate\" ",
-                "for the truncated estimate (each such pair treated as met at the cap), which is biased."), call. = FALSE)
-  warning(paste0(caller, ": pair", if (base::length(missing) > 1) "s " else " ", paste(missing, collapse = ", "),
-                 " did not meet by the cap; they are treated as met at the cap (", cap, "), so the estimate is biased."), call. = FALSE)
-  tau[missing] = cap
-  tau
-}
-
-# The weights of the signed measure of one pair (Atchade & Jacob 2024,
-# section 2.4): for X's states at times t, and Y's at times s.
-unbiased_weights_x <- function(t, tau, k, l, L)
-{
-  v = function(t) (floor((t - k)/L) - ceiling(pmax(L, t - l)/L) + 1)/(l - k + 1)
-  w = ifelse((t >= k) & (t <= l), 1/(l - k + 1), 0)
-  correct = (t >= k + L) & (t <= tau - 1)
-  w[correct] = w[correct] + v(t[correct])
-  w
-}
-
-unbiased_weights_y <- function(s, tau, k, l, L)
-{
-  v = function(t) (floor((t - k)/L) - ceiling(pmax(L, t - l)/L) + 1)/(l - k + 1)
-  w = rep(0, base::length(s))
-  correct = (s >= k) & (s + L <= tau - 1)
-  w[correct] = -v(s[correct] + L)
-  w
+  found = weighting_times_in_core(as.integer(tau), if (is.na(cap)) 0L else as.integer(cap), capped == "truncate", caller)
+  if (nzchar(found$warning))
+    warning(found$warning, call. = FALSE)
+  found$times
 }
 
 #' Load the output of unbiased MCMC
@@ -343,26 +316,7 @@ load_unbiased_mcmc_output <- function(results_directory, nonzero = TRUE, capped 
   L = info$Lag[1]
   cap = info$Cap[1]
   weighting = unbiased_weighting_times(info$MeetingTime, cap, capped, "load_unbiased_mcmc_output")
-  output = load_mcmc_output(results_directory)
-  chain = as.integer(output$Chain)
-  pair = (chain + 1L) %/% 2L
-  is_x = (chain %% 2L) == 1L
-  time = as.integer(output$Iteration) - 1L
-  tau = weighting[pair]
-  weight = numeric(nrow(output))
-  weight[is_x] = unbiased_weights_x(time[is_x], tau[is_x], k, l, L)
-  weight[!is_x] = unbiased_weights_y(time[!is_x], tau[!is_x], k, l, L)
-  result = data.frame(Pair = pair,
-                      Chain = ifelse(is_x, "X", "Y"),
-                      Time = time,
-                      Weight = weight,
-                      ParameterName = output$ParameterName,
-                      Dimension = output$Dimension,
-                      Value = output$Value,
-                      stringsAsFactors = FALSE)
-  if (nonzero)
-    result = result[result$Weight != 0, , drop = FALSE]
-  rownames(result) = NULL
+  result = read_pairs_in_core(path.expand(results_directory), list(meeting_times = info$MeetingTime, burn_in = k, length = l, lag = L), weighting, nonzero)
   attr(result, "burn_in") = k
   attr(result, "length") = l
   attr(result, "lag") = L
@@ -381,33 +335,9 @@ load_unbiased_mcmc_budget_output <- function(results_directory, info, nonzero)
   l = info$Length[1]
   L = info$Lag[1]
   kept = info[info$Kept, , drop = FALSE]
-  parts = list()
-  for (r in sort(unique(kept$Round)))
-  {
-    output = load_mcmc_output(file.path(results_directory, paste0("round_", r)))
-    chain = as.integer(output$Chain)
-    round_pair = (chain + 1L) %/% 2L
-    in_round = kept[kept$Round == r, , drop = FALSE]
-    pair = match(round_pair, in_round$RoundPair)
-    rows = !is.na(pair)
-    output = output[rows, , drop = FALSE]
-    chain = chain[rows]
-    pair = match(in_round$Pair[pair[rows]], kept$Pair)
-    is_x = (chain %% 2L) == 1L
-    time = as.integer(output$Iteration) - 1L
-    tau = kept$MeetingTime[pair]
-    weight = numeric(nrow(output))
-    weight[is_x] = unbiased_weights_x(time[is_x], tau[is_x], k, l, L)
-    weight[!is_x] = unbiased_weights_y(time[!is_x], tau[!is_x], k, l, L)
-    parts[[base::length(parts) + 1]] = data.frame(Pair = pair, Chain = ifelse(is_x, "X", "Y"), Time = time, Weight = weight,
-                                                  ParameterName = output$ParameterName, Dimension = output$Dimension,
-                                                  Value = output$Value, stringsAsFactors = FALSE)
-  }
-  result = do.call(rbind, parts)
-  result = result[order(result$Pair), , drop = FALSE]
-  if (nonzero)
-    result = result[result$Weight != 0, , drop = FALSE]
-  rownames(result) = NULL
+  result = read_pairs_in_core(path.expand(results_directory),
+                              list(meeting_times = info$MeetingTime, burn_in = k, length = l, lag = L, round = info$Round, place = info$RoundPair,
+                                   kept = as.integer(info$Kept)), info$MeetingTime, nonzero)
   attr(result, "burn_in") = k
   attr(result, "length") = l
   attr(result, "lag") = L
@@ -701,9 +631,7 @@ unbiased_rao_blackwell_budget <- function(results_directory, info, parameter, di
     is_x = (chain[use] %% 2L) == 1L
     time = position[use] - 1L
     tau = kept$MeetingTime[index]
-    weight = numeric(sum(use))
-    weight[is_x] = unbiased_weights_x(time[is_x], tau[is_x], k, l, L)
-    weight[!is_x] = unbiased_weights_y(time[!is_x], tau[!is_x], k, l, L)
+    weight = weights_of_pairs_in_core(time, is_x, tau, k, l, L)
     sums = tapply(weight*value[use], factor(index, levels = seq_len(P)), sum)
     sums[is.na(sums)] = 0
     H = H + as.numeric(sums)
@@ -739,17 +667,15 @@ rao_blackwell_state_values <- function(base_dir, chain, position, element_value,
   # points include the element's values
   read_runs = function(file)
   {
-    h5 = hdf5r::H5File$new(file, mode = "r")
-    on.exit(h5$close_all(), add = TRUE)
-    times = sort(as.integer(names(h5[["iteration"]])))
-    points = lapply(times, function(t) as.matrix(h5[[paste0("iteration/", t, "/vector_points")]]$read()))
-    ancestors = lapply(times, function(t) {
-      name = paste0("iteration/", t, "/ancestor_index")
-      if (h5$exists(name)) as.numeric(h5[[name]]$read()) else numeric(0)
-    })
+    times = sort(as.integer(stored_names(file, "iteration")))
+    at = function(name) unname(stored_values(file, paste0("iteration/", times, "/", name)))
+    # (one row for each particle. A state of several elements has one column for each, and is refused below: the order of
+    # its path's elements is not the one assumed here)
+    points = lapply(at("vector_points"), function(p) if (nrow(p) == 1) t(p) else p)
+    ancestors = lapply(at("ancestor_index"), as.numeric)
     # (the final weights, normalised below within each run: the file's
     # normalised_log_weights of a nested run are not filled in)
-    final = as.numeric(h5[[paste0("iteration/", max(times), "/unnormalised_log_weights")]]$read())
+    final = stored_values(file, paste0("iteration/", max(times), "/unnormalised_log_weights"))[[1]]
     list(points = points, ancestors = ancestors, final = final)
   }
   for (factor_dir in factor_dirs)

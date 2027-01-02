@@ -39,6 +39,7 @@ written = function(file, parts, particles)
 # the stored generations of a run: list(X, W, A, k)
 generations = function(P)
 {
+  skip_if_not_installed("hdf5r")
   stored = hdf5r::H5File$new(file.path("r", "ilike_smc", "output.h5"), mode = "r")
   on.exit(stored$close_all())
   lapply(seq_along(powers), function(t)
@@ -178,7 +179,7 @@ engine_runs = function(lines, text, P, runs, N = 0, tuned = NULL)
     {
       log_z = suppressWarnings(ilike::SMC(recipe, number_of_particles = P, seed = seed, results_name = "r", progress = FALSE))
       g = generations(P)
-      tuning = if (!is.null(tuned)) { stored = hdf5r::H5File$new(file.path("r", "ilike_smc", "output.h5"), mode = "r"); v = stored[[paste0("tuning/1/", tuned, ".mean")]]$read(); stored$close_all(); v }
+      tuning = if (!is.null(tuned)) { skip_if_not_installed("hdf5r"); stored = hdf5r::H5File$new(file.path("r", "ilike_smc", "output.h5"), mode = "r"); v = stored[[paste0("tuning/1/", tuned, ".mean")]]$read(); stored$close_all(); v }
       unlink("r", recursive = TRUE)
       jumps = vapply(1:3, function(t) mean((g[[t + 1]]$X - g[[t]]$X[g[[t + 1]]$A, ])^2), 1)
       last = g[[4]]$X

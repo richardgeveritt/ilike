@@ -519,4 +519,97 @@ void read_table(const TableRequest &request, TableMaker &table, std::vector<std:
   TableReader(request, table).read(covariances);
 }
 
+RecipeValue describe_results(const std::string &folder)
+{
+  RecipeValue output = RecipeValue::list();
+  for (const char *kind : {"smc", "enk", "kf"})
+  {
+    const std::string path = folder + "/ilike_" + kind + "/output.h5";
+    if (!std::filesystem::exists(path))
+      continue;
+    const HighFive::File file(path, HighFive::File::ReadOnly);
+    const HighFive::Group top = file.getGroup("/");
+    for (const char *name : {"entry", "version"})
+      if (top.hasAttribute(std::string("ilike_") + name) && !output.contains(name))
+        output.set(name, attribute_of<std::string>(top, std::string("ilike_") + name).at(0));
+    if (top.hasAttribute("ilike_seed") && !output.contains("seed"))
+      output.set("seed", attribute_of<double>(top, "ilike_seed").at(0));
+    // (MCMC has recorded its burn-in for longer than its name)
+    if (top.hasAttribute("mcmc_burn_in"))
+      output.set("chains", true);
+    if (top.hasAttribute("mfds_own_transform"))
+      output.set("own_transform", true);
+  }
+  for (const char *name : {"chains", "own_transform"})
+    if (!output.contains(name))
+      output.set(name, false);
+  return output;
+}
+
+struct StoredFile::Opened
+{
+  HighFive::File file;
+  explicit Opened(const std::string &path) : file(path, HighFive::File::ReadOnly) {}
+};
+
+StoredFile::StoredFile(const std::string &path)
+{
+  if (!std::filesystem::exists(path))
+    ilike::stop("HDF5 output file not found: " + path);
+  this->opened.reset(new Opened(path));
+}
+
+StoredFile::~StoredFile() {}
+
+std::vector<std::string> StoredFile::names(const std::string &group) const
+{
+  return this->has(group) ? this->opened->file.getGroup(group).listObjectNames() : std::vector<std::string>();
+}
+
+bool StoredFile::has(const std::string &name) const
+{
+  if (name[0] == '@')
+    return this->opened->file.hasAttribute(name.substr(1));
+  // (asked step by step: HDF5 refuses a path whose first part is not there)
+  for (size_t slash = name.find('/', 1); slash != std::string::npos; slash = name.find('/', slash + 1))
+    if (!this->opened->file.exist(name.substr(0, slash)))
+      return false;
+  return (name == "/") || this->opened->file.exist(name);
+}
+
+bool StoredFile::is_text(const std::string &name) const
+{
+  const HighFive::DataType type = (name[0] == '@') ? this->opened->file.getAttribute(name.substr(1)).getDataType() : this->opened->file.getDataSet(name).getDataType();
+  return type.getClass() == HighFive::DataTypeClass::String;
+}
+
+std::vector<std::string> StoredFile::texts(const std::string &name) const
+{
+  return (name[0] == '@') ? attribute_of<std::string>(this->opened->file.getGroup("/"), name.substr(1)) : texts_of(this->opened->file.getDataSet(name));
+}
+
+std::vector<size_t> StoredFile::sizes(const std::string &name) const
+{
+  std::vector<size_t> shape = (name[0] == '@') ? this->opened->file.getAttribute(name.substr(1)).getSpace().getDimensions() : this->opened->file.getDataSet(name).getDimensions();
+  if (shape.empty())
+    return {1};
+  if (shape.size() > 2)
+    ilike::stop("The dataset " + name + " has more than two dimensions.");
+  std::reverse(shape.begin(), shape.end());
+  return shape;
+}
+
+void StoredFile::numbers(const std::string &name, double *values) const
+{
+  if (name[0] == '@')
+  {
+    const std::vector<double> found = attribute_of<double>(this->opened->file.getGroup("/"), name.substr(1));
+    std::copy(found.begin(), found.end(), values);
+    return;
+  }
+  const HighFive::DataSet dataset = this->opened->file.getDataSet(name);
+  if (dataset.getElementCount() > 0)
+    dataset.read_raw(values);
+}
+
 }

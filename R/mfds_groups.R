@@ -110,24 +110,4 @@ mfds_hierarchical = function(run, original, algorithm, folder, initial_values)
 # the chains of a hierarchical MFDS run, with the groups' parameters drawn
 # given the hyperparameters: what load_mcmc_output gives for its folder
 load_mfds_groups = function(folder, ...)
-{
-  stored = read_mfds_groups(folder)
-  chain = load_mcmc_output(file.path(folder, "hyperparameters"))
-  rows = nrow(stored$theta)
-  key = paste(chain$Chain, chain$Iteration)
-  template = chain[match(paste(stored$chain, stored$iteration), key), , drop = FALSE]
-  added = do.call(rbind, lapply(seq_len(nrow(stored$labels)), function(k) {
-    block = template
-    block$ParameterName = stored$labels$ParameterName[k]
-    block$Dimension = stored$labels$Dimension[k]
-    block$Value = stored$theta[, k]
-    block
-  }))
-  chain$ParameterName = as.character(chain$ParameterName)
-  out = rbind(chain, added)
-  out = out[order(out$Chain, out$Iteration), , drop = FALSE]
-  rownames(out) = NULL
-  attr(out, "burn_in") = attr(chain, "burn_in")
-  attr(out, "thin") = attr(chain, "thin")
-  out
-}
+  read_grouped_chains_in_core(path.expand(folder), if (!file.exists(file.path(folder, mfds_groups_file))) read_mfds_groups(folder))

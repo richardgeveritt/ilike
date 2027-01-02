@@ -185,29 +185,15 @@ fitted_proposal_entry = function(x, compiled)
 
 # whether a folder of results was written by MCMC (which records its burn-in)
 is_mcmc_results = function(folder)
-{
-  path = padded_output_file(folder)
-  if (path == "")
-    return(FALSE)
-  h5f = hdf5r::H5File$new(path, mode = "r")
-  on.exit(try(h5f$close_all(), silent = TRUE), add = TRUE)
-  "mcmc_burn_in" %in% hdf5r::h5attr_names(h5f)
-}
+  describe_results_in_core(path.expand(folder))$chains
 
 # MFDS with transform = cpp::f: its prior statements describe the Gaussian
 # before the transformation, so the file means another model elsewhere
 
 refuse_own_transform = function(folder)
 {
-  path = file.path(folder, "ilike_enk", "output.h5")
-  own = file.exists(file.path(folder, "own_transform")) # (how earlier versions mark it)
-  if (!own && file.exists(path))
-  {
-    h5f = hdf5r::H5File$new(path, mode = "r")
-    on.exit(try(h5f$close_all(), silent = TRUE), add = TRUE)
-    own = "mfds_own_transform" %in% hdf5r::h5attr_names(h5f)
-  }
-  if (own)
+  # (own_transform: the mark of earlier versions)
+  if (describe_results_in_core(path.expand(folder))$own_transform || file.exists(file.path(folder, "own_transform")))
     stop("fit_proposal: this MFDS run used transform = cpp::f, with which the file's prior is that of the Gaussian before the ",
          "transformation, so the same file means another model to IS, SMC and MCMC. Write the transformation as a deterministic node ",
          "(u ~ norm(0, 1), theta <- exp(u)) instead.", call. = FALSE)

@@ -2,6 +2,7 @@
 
 record_attributes = function(folder, kind = "ilike_smc")
 {
+  skip_if_not_installed("hdf5r")
   h5f = hdf5r::H5File$new(file.path(folder, kind, "output.h5"), mode = "r")
   on.exit(h5f$close_all())
   hdf5r::h5attributes(h5f)
@@ -77,6 +78,7 @@ test_that("a run that is stopped leaves its record", {
 })
 
 test_that("the pairs of unbiased MCMC are in a file that any language reads, and the earlier CSV still loads", {
+  skip_if_not_installed("hdf5r")
   f = record_model("algorithm pairs { move m = metropolis(norm_rw(theta, 1)) }")
   on.exit(unlink(f))
   r = ilike::compile(f)

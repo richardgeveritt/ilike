@@ -104,14 +104,12 @@ zero_variance = function(results_directory, f = NULL, degree = 1, gradients = "e
     h5_path = file.path(results_directory, "ilike_smc", "output.h5")
     if (!file.exists(h5_path))
       stop(paste("HDF5 output file not found:", h5_path))
-    h5f = hdf5r::H5File$new(h5_path, mode = "r")
-    on.exit(try(h5f$close_all(), silent = TRUE), add = TRUE)
     # (C597) records on a transformed scale are tgradient_<v>: (x, z, g), the
     # control variates made on z (where the chain samples, and the tails
     # vanish), f evaluated at the model-scale point x
-    attributes = hdf5r::h5attr_names(h5f)
-    plain = if ("gradient_variables" %in% attributes) h5f$attr_open("gradient_variables")$read() else character(0)
-    transformed = if ("tgradient_variables" %in% attributes) h5f$attr_open("tgradient_variables")$read() else character(0)
+    recorded_in = stored_values(h5_path, "@gradient_variables", "@tgradient_variables", "gradient_variables", "tgradient_variables")
+    plain = c(recorded_in[["@gradient_variables"]], recorded_in$gradient_variables) # (a long list is a dataset)
+    transformed = c(recorded_in[["@tgradient_variables"]], recorded_in$tgradient_variables)
     recorded = c(plain, transformed)
     if (length(recorded) == 0)
       stop("zero_variance: the output holds no stored gradients (give the langevin or adaptive_langevin move zero_variance = true).")
@@ -120,9 +118,9 @@ zero_variance = function(results_directory, f = NULL, degree = 1, gradients = "e
     if ((length(variables) != 1) || !(variables %in% recorded))
       stop("zero_variance: with stored gradients, variables is one recorded variable (recorded: ", paste(recorded, collapse = ", "), ").")
     on_transformed = variables %in% transformed
-    targets = sort(as.integer(names(h5f[["iteration"]])))
-    raw = h5f[[paste0("iteration/", max(targets), if (on_transformed) "/tgradient_" else "/gradient_", variables)]]$read()
-    values = if (is.matrix(raw)) t(raw) else matrix(raw, nrow = 1)
+    target = max(as.integer(stored_names(h5_path, "iteration")))
+    # (one row for each point)
+    values = t(stored_values(h5_path, paste0("iteration/", target, if (on_transformed) "/tgradient_" else "/gradient_", variables))[[1]])
     values = values[values[, 2] > burn_in, , drop = FALSE]
     if (on_transformed)
     {

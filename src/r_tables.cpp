@@ -1,6 +1,7 @@
 // Tables of results as R's data frames: the reader (results_reader.h) fills R's own vectors.
 
 #include <RcppArmadillo.h>
+#include "recipe_from_r.h"
 #include "results_reader.h"
 #include "hooks.h"
 #include <deque>
@@ -168,4 +169,109 @@ Rcpp::List read_table_in_core(const std::string &folder, const std::string &name
     output.attr("covariances") = matrices;
   }
   return output;
+}
+
+namespace
+{
+
+ilike::PairsRecord pairs_from_R(const Rcpp::List &record)
+{
+  ilike::PairsRecord output;
+  output.meeting_times = Rcpp::as<std::vector<int>>(record["meeting_times"]);
+  output.burn_in = Rcpp::as<int>(record["burn_in"]);
+  output.length = Rcpp::as<int>(record["length"]);
+  output.lag = Rcpp::as<int>(record["lag"]);
+  output.in_rounds = record.containsElementNamed("round");
+  if (output.in_rounds)
+  {
+    output.round = Rcpp::as<std::vector<int>>(record["round"]);
+    output.place = Rcpp::as<std::vector<int>>(record["place"]);
+    output.kept = Rcpp::as<std::vector<int>>(record["kept"]);
+  }
+  return output;
+}
+
+}
+
+// The states of the chains of unbiased MCMC with their weights (read_pairs()). record: a list of
+// meeting_times, burn_in, length and lag, and under a budget round, place and kept.
+// [[Rcpp::export(rng = false)]]
+Rcpp::List read_pairs_in_core(const std::string &folder, const Rcpp::List &record, const std::vector<int> &times, bool nonzero)
+{
+  DataFrameMaker table;
+  ilike::read_pairs(folder, pairs_from_R(record), times, nonzero, table);
+  return table.finish();
+}
+
+// list(times, warning): the meeting times to weight by (weighting_times()), and what to tell ("": nothing)
+// [[Rcpp::export(rng = false)]]
+Rcpp::List weighting_times_in_core(const std::vector<int> &meeting_times, int cap, bool truncate, const std::string &who)
+{
+  std::string warning;
+  const std::vector<int> times = ilike::weighting_times(meeting_times, cap, truncate, who, warning);
+  return Rcpp::List::create(Rcpp::Named("times") = times, Rcpp::Named("warning") = warning);
+}
+
+// The weight of each state of pairs of chains (weight_of_x(), weight_of_y()).
+// [[Rcpp::export(rng = false)]]
+Rcpp::NumericVector weights_of_pairs_in_core(const Rcpp::NumericVector &time, const Rcpp::LogicalVector &of_x, const Rcpp::NumericVector &meeting_time,
+                                             double burn_in, double length, double lag)
+{
+  Rcpp::NumericVector output(time.size());
+  for (R_xlen_t i = 0; i < time.size(); ++i)
+    output[i] = of_x[i] ? ilike::weight_of_x(time[i], meeting_time[i], burn_in, length, lag) : ilike::weight_of_y(time[i], meeting_time[i], burn_in, length, lag);
+  return output;
+}
+
+// The chains of MFDS on a hierarchical model (read_grouped_chains()); groups: NULL, or as an earlier version stored them.
+// [[Rcpp::export(rng = false)]]
+Rcpp::List read_grouped_chains_in_core(const std::string &folder, SEXP groups)
+{
+  DataFrameMaker table;
+  const ilike::OutputSummary found = ilike::read_grouped_chains(folder, ilike::value_from_R(groups), table);
+  Rcpp::List output = table.finish();
+  output.attr("burn_in") = found.burn_in;
+  output.attr("thin") = found.thin;
+  return output;
+}
+
+// What a results folder says of its run (describe_results()).
+// [[Rcpp::export(rng = false)]]
+SEXP describe_results_in_core(const std::string &folder)
+{
+  return ilike::recipe_to_R(ilike::describe_results(folder));
+}
+
+// Datasets of one file as they are stored, by name, and attributes of the file, as "@name": NULL for what is not
+// there. A dataset with rows and columns is a matrix with one column for each row of the dataset.
+// [[Rcpp::export(rng = false)]]
+Rcpp::List read_stored_in_core(const std::string &path, const std::vector<std::string> &names)
+{
+  const ilike::StoredFile file(path);
+  Rcpp::List output(names.size());
+  for (size_t i = 0; i < names.size(); ++i)
+  {
+    if (!file.has(names[i]))
+      continue;
+    if (file.is_text(names[i]))
+    {
+      output[i] = Rcpp::wrap(file.texts(names[i]));
+      continue;
+    }
+    const std::vector<size_t> sizes = file.sizes(names[i]);
+    Rcpp::NumericVector values(Rcpp::no_init(R_xlen_t(sizes[0]) * R_xlen_t(sizes.size() > 1 ? sizes[1] : 1)));
+    file.numbers(names[i], REAL(values));
+    if (sizes.size() > 1)
+      values.attr("dim") = Rcpp::IntegerVector::create(int(sizes[0]), int(sizes[1]));
+    output[i] = values;
+  }
+  output.attr("names") = Rcpp::wrap(names);
+  return output;
+}
+
+// The names of the datasets and groups in a group of a file ("/": its top).
+// [[Rcpp::export(rng = false)]]
+std::vector<std::string> stored_names_in_core(const std::string &path, const std::string &group)
+{
+  return ilike::StoredFile(path).names(group);
 }

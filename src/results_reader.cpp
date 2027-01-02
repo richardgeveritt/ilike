@@ -2,6 +2,7 @@
 #include "held_table.h"
 #include "pareto_smoothing.h"
 #include "results_datasets.h"
+#include "results_record.h"
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -89,6 +90,19 @@ public:
 
   Layout layout;
   OutputSummary summary;
+
+  // The numbers of a point, in the order of the wide table's columns: variable and place in it (from 1)
+  std::vector<std::pair<std::string, int>> numbers_of_a_point() const
+  {
+    std::vector<std::pair<std::string, int>> output;
+    for (size_t v = 0; v < this->variables.size(); ++v)
+      for (size_t j = 1; j <= this->sizes[v]; ++j)
+        output.emplace_back(this->variables[v], int(j));
+    for (size_t j = 1; this->reparameterised && (j <= this->A.n_rows); ++j)
+      output.emplace_back(this->theta, int(j));
+    return output;
+  }
+  size_t stored_numbers() const { return this->width; } // (the others are made from these)
 
   // Closes the file until the table is filled (there may be more files than a process can have open)
   void close()
@@ -820,6 +834,298 @@ private:
   }
 };
 
+}
+
+namespace
+{
+
+// A file's points, one row each, and where each of their numbers belongs: to be written in another order.
+struct HeldPoints
+{
+  HeldTable table;
+  OutputSummary summary;
+  std::vector<std::pair<std::string, int>> numbers;
+  size_t stored = 0; // the first of numbers are stored; the rest are of a reparameterised model's own variable
+  std::vector<std::string> index; // the columns that are not numbers of the point
+  std::vector<const std::vector<double> *> values; // the column of each number
+};
+
+std::unique_ptr<HeldPoints> held_chains(const std::string &path, double missing)
+{
+  if (!std::filesystem::exists(path))
+    ilike::stop("HDF5 output file not found: " + path);
+  std::unique_ptr<HeldPoints> held(new HeldPoints);
+  held->table.missing = missing;
+  OutputRequest request;
+  request.path = path;
+  request.as_chains = true;
+  request.wide = true;
+  OutputReader reader(request, held->table);
+  const std::vector<Block> blocks = make_columns(held->table, {&reader.layout});
+  reader.fill(blocks[0]);
+  held->summary = reader.summary;
+  held->numbers = reader.numbers_of_a_point();
+  held->stored = reader.stored_numbers();
+  const size_t others = held->table.names.size() - held->numbers.size();
+  held->index.assign(held->table.names.begin(), held->table.names.begin() + long(others));
+  for (size_t j = 0; j < held->numbers.size(); ++j)
+    held->values.push_back(&held->table.real.at(held->table.names[others + j]));
+  return held;
+}
+
+// the distinct names of the numbers, and the number of each one's name
+std::vector<std::string> distinct_names(const std::vector<std::pair<std::string, int>> &numbers, std::vector<int> &which)
+{
+  std::vector<std::string> names;
+  for (const auto &number : numbers)
+  {
+    const auto found = std::find(names.begin(), names.end(), number.first);
+    which.push_back(int(found - names.begin()));
+    if (found == names.end())
+      names.push_back(number.first);
+  }
+  return names;
+}
+
+double correction(double t, double burn_in, double length, double lag)
+{
+  return (std::floor((t - burn_in) / lag) - std::ceil(std::max(lag, t - length) / lag) + 1.0) / (length - burn_in + 1.0);
+}
+
+}
+
+double weight_of_x(double t, double meeting_time, double burn_in, double length, double lag)
+{
+  double weight = ((t >= burn_in) && (t <= length)) ? 1.0 / (length - burn_in + 1.0) : 0.0;
+  if ((t >= burn_in + lag) && (t <= meeting_time - 1.0))
+    weight += correction(t, burn_in, length, lag);
+  return weight;
+}
+
+double weight_of_y(double t, double meeting_time, double burn_in, double length, double lag)
+{
+  return ((t >= burn_in) && (t + lag <= meeting_time - 1.0)) ? -correction(t + lag, burn_in, length, lag) : 0.0;
+}
+
+std::vector<int> weighting_times(const std::vector<int> &meeting_times, int cap, bool truncate, const std::string &who, std::string &warning)
+{
+  std::vector<int> times = meeting_times;
+  std::string names;
+  size_t many = 0;
+  for (size_t i = 0; i < times.size(); ++i)
+    if (times[i] == not_met)
+    {
+      names += (many++ == 0 ? "" : ", ") + std::to_string(i + 1);
+      times[i] = cap;
+    }
+  if (many == 0)
+    return times;
+  const std::string start = who + ": pair" + (many > 1 ? "s " : " ") + names + " did not meet by the cap";
+  if (!truncate)
+    ilike::stop(start + ", so there is no unbiased estimate. Rerun with a larger cap, or give capped = \"truncate\" for the truncated estimate (each such pair "
+                        "treated as met at the cap), which is biased.");
+  warning = start + "; they are treated as met at the cap (" + std::to_string(cap) + "), so the estimate is biased.";
+  return times;
+}
+
+bool read_pairs_record(const std::string &folder, PairsRecord &record)
+{
+  const RecipeValue found = read_values(folder + "/unbiased_mcmc.h5", "unbiased_mcmc");
+  if (found.is_null())
+    return false;
+  const RecipeValue &pairs = found["pairs"];
+  record.meeting_times = pairs["MeetingTime"].as_ints();
+  record.burn_in = found["burn_in"].as_int();
+  record.length = found["length"].as_int();
+  record.lag = found["lag"].as_int();
+  record.in_rounds = found.contains("budget");
+  if (record.in_rounds)
+  {
+    record.round = pairs["Round"].as_ints();
+    record.place = pairs["RoundPair"].as_ints();
+    record.kept = pairs["Kept"].as_ints();
+  }
+  return true;
+}
+
+void read_pairs(const std::string &folder, const PairsRecord &record, const std::vector<int> &times, bool nonzero, TableMaker &table)
+{
+  // the files, and for each the final number and meeting time of the pairs in it (number 0: not kept)
+  struct File
+  {
+    std::unique_ptr<HeldPoints> held;
+    std::vector<int> number, time;
+  };
+  std::vector<File> files;
+  auto add = [&](const std::string &in) {
+    files.emplace_back();
+    files.back().held = held_chains(in + "/ilike_smc/output.h5", table.missing);
+    files.back().number.assign((files.back().held->summary.chains + 1) / 2, 0);
+    files.back().time = files.back().number;
+  };
+  if (!record.in_rounds)
+  {
+    add(folder);
+    for (size_t p = 0; p < files[0].number.size(); ++p)
+    {
+      files[0].number[p] = int(p + 1);
+      files[0].time[p] = times.at(p);
+    }
+  }
+  else
+  {
+    std::map<int, size_t> file_of_round;
+    for (size_t p = 0; p < record.round.size(); ++p)
+      if (record.kept.at(p) == 1)
+        file_of_round[record.round[p]] = 0;
+    for (auto &round : file_of_round)
+    {
+      round.second = files.size();
+      add(folder + "/round_" + std::to_string(round.first));
+    }
+    int number = 0;
+    for (size_t p = 0; p < record.round.size(); ++p)
+      if (record.kept[p] == 1)
+      {
+        File &file = files[file_of_round[record.round[p]]];
+        file.number.at(size_t(record.place.at(p) - 1)) = ++number;
+        file.time.at(size_t(record.place[p] - 1)) = times.at(p);
+      }
+  }
+
+  // runs of consecutive points of one chain, each written as the numbers from one to another
+  struct Piece
+  {
+    size_t file;
+    int pair;
+    bool of_x;
+    size_t first, last; // points
+    size_t from, to; // numbers of a point
+  };
+  std::vector<Piece> pieces;
+  std::vector<std::vector<double>> weights(files.size());
+  size_t rows = 0;
+  for (size_t f = 0; f < files.size(); ++f)
+  {
+    const HeldPoints &held = *files[f].held;
+    const std::vector<int> &chain = held.table.integer.at("Chain"), &iteration = held.table.integer.at("Iteration");
+    weights[f].resize(held.table.rows);
+    for (size_t i = 0; i < held.table.rows; ++i)
+    {
+      const double tau = files[f].time[size_t((chain[i] - 1) / 2)], t = iteration[i] - 1;
+      weights[f][i] = (chain[i] % 2 == 1) ? weight_of_x(t, tau, record.burn_in, record.length, record.lag) : weight_of_y(t, tau, record.burn_in, record.length, record.lag);
+    }
+    const size_t all = held.numbers.size();
+    for (const auto &part : {std::make_pair(size_t(0), held.stored), std::make_pair(held.stored, all)})
+      for (size_t i = 0; (part.first < part.second) && (i < held.table.rows);)
+      {
+        size_t end = i + 1;
+        while ((end < held.table.rows) && (chain[end] == chain[i]))
+          ++end;
+        const int pair = files[f].number[size_t((chain[i] - 1) / 2)];
+        if (pair > 0)
+        {
+          pieces.push_back({f, pair, chain[i] % 2 == 1, i, end, part.first, part.second});
+          for (size_t j = i; j < end; ++j)
+            if (!nonzero || (weights[f][j] != 0.0))
+              rows += part.second - part.first;
+        }
+        i = end;
+      }
+  }
+  if (record.in_rounds)
+    std::stable_sort(pieces.begin(), pieces.end(), [](const Piece &a, const Piece &b) { return a.pair < b.pair; });
+
+  Layout layout;
+  layout.rows = rows;
+  std::vector<int> which;
+  const std::vector<std::pair<std::string, int>> &numbers = files.at(0).held->numbers; // (the same model in every file)
+  const std::vector<std::string> names = distinct_names(numbers, which);
+  layout.add("Pair", ColumnKind::Integer);
+  layout.add("Chain", ColumnKind::Text, {"X", "Y"});
+  layout.add("Time", ColumnKind::Integer);
+  layout.add("Weight", ColumnKind::Real);
+  layout.add("ParameterName", ColumnKind::Text, names);
+  layout.add("Dimension", ColumnKind::Integer);
+  layout.add("Value", ColumnKind::Real);
+  const Block block = make_columns(table, {&layout})[0];
+  int *pair = block.integers("Pair"), *time = block.integers("Time"), *dimension = block.integers("Dimension");
+  double *weight = block.reals("Weight"), *value = block.reals("Value");
+  size_t row = 0;
+  for (const Piece &piece : pieces)
+  {
+    const HeldPoints &held = *files[piece.file].held;
+    const std::vector<int> &iteration = held.table.integer.at("Iteration");
+    const size_t start = row, each = piece.to - piece.from;
+    for (size_t i = piece.first; i < piece.last; ++i)
+    {
+      if (nonzero && (weights[piece.file][i] == 0.0))
+        continue;
+      for (size_t j = piece.from; j < piece.to; ++j, ++row)
+      {
+        pair[row] = piece.pair;
+        time[row] = iteration[i] - 1;
+        weight[row] = weights[piece.file][i];
+        dimension[row] = numbers[j].second;
+        value[row] = (*held.values[j])[i];
+      }
+    }
+    block.texts("Chain").fill(start, {piece.of_x ? 0 : 1}, row - start);
+    block.texts("ParameterName").fill(start, std::vector<int>(which.begin() + long(piece.from), which.begin() + long(piece.to)), (row - start) / each);
+  }
+}
+
+OutputSummary read_grouped_chains(const std::string &folder, const RecipeValue &given, TableMaker &table)
+{
+  const RecipeValue groups = given.is_null() ? read_values(folder + "/groups.h5", "groups") : given;
+  if (groups.is_null())
+    ilike::stop("There is no output of MFDS on a hierarchical model in " + folder + ".");
+  const std::unique_ptr<HeldPoints> held = held_chains(folder + "/hyperparameters/ilike_smc/output.h5", table.missing);
+  const std::vector<int> chain = groups["chain"].as_ints(), iteration = groups["iteration"].as_ints(), dimensions = groups["labels"]["Dimension"].as_ints();
+  const std::vector<std::string> labels = groups["labels"]["ParameterName"].as_strings();
+  const arma::mat values = groups["theta"].as_matrix(); // (one row for each point, one column for each label)
+  const std::vector<int> &chains = held->table.integer.at("Chain"), &iterations = held->table.integer.at("Iteration");
+  const size_t points = held->table.rows, own = held->numbers.size(), each = own + labels.size();
+  std::map<std::pair<int, int>, size_t> stored;
+  for (size_t i = 0; i < chain.size(); ++i)
+    stored.emplace(std::make_pair(chain[i], iteration.at(i)), i);
+  if ((stored.size() != points) || (values.n_rows != chain.size()) || (values.n_cols != labels.size()) || (dimensions.size() != labels.size()))
+    ilike::stop("The groups' parameters in " + folder + " are not those of its chains.");
+
+  std::vector<std::pair<std::string, int>> numbers = held->numbers;
+  for (size_t k = 0; k < labels.size(); ++k)
+    numbers.emplace_back(labels[k], dimensions[k]);
+  std::vector<int> which;
+  const std::vector<std::string> names = distinct_names(numbers, which);
+  Layout layout;
+  layout.rows = points * each;
+  for (const std::string &name : held->index)
+    layout.add(name, (held->table.real.count(name) > 0) ? ColumnKind::Real : ColumnKind::Integer);
+  layout.add("ParameterName", ColumnKind::Text, names);
+  layout.add("Dimension", ColumnKind::Integer);
+  layout.add("Value", ColumnKind::Real);
+  const Block block = make_columns(table, {&layout})[0];
+  for (const std::string &name : held->index)
+    for (size_t i = 0; i < points; ++i)
+      if (held->table.real.count(name) > 0)
+        std::fill_n(block.reals(name) + i * each, each, held->table.real[name][i]);
+      else
+        std::fill_n(block.integers(name) + i * each, each, held->table.integer[name][i]);
+  block.texts("ParameterName").fill(0, which, points);
+  int *dimension = block.integers("Dimension");
+  double *value = block.reals("Value");
+  for (size_t i = 0; i < points; ++i)
+  {
+    const auto found = stored.find(std::make_pair(chains[i], iterations[i]));
+    if (found == stored.end())
+      ilike::stop("The groups' parameters in " + folder + " are not those of its chains.");
+    for (size_t j = 0; j < each; ++j)
+    {
+      dimension[i * each + j] = numbers[j].second;
+      value[i * each + j] = (j < own) ? (*held->values[j])[i] : values(found->second, j - own);
+    }
+  }
+  return held->summary;
 }
 
 std::vector<Block> make_columns(TableMaker &table, const std::vector<const Layout *> &parts)

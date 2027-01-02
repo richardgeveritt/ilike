@@ -222,6 +222,7 @@ test_that("bridges = B with a transition that does not read the time step applie
 # ---- (e) what integrate u with is(...) stores without keep = true ----
 
 test_that("integrate u with is(...) without keep = true stores the estimates only, and sample_path(u) is refused", {
+  skip_if_not_installed("hdf5r")
   file = d_is_file()
   results = tempfile("d_is_results")
   dir.create(results)

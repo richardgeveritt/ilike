@@ -394,10 +394,7 @@ continue_SMC = function(results,
   {
     # (GB-16b) the weights before the final reweighting: those of the points at the previous target, where their
     # records are
-    h = hdf5r::H5File$new(file.path(results, "ilike_smc", "output.h5"), mode = "r")
-    group = h[[paste0("iteration/", final_target)]]
-    previous = if ("previous_normalised_log_weights" %in% names(group)) as.numeric(group[["previous_normalised_log_weights"]]$read()) else NULL
-    h$close_all()
+    previous = stored_values(output_file, paste0("iteration/", final_target, "/previous_normalised_log_weights"))[[1]]
     if (is.null(previous) || (length(previous) != length(particles)))
       stop(paste("continue_SMC: factor ", unstored[1], " did not keep its simulations (store_output = FALSE), and the stored run ",
                  "did not write one weight before its final reweighting for each particle (it was run with an earlier version ",
@@ -432,13 +429,12 @@ continue_SMC = function(results,
       if (!file.exists(file))
         stop(paste("continue_SMC: the stored run did not write factor ", k, "'s output (write_factor_output = TRUE is needed to ",
                    "continue a prequential factor).", sep = ""), call. = FALSE)
-      h = hdf5r::H5File$new(file, mode = "r")
-      on.exit(h$close_all())
-      if (!("term_losses" %in% names(h)))
+      h = stored_values(file, "term_losses", "row_seeds", "row_gradients")
+      if (is.null(h$term_losses))
         stop(paste("continue_SMC: the stored run did not keep factor ", k, "'s prequential terms (it was run with an earlier ",
                    "version of ilike, or its generations were kept compactly).", sep = ""), call. = FALSE)
-      # (hdf5r reads the rows-by-terms dataset as terms by rows)
-      terms = t(h[["term_losses"]]$read())
+      # (stored_values() gives one column for each row of the dataset)
+      terms = t(h$term_losses)
       # one row per particle and MCMC step at the final generation, each particle's steps together: its last is its state
       steps = nrow(terms) / length(particles)
       if ((steps < 1) || (steps != round(steps)))
@@ -449,19 +445,15 @@ continue_SMC = function(results,
       item = list(factor = k, values = final_rows[picked, , drop = FALSE])
       # (generalised-bayes.md GB4-R) each particle's draw seed of the forecasts, so that the old rows' forecasts are drawn
       # again as they were (the gradient then comes from the forecasts that gave the stored terms); absent in earlier runs
-      if ("row_seeds" %in% names(h))
+      if (!is.null(h$row_seeds))
       {
-        seeds = t(h[["row_seeds"]]$read())
-        if (is.null(dim(seeds)) || (nrow(seeds) != nrow(terms)))
-          seeds = matrix(seeds, nrow = nrow(terms), byrow = TRUE)
+        seeds = t(h$row_seeds)
         item$row_seeds = seeds[steps * seq_along(particles), , drop = FALSE][picked, , drop = FALSE]
         # (GB4-R) and the gradient of the rows each record holds wholly (NaN when not computed), so that no old row's
         # forecasts are drawn again for it
-        if ("row_gradients" %in% names(h))
+        if (!is.null(h$row_gradients))
         {
-          gradients = t(h[["row_gradients"]]$read())
-          if (is.null(dim(gradients)) || (nrow(gradients) != nrow(terms)))
-            gradients = matrix(gradients, nrow = nrow(terms), byrow = TRUE)
+          gradients = t(h$row_gradients)
           item$row_gradients = gradients[steps * seq_along(particles), , drop = FALSE][picked, , drop = FALSE]
         }
       }
@@ -491,58 +483,46 @@ continue_SMC = function(results,
         rerun = list(factor = k, points = matrix(0, 0, 0), log_weights = numeric(0), log_likelihoods = numeric(0), committed = n_old)
         if (!file.exists(file))
           return(rerun)
-        h = hdf5r::H5File$new(file, mode = "r")
-        on.exit(h$close_all())
+        h = stored_values(file, "posterior", "iteration/1/vector_points", "iteration/1/posterior_covariances", "committed_steps",
+                          "log_likelihood", "committed_log_likelihood", "@packed_state_size")
         # ("posterior": runs stored by earlier versions)
-        if (!any(c("posterior", "committed_steps") %in% names(h)))
+        if (is.null(h$posterior) && is.null(h$committed_steps))
           return(rerun)
-        d = hdf5r::h5attr(h, "packed_state_size")
-        if ("posterior" %in% names(h))
-          states = h[["posterior"]]$read()
-        else
-        {
-          group = h[["iteration/1"]]
-          states = rbind(matrix(as.numeric(group[["vector_points"]]$read()), nrow = d),
-                         matrix(as.numeric(group[["posterior_covariances"]]$read()), nrow = d^2))
-        }
-        if (is.null(dim(states)))
-          states = matrix(states, nrow = d + d^2)
-        else if (nrow(states) != d + d^2)
+        d = h[["@packed_state_size"]]
+        states = if (!is.null(h$posterior)) h$posterior
+                 else rbind(matrix(h[["iteration/1/vector_points"]], nrow = d), matrix(h[["iteration/1/posterior_covariances"]], nrow = d^2))
+        if (nrow(states) != d + d^2)
           states = t(states)
-        steps = h[["committed_steps"]]$read()[which_chosen]
+        steps = h$committed_steps[which_chosen]
         if ((ncol(states) != length(particles)) || (length(unique(steps)) != 1) || !(steps[1] %in% c(n_old - 1, n_old)))
           stop(paste("continue_SMC: factor ", k, "'s stored Kalman filters are not one for each point at the run's last observation.",
                      sep = ""), call. = FALSE)
         return(list(factor = k, points = states[, which_chosen, drop = FALSE], log_weights = numeric(0),
-                    log_likelihoods = h[["log_likelihood"]]$read()[which_chosen],
-                    committed_log_likelihoods = h[["committed_log_likelihood"]]$read()[which_chosen], committed = steps[1]))
+                    log_likelihoods = h$log_likelihood[which_chosen],
+                    committed_log_likelihoods = h$committed_log_likelihood[which_chosen], committed = steps[1]))
       }
       if (!file.exists(file))
         stop(paste("continue_SMC: the stored run did not write factor ", k, "'s filters (write_factor_output = TRUE is needed to ",
                    "continue a filter).", sep = ""), call. = FALSE)
-      h = hdf5r::H5File$new(file, mode = "r")
-      on.exit(h$close_all())
-      if (!("log_likelihood" %in% names(h)) || !("iteration" %in% names(h)) || ((type == "enkf") && !("committed_steps" %in% names(h))))
+      latest = paste0("iteration/", max(as.integer(stored_names(file, "iteration")), -Inf), "/")
+      h = stored_values(file, "log_likelihood", "committed_steps", "committed_log_likelihood", "@packed_state_size", "@variable_sizes",
+                        paste0(latest, "vector_points"), paste0(latest, "unnormalised_log_weights"))
+      names(h)[6:7] = c("points", "log_weights")
+      if (is.null(h$log_likelihood) || (latest == "iteration/-Inf/") || ((type == "enkf") && is.null(h$committed_steps)))
         stop(paste("continue_SMC: the stored run did not keep factor ", k, "'s filters (it was run with an earlier version of ",
                    "ilike).", sep = ""), call. = FALSE)
-      estimates = h[["log_likelihood"]]$read()
+      estimates = h$log_likelihood
       if (length(estimates) != length(particles))
         stop(paste("continue_SMC: factor ", k, "'s stored filters are for ", length(estimates), " points, and the final generation ",
                    "has ", length(particles), ".", sep = ""), call. = FALSE)
-      group = h[["iteration"]]
-      latest = group[[as.character(max(as.integer(names(group))))]]
-      points = latest[["vector_points"]]$read()
-      # (one column per filter particle; hdf5r may give the points as rows)
-      d = if (type == "enkf") hdf5r::h5attr(h, "packed_state_size") else sum(hdf5r::h5attr(h, "variable_sizes"))
-      if (is.null(dim(points)))
-        points = matrix(points, nrow = d)
-      else if (nrow(points) != d)
-        points = t(points)
+      # (one column for each of the filter's particles)
+      points = h$points
+      d = if (type == "enkf") h[["@packed_state_size"]] else sum(h[["@variable_sizes"]])
       N = ncol(points) / length(particles)
       if ((N < 1) || (N != round(N)) || (nrow(points) != d))
         stop(paste("continue_SMC: factor ", k, "'s stored filters do not have the same number of particles for each point.", sep = ""),
              call. = FALSE)
-      log_weights = if ("unnormalised_log_weights" %in% names(latest)) latest[["unnormalised_log_weights"]]$read() else rep(0, ncol(points))
+      log_weights = if (is.null(h$log_weights)) rep(0, ncol(points)) else h$log_weights
       columns = as.vector(sapply(which_chosen, function(i) (i - 1) * N + seq_len(N)))
       item = list(factor = k, points = points[, columns, drop = FALSE], log_weights = log_weights[columns],
                   log_likelihoods = estimates[which_chosen], committed = n_old)
@@ -550,11 +530,11 @@ continue_SMC = function(results,
       {
         # (the observations each stored ensemble was updated by: the last, or, in runs stored by earlier versions, one fewer
         # when the last was only weighted; not whole when the run ended with a share of an observation)
-        steps = h[["committed_steps"]]$read()[which_chosen]
+        steps = h$committed_steps[which_chosen]
         if ((length(unique(steps)) != 1) || !(steps[1] %in% c(n_old - 1, n_old)))
           stop(paste("continue_SMC: factor ", k, "'s stored ensembles did not end at the run's last observation.", sep = ""), call. = FALSE)
         item$committed = steps[1]
-        item$committed_log_likelihoods = h[["committed_log_likelihood"]]$read()[which_chosen]
+        item$committed_log_likelihoods = h$committed_log_likelihood[which_chosen]
       }
       item
     })
@@ -574,13 +554,12 @@ continue_SMC = function(results,
       if (!file.exists(file))
         stop(paste("continue_SMC: the stored run did not write factor ", k, "'s output (write_factor_output = TRUE is needed to ",
                    "continue a simulation-based likelihood).", sep = ""), call. = FALSE)
-      h = hdf5r::H5File$new(file, mode = "r")
-      on.exit(h$close_all())
+      h = stored_values(file, "log_likelihood", if (!back) c("simulations", "noise", "@simulation_rows", "@simulation_variable_sizes"))
       # (GB-16b) each chosen particle's estimate at the previous target (the final generation's records), the
       # reference of the exchange step (no simulations are put back)
       if (back)
       {
-        values = h[["log_likelihood"]]$read()
+        values = h$log_likelihood
         steps = length(values) / length(particles)
         if ((steps < 1) || (steps != round(steps)))
           stop(paste("continue_SMC: factor ", k, "'s stored estimates have ", length(values), " records for ", length(particles),
@@ -589,18 +568,11 @@ continue_SMC = function(results,
         chosen_rows = rows[match(as.integer(names(particles))[chosen], as.integer(names(particles)))]
         return(list(factor = k, simulations = matrix(0, 0, 0), rows = 0L, exchange = TRUE, reference = values[chosen_rows]))
       }
-      if (!("simulations" %in% names(h)))
+      if (is.null(h$simulations))
         stop(paste("continue_SMC: the stored run did not keep factor ", k, "'s simulations (it was run with store_output = FALSE, ",
                    "or with an earlier version of ilike).", sep = ""), call. = FALSE)
-      m = hdf5r::h5attr(h, "simulation_rows")
-      values = h[["log_likelihood"]]$read()
-      # (hdf5r reads the records-by-numbers datasets as numbers by records)
-      simulations = t(h[["simulations"]]$read())
-      if (is.null(dim(simulations)) || (nrow(simulations) != length(values)))
-        simulations = matrix(simulations, nrow = length(values), byrow = TRUE)
-      noise = if ("noise" %in% names(h)) t(h[["noise"]]$read()) else NULL
-      if (!is.null(noise) && (is.null(dim(noise)) || (nrow(noise) != length(values))))
-        noise = matrix(noise, nrow = length(values), byrow = TRUE)
+      values = h$log_likelihood
+      simulations = t(h$simulations)
       # one record per particle and MCMC step at the final generation, each particle's steps together: its last
       # is its state (as for the prequential terms)
       steps = length(values) / length(particles)
@@ -609,22 +581,18 @@ continue_SMC = function(results,
                    " particles.", sep = ""), call. = FALSE)
       rows = steps * seq_along(particles)
       chosen_rows = rows[match(as.integer(names(particles))[chosen], as.integer(names(particles)))]
-      item = list(factor = k, simulations = simulations[chosen_rows, , drop = FALSE], rows = as.integer(m))
+      item = list(factor = k, simulations = simulations[chosen_rows, , drop = FALSE], rows = as.integer(h[["@simulation_rows"]]))
       # (the variables' sizes in one simulation: the continuation's first generation draws none to learn them from)
-      if ("simulation_variable_sizes" %in% hdf5r::list.attributes(h))
-        item$variable_sizes = as.numeric(hdf5r::h5attr(h, "simulation_variable_sizes"))
-      if (!is.null(noise))
-        item$noise = noise[chosen_rows, , drop = FALSE]
+      item$variable_sizes = h[["@simulation_variable_sizes"]]
+      if (!is.null(h$noise))
+        item$noise = t(h$noise)[chosen_rows, , drop = FALSE]
       if (k %in% exchanged)
         item$exchange = TRUE
       item
     })
   }
   # the stored run's total log evidence
-  file = file.path(results, "ilike_smc", "output.h5")
-  h = hdf5r::H5File$new(file, mode = "r")
-  evidence = h[["log_likelihood"]]$read()
-  h$close_all()
+  evidence = stored_values(output_file, "log_likelihood")[[1]]
   stored_total = if (!is.null(stored)) stored$log_evidence else evidence[length(evidence)]
   # (GB-16b) up to the start generation only: the continuation takes the stored run's last step again
   if (start_target != final_target)

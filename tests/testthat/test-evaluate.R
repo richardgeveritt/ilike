@@ -76,6 +76,7 @@ test_that("evaluate_log leaves an algorithm section's own settings to its algori
 # results_name: the value and each factor's own value are written (every call
 # with a results_name ended R, from a null pointer in place of the index).
 test_that("evaluate_log writes its value and the factors' to files", {
+  skip_if_not_installed("hdf5r")
   f = tempfile(fileext = ".ilike")
   path = tempfile("evaluate_")
   dir.create(path)

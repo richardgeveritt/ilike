@@ -1061,6 +1061,90 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// read_pairs_in_core
+Rcpp::List read_pairs_in_core(const std::string& folder, const Rcpp::List& record, const std::vector<int>& times, bool nonzero);
+RcppExport SEXP _ilike_read_pairs_in_core(SEXP folderSEXP, SEXP recordSEXP, SEXP timesSEXP, SEXP nonzeroSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const std::string& >::type folder(folderSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type record(recordSEXP);
+    Rcpp::traits::input_parameter< const std::vector<int>& >::type times(timesSEXP);
+    Rcpp::traits::input_parameter< bool >::type nonzero(nonzeroSEXP);
+    rcpp_result_gen = Rcpp::wrap(read_pairs_in_core(folder, record, times, nonzero));
+    return rcpp_result_gen;
+END_RCPP
+}
+// weighting_times_in_core
+Rcpp::List weighting_times_in_core(const std::vector<int>& meeting_times, int cap, bool truncate, const std::string& who);
+RcppExport SEXP _ilike_weighting_times_in_core(SEXP meeting_timesSEXP, SEXP capSEXP, SEXP truncateSEXP, SEXP whoSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const std::vector<int>& >::type meeting_times(meeting_timesSEXP);
+    Rcpp::traits::input_parameter< int >::type cap(capSEXP);
+    Rcpp::traits::input_parameter< bool >::type truncate(truncateSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type who(whoSEXP);
+    rcpp_result_gen = Rcpp::wrap(weighting_times_in_core(meeting_times, cap, truncate, who));
+    return rcpp_result_gen;
+END_RCPP
+}
+// weights_of_pairs_in_core
+Rcpp::NumericVector weights_of_pairs_in_core(const Rcpp::NumericVector& time, const Rcpp::LogicalVector& of_x, const Rcpp::NumericVector& meeting_time, double burn_in, double length, double lag);
+RcppExport SEXP _ilike_weights_of_pairs_in_core(SEXP timeSEXP, SEXP of_xSEXP, SEXP meeting_timeSEXP, SEXP burn_inSEXP, SEXP lengthSEXP, SEXP lagSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type time(timeSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::LogicalVector& >::type of_x(of_xSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type meeting_time(meeting_timeSEXP);
+    Rcpp::traits::input_parameter< double >::type burn_in(burn_inSEXP);
+    Rcpp::traits::input_parameter< double >::type length(lengthSEXP);
+    Rcpp::traits::input_parameter< double >::type lag(lagSEXP);
+    rcpp_result_gen = Rcpp::wrap(weights_of_pairs_in_core(time, of_x, meeting_time, burn_in, length, lag));
+    return rcpp_result_gen;
+END_RCPP
+}
+// read_grouped_chains_in_core
+Rcpp::List read_grouped_chains_in_core(const std::string& folder, SEXP groups);
+RcppExport SEXP _ilike_read_grouped_chains_in_core(SEXP folderSEXP, SEXP groupsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const std::string& >::type folder(folderSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type groups(groupsSEXP);
+    rcpp_result_gen = Rcpp::wrap(read_grouped_chains_in_core(folder, groups));
+    return rcpp_result_gen;
+END_RCPP
+}
+// describe_results_in_core
+SEXP describe_results_in_core(const std::string& folder);
+RcppExport SEXP _ilike_describe_results_in_core(SEXP folderSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const std::string& >::type folder(folderSEXP);
+    rcpp_result_gen = Rcpp::wrap(describe_results_in_core(folder));
+    return rcpp_result_gen;
+END_RCPP
+}
+// read_stored_in_core
+Rcpp::List read_stored_in_core(const std::string& path, const std::vector<std::string>& names);
+RcppExport SEXP _ilike_read_stored_in_core(SEXP pathSEXP, SEXP namesSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const std::string& >::type path(pathSEXP);
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type names(namesSEXP);
+    rcpp_result_gen = Rcpp::wrap(read_stored_in_core(path, names));
+    return rcpp_result_gen;
+END_RCPP
+}
+// stored_names_in_core
+std::vector<std::string> stored_names_in_core(const std::string& path, const std::string& group);
+RcppExport SEXP _ilike_stored_names_in_core(SEXP pathSEXP, SEXP groupSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const std::string& >::type path(pathSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type group(groupSEXP);
+    rcpp_result_gen = Rcpp::wrap(stored_names_in_core(path, group));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_ilike_reset_informs", (DL_FUNC) &_ilike_reset_informs, 0},
@@ -1141,6 +1225,13 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_read_output_in_core", (DL_FUNC) &_ilike_read_output_in_core, 8},
     {"_ilike_read_nested_output_in_core", (DL_FUNC) &_ilike_read_nested_output_in_core, 7},
     {"_ilike_read_table_in_core", (DL_FUNC) &_ilike_read_table_in_core, 5},
+    {"_ilike_read_pairs_in_core", (DL_FUNC) &_ilike_read_pairs_in_core, 4},
+    {"_ilike_weighting_times_in_core", (DL_FUNC) &_ilike_weighting_times_in_core, 4},
+    {"_ilike_weights_of_pairs_in_core", (DL_FUNC) &_ilike_weights_of_pairs_in_core, 6},
+    {"_ilike_read_grouped_chains_in_core", (DL_FUNC) &_ilike_read_grouped_chains_in_core, 2},
+    {"_ilike_describe_results_in_core", (DL_FUNC) &_ilike_describe_results_in_core, 1},
+    {"_ilike_read_stored_in_core", (DL_FUNC) &_ilike_read_stored_in_core, 2},
+    {"_ilike_stored_names_in_core", (DL_FUNC) &_ilike_stored_names_in_core, 2},
     {NULL, NULL, 0}
 };
 

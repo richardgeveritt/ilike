@@ -652,6 +652,7 @@ test_that("continue_SMC on SMC^2 with an ensemble Kalman filter and the exchange
 })
 
 test_that("continue_SMC on SMC^2: refusals, and the filters' stored sizes are taken up", {
+  skip_if_not_installed("hdf5r")
   d = smc2_files(6, 30, 10, pf = "pf(inner, increase = exchange(below = 0.9, max = 40))")
   on.exit(unlink(c(d, "smc2_cont_a", "smc2_cont_b"), recursive = TRUE), add = TRUE)
   h = smc2_halves(d, 4)
@@ -705,6 +706,7 @@ test_that("continue_SMC on SMC^2 with particle, Kalman and ensemble Kalman filte
 })
 
 test_that("continue_SMC on SMC^2 with a Kalman filter: its stored mean and covariance give exactly the run that reruns it", {
+  skip_if_not_installed("hdf5r")
   d = smc2_files(6, 30, 10, pf = "kf(inner)", inner_file = "inner_kf.ilike")
   on.exit(unlink(c(d, "smc2_kf_a", "smc2_kf_b", "smc2_kf_c", "smc2_kf_d"), recursive = TRUE), add = TRUE)
   unlink(c("smc2_kf_a", "smc2_kf_b", "smc2_kf_c", "smc2_kf_d"), recursive = TRUE)
@@ -776,6 +778,7 @@ smc2_mixed = function(m, second, particles = 400, order = TRUE)
 # (C2340) with the exchange step a chain is recorded with its filters' size and may be written after they have grown:
 # the values of the factors after the filter are then found by the record's own length
 test_that("SMC^2's exchange step leaves the values written for the other factors right", {
+  skip_if_not_installed("hdf5r")
   d = smc2_mixed(6, "statements", particles = 40)
   on.exit(unlink(c(d$d, "smc2_exchange_mixed"), recursive = TRUE), add = TRUE)
   unlink("smc2_exchange_mixed", recursive = TRUE)

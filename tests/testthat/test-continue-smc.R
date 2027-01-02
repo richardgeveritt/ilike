@@ -98,6 +98,7 @@ continue_final = function(results, name)
 }
 
 test_that("a prequential factor writes its terms with each generation", {
+  skip_if_not_installed("hdf5r")
   on.exit(unlink("cs_pq", recursive = TRUE), add = TRUE)
   unlink("cs_pq", recursive = TRUE)
   ilike::SMC_with_MCMC(ilike::compile(continue_prequential_file(continue_ar[1:8], 1, particles = 50)), results_name = "cs_pq", seed = 1)
@@ -217,6 +218,7 @@ continue_generator_file = function(y, scale = 1, particles = 1000)
 }
 
 test_that("a forecast factor continues without drawing its old rows again: their terms and gradient are kept", {
+  skip_if_not_installed("hdf5r")
   on.exit(unlink(c("cs_g1", "cs_g2", "cs_k1", "cs_k2"), recursive = TRUE), add = TRUE)
   unlink(c("cs_g1", "cs_g2", "cs_k1", "cs_k2"), recursive = TRUE)
   # a generator with Langevin moves: each record keeps its seed and the gradient of its rows wholly in
@@ -254,6 +256,7 @@ test_that("a forecast factor continues without drawing its old rows again: their
 })
 
 test_that("a variable without gradient moves does not cost the stored gradient of the others", {
+  skip_if_not_installed("hdf5r")
   # phi moved by Langevin (its gradient kept with each record), b by a random walk (no gradient: missing in the
   # record). The restart keeps phi's stored gradient, so the kept rows are not drawn again: the generator runs at
   # double (the simulator; its Jacobian runs at Dual) only for the setup's one simulation of them. (A record keeps the
@@ -369,6 +372,7 @@ continue_sbi_file = function(results, factor_folder, dataset = NULL)
     file = file.path(results, "ilike_smc", it, factor_folder, "output.h5")
     if (!file.exists(file))
       return(NA)
+    skip_if_not_installed("hdf5r")
     h = hdf5r::H5File$new(file, mode = "r"); on.exit(h$close_all())
     if (is.null(dataset)) length(h[["log_likelihood"]]$read()) else if (dataset %in% names(h)) prod(h[[dataset]]$dims) else 0
   })
@@ -578,4 +582,14 @@ test_that("continue_SMC beside an estimated factor gives the evidence of one run
     expect_lt(abs(mean(continued) - mean(once)), max(0.1, 4*sqrt((var(continued) + var(once))/4)), label = case)
     expect_lt(sd(continued), 0.35, label = paste(case, "spread"))
   }
+})
+
+test_that("a prequential posterior of one term is continued", {
+  on.exit(unlink(c("cs_one", "cs_two"), recursive = TRUE), add = TRUE)
+  unlink(c("cs_one", "cs_two"), recursive = TRUE)
+  f = continue_prequential_file(continue_ar[1:2], 0, particles = 100) # (from = 2: one row is scored)
+  first = ilike::SMC_with_MCMC(ilike::compile(f), results_name = "cs_one", seed = 1)
+  more = ilike::continue_SMC("cs_one", list(y = continue_ar[3:6]), f, results_name = "cs_two", seed = 2)
+  expect_equal(attr(more, "start"), 1/5)
+  expect_equal(attr(more, "log_evidence"), as.numeric(first) + as.numeric(more))
 })

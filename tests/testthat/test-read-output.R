@@ -10,6 +10,7 @@ in_output_folder = function(code)
 }
 
 test_that("the tables hold what the file holds", {
+  skip_if_not_installed("hdf5r")
   f = tempfile(fileext = ".ilike")
   on.exit(unlink(f))
   writeLines(c("data { y = [0.5, 1.5] }", "model {", "  a ~ norm(0, 1)", "  for (j in 1:2) b[j] ~ norm(a, 1)", "  for (i in 1:2) y[i] ~ norm(b[i], 1)", "}",

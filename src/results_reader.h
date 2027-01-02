@@ -2,6 +2,8 @@
 #define RESULTS_READER_H
 
 #include "linear_algebra.h"
+#include "recipe_value.h"
+#include <functional>
 #include <limits>
 #include <memory>
 #include <string>
@@ -84,6 +86,37 @@ struct NestedRequest
 };
 void read_nested_output(const NestedRequest &request, TableMaker &table);
 
+// The pairs of chains of unbiased MCMC: one entry for each pair, and the settings of the run.
+struct PairsRecord
+{
+  std::vector<int> meeting_times; // (not_met of results_record.h: stopped at the cap)
+  int burn_in = 0, length = 0, lag = 1;
+  // under a budget, the pairs run in rounds, each with its own folder (round_1, ...), and not all are kept
+  bool in_rounds = false;
+  std::vector<int> round, place; // (place: the pair's number in its round, from 1)
+  std::vector<int> kept; // (0 or 1)
+};
+
+// The record that a run left in its folder (false: there is none).
+bool read_pairs_record(const std::string &folder, PairsRecord &record);
+
+// The meeting times to weight by. Pairs stopped at the cap are refused; or, with truncate, treated as
+// met there, which biases the estimate: warning is then what to tell the user. who: the function that asks.
+std::vector<int> weighting_times(const std::vector<int> &meeting_times, int cap, bool truncate, const std::string &who, std::string &warning);
+
+// The weights of the unbiased signed measure of a pair that met at a given time (Atchade and Jacob 2024,
+// section 2.4): of X's state, or Y's, at time t of its chain.
+double weight_of_x(double t, double meeting_time, double burn_in, double length, double lag);
+double weight_of_y(double t, double meeting_time, double burn_in, double length, double lag);
+
+// Each stored state of each chain with its weight, as rows of its numbers: of the kept pairs, numbered
+// 1, 2, ..., in their order. nonzero: without the states of weight 0. times: of every pair in the record.
+void read_pairs(const std::string &folder, const PairsRecord &record, const std::vector<int> &times, bool nonzero, TableMaker &table);
+
+// The chains of MFDS on a hierarchical model: the hyperparameters at each iteration, with the groups'
+// parameters drawn given them. groups: as the run stored them (null: read from the folder).
+OutputSummary read_grouped_chains(const std::string &folder, const RecipeValue &groups, TableMaker &table);
+
 // The other tables of a results folder (results_tables.cpp):
 //   "filter": the means and standard deviations of a Kalman filter
 //   "adaptation", "adaptation_final": what the moves' adaptors learned, at each iteration and at the end
@@ -101,6 +134,29 @@ struct TableRequest
 };
 // covariances: if not NULL, given those of a filter, one for each time
 void read_table(const TableRequest &request, TableMaker &table, std::vector<std::pair<int, arma::mat>> *covariances = NULL);
+
+// What a results folder says of its run: a list of what is known of "entry", "version", "seed", "chains"
+// (whether it holds Markov chains) and "own_transform" (MFDS with the user's own transformation).
+RecipeValue describe_results(const std::string &folder);
+
+// What one file of a results folder holds, as it is stored: for methods that need more than the tables.
+class StoredFile
+{
+public:
+  explicit StoredFile(const std::string &path);
+  ~StoredFile();
+  std::vector<std::string> names(const std::string &group) const; // of the datasets and groups in it
+  // name: of a dataset, or of an attribute of the file, as "@name"
+  bool has(const std::string &name) const;
+  bool is_text(const std::string &name) const;
+  std::vector<std::string> texts(const std::string &name) const;
+  // one size, or two: the numbers in a row of the dataset, and its rows
+  std::vector<size_t> sizes(const std::string &name) const;
+  void numbers(const std::string &name, double *values) const; // row by row
+private:
+  struct Opened;
+  std::unique_ptr<Opened> opened;
+};
 
 }
 

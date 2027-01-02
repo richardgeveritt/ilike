@@ -308,9 +308,7 @@ path_sampling_factor_values <- function(directory, from = numeric(0))
   for (f in exact)
   {
     number = as.numeric(sub("^factor([0-9]+)_annealed_exact\\.h5$", "\\1", f))
-    h5 = hdf5r::H5File$new(file.path(directory, f), mode = "r")
-    values = as.numeric(h5[["log_likelihood"]]$read())
-    h5$close_all()
+    values = stored_values(file.path(directory, f), "log_likelihood")[[1]]
     total = total + (if (number %in% from) -values else values)
   }
   total
