@@ -790,3 +790,4 @@ version,date,note
 0.0.284.57,2027-01-02,"The C++ core can be used from C, as a first step towards ilike for Python and Julia: so far the values that pass between the two, errors, and the list of what can be run. Nothing changes for users of R"
 0.0.284.58,2027-01-02,"Models can be compiled, run and evaluated from C, the next step towards ilike for Python and Julia. Nothing changes for users of R"
 0.0.284.59,2027-01-02,"evaluate_log no longer leaves memory behind: each call kept about 4 KB or more until R was closed, which long loops over points, calibrate_rate, reweight and bridge_sampling could notice. No result changes"
+0.0.284.60,2027-01-02,"The results of runs can be read from C, the next step towards ilike for Python and Julia. Nothing changes for users of R"

@@ -28,7 +28,7 @@
    changes or goes, the second when something is added. A program stops if the library's
    first number is not that of the header it was written with, or its second is lower. */
 #define ILIKE_INTERFACE_MAJOR 1
-#define ILIKE_INTERFACE_MINOR 1
+#define ILIKE_INTERFACE_MINOR 2
 
 #if defined(_WIN32)
 #define ILIKE_API __declspec(dllexport)
@@ -208,12 +208,58 @@ ILIKE_API ilike_status ilike_evaluate(ilike_model model, const char *what, const
                                       const ilike_value *constants, const ilike_value *inputs, ilike_value **out);
 
 /* Of numbers alone: "pareto_k_hat" and "pareto_smooth_log_weights" (log_weights), and
-   "weighted_pareto_k_hat" (log_values, log_particle_weights). */
+   "weighted_pareto_k_hat" (log_values, log_particle_weights); and "moments" (values), a list of
+   their "mean" and "variance" as the stored checks mean them. */
 ILIKE_API ilike_status ilike_helper(const char *name, const ilike_value *inputs, ilike_value **out);
 
 /* The first numbers, uniform from 0 to 1, of the stream of a seed (a whole number from 0 to
    2^53): to show that every language and platform has the same. */
 ILIKE_API ilike_status ilike_uniform_draws(double seed, double *into, size_t number);
+
+/* ----------------------------------------------------------------- results */
+
+/* What the folder of a run says of it: a named list with what is known of "entry", "version",
+   "seed", "chains" (whether it holds Markov chains), "burn_in" and "thin". */
+ILIKE_API ilike_status ilike_results_describe(const char *folder, ilike_value **out);
+
+/* Where a table goes: into memory that the program makes, so that it is held once. rows comes
+   first, once; then each column is asked for, in the table's order; then they are filled. None
+   of the functions may be NULL. One that returns NULL (rows: not 0) ends the reading, as an error.
+   After an error the columns hold nothing of use. */
+typedef struct
+{
+  size_t size; /* sizeof(ilike_table_maker) */
+  void *context;
+  int32_t (*rows)(void *context, size_t number);
+  double *(*reals)(void *context, const char *name);                       /* missing: a NaN */
+  int32_t *(*integers)(void *context, const char *name, int32_t logicals); /* logicals: not 0 if they are; missing: ILIKE_MISSING */
+  /* A column of texts: in each row a number, from 0, of one of the texts (-1: missing).
+     categories: not 0 if the texts are all that there could be, in an order that means something */
+  int32_t *(*codes)(void *context, const char *name, const char *const *texts, size_t number, int32_t categories);
+} ilike_table_maker;
+
+/* table: "output" (points, particles or members), "filter" (a Kalman filter's means), "pairs"
+   (of coupled chains, with weights), "adaptation", "adaptation_final", "skeleton", "diagnostics",
+   "tuning" or "inner_particles"; or NULL for the one with what the run is for.
+   options: a named list, or NULL, of
+     "targets"        the numbers of those wanted (all, or of chains the last)
+     "wide"           a logical: of "output", a row for each point and not for each of its numbers
+     "nesting_level"  1: of "output", the points of the algorithm that estimates a factor inside the one that ran,
+     "factor"         of this factor (1),
+     "as_chains"      a logical: and, inside MCMC, only its runs at the chains' last points
+     "variable"       of "skeleton" (the first recorded)
+   details: NULL, or a named list of what is known of the whole table: of "output", "chains",
+   "longest", "burn_in" and "thin"; of "pairs", "burn_in", "length", "lag" and "meeting_times"; of
+   "filter", "covariances", a matrix for each time. */
+ILIKE_API ilike_status ilike_read_table(const char *folder, const char *table, const ilike_value *options,
+                                        const ilike_table_maker *maker, ilike_value **details);
+
+/* What the stored checks look at, worked out in one way for every language. place: a named list, or NULL, of
+   "table", "nesting_level" and "factor", as above, and of what is beside each:
+     "mean", "variance"   "variable", "element" (from 1): at the last target, with the weights; a number
+     "entry"              "column", "where" (a list: columns, and what they hold in the one row meant)
+     "shape"              a list of "columns" (their names) and "rows" */
+ILIKE_API ilike_status ilike_results_quantity(const char *folder, const char *what, const ilike_value *place, ilike_value **out);
 
 #ifdef __cplusplus
 }

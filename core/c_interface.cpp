@@ -14,6 +14,8 @@
 #include "ilike_language.h"
 #include "pareto_smoothing.h"
 #include "recipe_value.h"
+#include "results_quantities.h"
+#include "results_reader.h"
 #include "results_record.h"
 #include "run_preparation.h"
 #include "runs.h"
@@ -25,6 +27,8 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <deque>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -732,7 +736,116 @@ RecipeValue help(const std::string &name, const RecipeValue &inputs)
       ilike::stop("weighted_pareto_k_hat: log_values and log_particle_weights have the same length.");
     return ilike::weighted_pareto_k_hat(values, weights);
   }
-  ilike::stop("ilike_helper: name is not \"" + name + "\" but one of pareto_k_hat, pareto_smooth_log_weights and weighted_pareto_k_hat.");
+  if (name == "moments")
+  {
+    const ilike::Moments found = ilike::moments_of(numbers_input(inputs, name.c_str(), "values").as_doubles());
+    RecipeValue output = RecipeValue::list();
+    output.push_back(found.mean, "mean");
+    output.push_back(found.variance, "variance");
+    return output;
+  }
+  ilike::stop("ilike_helper: name is not \"" + name + "\" but one of pareto_k_hat, pareto_smooth_log_weights, weighted_pareto_k_hat and moments.");
+}
+
+// ---- results
+
+std::string results_folder(const char *folder, const char *function)
+{
+  need(folder, function, "folder");
+  std::error_code failed;
+  if (!std::filesystem::is_directory(folder, failed))
+    ilike::stop(std::string("There is no folder ") + folder + ".");
+  return folder;
+}
+
+// options: those that the function knows, besides the ones for the place of a table
+ilike::TablePlace place_of(const std::string &folder, const RecipeValue &options, const char *function, const std::vector<std::string> &others)
+{
+  for (const std::string &name : options.names())
+    if ((name != "nesting_level") && (name != "factor") && (std::find(others.begin(), others.end(), name) == others.end()))
+      ilike::stop(std::string(function) + " has no option called " + name + ".");
+  ilike::TablePlace place;
+  place.folder = folder;
+  if (has(options, "nesting_level"))
+    place.nesting_level = count_input(options, function, "nesting_level");
+  if (has(options, "factor"))
+    place.factor = count_input(options, function, "factor");
+  return place;
+}
+
+// A table in the program's own memory
+class ProgramTable : public ilike::TableMaker
+{
+public:
+  explicit ProgramTable(const ilike_table_maker &given) : maker(given) {}
+
+  void set_rows(size_t n) override
+  {
+    if (this->maker.rows(this->maker.context, n) != 0)
+      ilike::stop("The program has no room for a table of " + std::to_string(n) + " rows.");
+  }
+  double *reals(const std::string &name) override { return made(this->maker.reals(this->maker.context, name.c_str()), name); }
+  int *integers(const std::string &name) override { return made(this->maker.integers(this->maker.context, name.c_str(), 0), name); }
+  int *logicals(const std::string &name) override { return made(this->maker.integers(this->maker.context, name.c_str(), 1), name); }
+  Texts &texts(const std::string &name, const std::vector<std::string> &values, bool categories) override
+  {
+    std::vector<const char *> given;
+    for (const std::string &value : values)
+      given.push_back(value.c_str());
+    this->columns.emplace_back(made(this->maker.codes(this->maker.context, name.c_str(), given.data(), given.size(), categories), name));
+    return this->columns.back();
+  }
+
+private:
+  struct Codes : public Texts
+  {
+    int32_t *into;
+    explicit Codes(int32_t *into_in) : into(into_in) {}
+    void fill(size_t start, const std::vector<int> &numbers, size_t times) override
+    {
+      for (int32_t *to = this->into + start; times > 0; --times)
+        to = std::copy(numbers.begin(), numbers.end(), to);
+    }
+  };
+  const ilike_table_maker &maker;
+  std::deque<Codes> columns;
+
+  template <class T>
+  static T *made(T *column, const std::string &name)
+  {
+    if (column == NULL)
+      ilike::stop("The program has no room for the column " + name + ".");
+    return column;
+  }
+};
+
+RecipeValue quantity(const std::string &folder, const std::string &what, const RecipeValue &options)
+{
+  const char *const who = "ilike_results_quantity";
+  const bool moment = (what == "mean") || (what == "variance");
+  if (!moment && (what != "entry") && (what != "shape"))
+    ilike::stop("ilike_results_quantity: what is not \"" + what + "\" but one of mean, variance, entry and shape.");
+  ilike::TablePlace place = place_of(folder, options, who, moment ? std::vector<std::string>{"table", "variable", "element"}
+                                                          : (what == "entry") ? std::vector<std::string>{"table", "column", "where"} : std::vector<std::string>{"table"});
+  if (has(options, "table"))
+    place.table = text_input(options, who, "table");
+  if (moment)
+  {
+    const ilike::Moments found = ilike::moments_in_table(place, text_input(options, who, "variable"), count_input(options, who, "element"));
+    return (what == "mean") ? found.mean : found.variance;
+  }
+  if (what == "entry")
+  {
+    const RecipeValue &where = input(options, who, "where");
+    if (!where.is_list())
+      ilike::stop("ilike_results_quantity: where is a list of columns with what they hold.");
+    return ilike::entry_of_table(place, text_input(options, who, "column"), where);
+  }
+  const ilike::TableShape shape = ilike::shape_of_table(place);
+  RecipeValue output = RecipeValue::list();
+  output.push_back(shape.columns, "columns");
+  output.push_back(double(shape.rows), "rows");
+  return output;
 }
 
 // make() is given to keep, in *out, which is NULL if the call fails
@@ -1050,6 +1163,53 @@ ilike_status ilike_helper(const char *name, const ilike_value *inputs, ilike_val
   return one_value("ilike_helper", out, [&]() {
     need(name, "ilike_helper", "name");
     return help(name, named_list(inputs, "ilike_helper", "inputs")); });
+}
+
+ilike_status ilike_results_describe(const char *folder, ilike_value **out)
+{
+  return one_value("ilike_results_describe", out, [&]() { return ilike::describe_results(results_folder(folder, "ilike_results_describe")); });
+}
+
+ilike_status ilike_read_table(const char *folder, const char *table, const ilike_value *options, const ilike_table_maker *maker, ilike_value **details)
+{
+  return one_call([&]() {
+    const char *const who = "ilike_read_table";
+    if (details != NULL)
+      *details = NULL;
+    const std::string from = results_folder(folder, who);
+    need(maker, who, "maker");
+    if (maker->size != sizeof(ilike_table_maker))
+      ilike::stop("ilike_read_table: the size in maker is " + std::to_string(maker->size) + ", and sizeof(ilike_table_maker) is " + std::to_string(sizeof(ilike_table_maker)) +
+                  " in this library: the program was written for another version of the interface.");
+    if ((maker->rows == NULL) || (maker->reals == NULL) || (maker->integers == NULL) || (maker->codes == NULL))
+      ilike::stop("ilike_read_table: a function of maker is NULL.");
+    const RecipeValue given = named_list(options, who, "options");
+    ilike::TablePlace place = place_of(from, given, who, {"targets", "wide", "as_chains", "variable"});
+    if (table != NULL)
+      place.table = table;
+    auto yes = [&](const char *name) { return has(given, name) && numbers_input(given, who, name).as_bool(); };
+    place.wide = yes("wide");
+    place.outer_as_chains = yes("as_chains");
+    if (has(given, "targets"))
+    {
+      place.every_target = false;
+      place.targets = numbers_input(given, who, "targets").as_ints();
+    }
+    if (has(given, "variable"))
+      place.variable = text_input(given, who, "variable");
+    ProgramTable into(*maker);
+    RecipeValue known;
+    ilike::read_named_table(place, into, false, (details == NULL) ? NULL : &known);
+    if (details != NULL)
+      *details = give(known); });
+}
+
+ilike_status ilike_results_quantity(const char *folder, const char *what, const ilike_value *place, ilike_value **out)
+{
+  return one_value("ilike_results_quantity", out, [&]() {
+    const char *const who = "ilike_results_quantity";
+    need(what, who, "what");
+    return quantity(results_folder(folder, who), what, named_list(place, who, "place")); });
 }
 
 ilike_status ilike_uniform_draws(double seed, double *into, size_t number)

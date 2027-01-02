@@ -36,8 +36,18 @@ bool as_numbers(const HeldTable &table, const std::string &name, std::vector<dou
 
 }
 
-void read_named_table(const TablePlace &place, TableMaker &table, bool only_last)
+void read_named_table(const TablePlace &place, TableMaker &table, bool only_last, RecipeValue *details)
 {
+  auto detail = [&](const char *name, const RecipeValue &value) {
+    if (details != NULL)
+      details->push_back(value, name); };
+  auto summary = [&](const OutputSummary &found) {
+    detail("chains", double(found.chains));
+    detail("longest", double(found.longest));
+    detail("burn_in", found.burn_in);
+    detail("thin", found.thin); };
+  if (details != NULL)
+    *details = RecipeValue::list();
   const std::string &folder = place.folder;
   const bool pairs = in_folder(folder, "unbiased_mcmc.h5"), groups = in_folder(folder, "groups.h5");
   const bool ensemble = in_folder(folder, "ilike_enk"), chains = describe_results(folder)["chains"].as_bool();
@@ -52,6 +62,10 @@ void read_named_table(const TablePlace &place, TableMaker &table, bool only_last
     NestedRequest request;
     request.folder = folder;
     request.factor = place.factor;
+    request.as_chains = place.outer_as_chains;
+    request.every_target = place.every_target;
+    request.targets = place.targets;
+    request.wide = place.wide;
     read_nested_output(request, table);
     return;
   }
@@ -59,13 +73,18 @@ void read_named_table(const TablePlace &place, TableMaker &table, bool only_last
   {
     if (groups)
     {
-      read_grouped_chains(folder, RecipeValue(), table);
+      if (place.wide)
+        ilike::stop("The chains of MFDS on a hierarchical model are not read with a row for each point (wide).");
+      summary(read_grouped_chains(folder, RecipeValue(), table));
       return;
     }
     OutputRequest request;
     request.path = folder + (ensemble ? "/ilike_enk" : "/ilike_smc") + "/output.h5";
     request.is_ensemble = ensemble;
     request.as_chains = !ensemble && chains;
+    request.every_target = place.every_target;
+    request.targets = place.targets;
+    request.wide = place.wide;
     if (!std::filesystem::exists(request.path))
       ilike::stop("HDF5 output file not found: " + request.path);
     if (only_last && !request.as_chains)
@@ -76,7 +95,7 @@ void read_named_table(const TablePlace &place, TableMaker &table, bool only_last
       request.every_target = false;
       request.targets = {last};
     }
-    read_output(request, table);
+    summary(read_output(request, table));
     return;
   }
   if (name == "pairs")
@@ -86,14 +105,29 @@ void read_named_table(const TablePlace &place, TableMaker &table, bool only_last
       ilike::stop("No unbiased MCMC run was found in " + folder + ".");
     std::string warning; // (there is none: pairs that did not meet are refused)
     read_pairs(folder, record, record.in_rounds ? record.meeting_times : weighting_times(record.meeting_times, 0, false, "pairs", warning), true, table);
+    detail("burn_in", record.burn_in);
+    detail("length", record.length);
+    detail("lag", record.lag);
+    detail("meeting_times", record.meeting_times);
     return;
   }
   TableRequest request;
   request.folder = folder;
   request.who = name;
+  request.every_target = place.every_target;
+  request.targets = place.targets;
+  request.variable = place.variable;
   request.table = (name == "diagnostics") ? (chains ? "diagnostics_of_chains" : "diagnostics_of_particles")
                   : (name == "skeleton") ? (chains ? "skeleton_of_chains" : "skeleton_of_particles") : name;
-  read_table(request, table);
+  std::vector<std::pair<int, arma::mat>> covariances;
+  read_table(request, table, ((details != NULL) && (name == "filter")) ? &covariances : NULL);
+  if (name == "filter")
+  {
+    RecipeValue matrices = RecipeValue::list();
+    for (std::pair<int, arma::mat> &one : covariances)
+      matrices.push_back(std::move(one.second), std::to_string(one.first));
+    detail("covariances", matrices);
+  }
 }
 
 TableShape shape_of_table(const TablePlace &place)

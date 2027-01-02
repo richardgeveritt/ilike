@@ -462,6 +462,160 @@ static void models_and_runs(void)
   ilike_value_release(found);
 }
 
+/* ---- results */
+
+enum { MOST = 20 };
+struct table
+{
+  size_t rows, columns;
+  int rows_calls, refuse; /* refuse: 1 the rows, n + 1 the n-th column */
+  char names[MOST][40], first_text[MOST][40];
+  double *reals[MOST];
+  int32_t *integers[MOST];
+  size_t texts[MOST];
+};
+static int32_t table_rows(void *context, size_t n)
+{
+  struct table *t = context;
+  ++t->rows_calls;
+  t->rows = n;
+  return t->refuse == 1;
+}
+static int table_column(struct table *t, const char *name)
+{
+  if ((t->columns == MOST) || (t->refuse == (int)t->columns + 2))
+    return -1;
+  snprintf(t->names[t->columns], 40, "%s", name);
+  return (int)t->columns++;
+}
+static double *table_reals(void *context, const char *name)
+{
+  struct table *t = context;
+  const int k = table_column(t, name);
+  return (k < 0) ? NULL : (t->reals[k] = calloc(t->rows + 1, sizeof(double)));
+}
+static int32_t *table_integers(void *context, const char *name, int32_t logicals)
+{
+  struct table *t = context;
+  const int k = table_column(t, name);
+  (void)logicals;
+  return (k < 0) ? NULL : (t->integers[k] = calloc(t->rows + 1, sizeof(int32_t)));
+}
+static int32_t *table_codes(void *context, const char *name, const char *const *texts, size_t number, int32_t categories)
+{
+  struct table *t = context;
+  const int k = table_column(t, name);
+  (void)categories;
+  if (k < 0)
+    return NULL;
+  t->texts[k] = number;
+  if (number > 0)
+    snprintf(t->first_text[k], 40, "%s", texts[0]);
+  return t->integers[k] = calloc(t->rows + 1, sizeof(int32_t));
+}
+static void clear(struct table *t, int refuse)
+{
+  size_t k;
+  for (k = 0; k < MOST; ++k)
+  {
+    free(t->reals[k]);
+    free(t->integers[k]);
+  }
+  memset(t, 0, sizeof *t);
+  t->refuse = refuse;
+}
+static int column(const struct table *t, const char *name)
+{
+  size_t k;
+  for (k = 0; k < t->columns; ++k)
+    if (!strcmp(t->names[k], name))
+      return (int)k;
+  return -1;
+}
+
+static void results(void)
+{
+  ilike_model model = 0;
+  ilike_run run = 0;
+  ilike_value *found = NULL, *options = NULL, *shape = NULL, *place;
+  struct table long_one, wide;
+  ilike_table_maker maker = {sizeof(ilike_table_maker), NULL, table_rows, table_reals, table_integers, table_codes};
+  char folder[4200];
+  size_t i;
+  int good = 1;
+  double sum = 0.0;
+  const int32_t yes = 1;
+  memset(&long_one, 0, sizeof long_one);
+  memset(&wide, 0, sizeof wide);
+  snprintf(folder, sizeof folder, "%s/read", work);
+  check((compiled("model.ilike", text, &model) == ILIKE_OK) && (prepared(model, "MCMC", "chains", 3.0, "read", NULL, 0, &run) == ILIKE_OK) && (ilike_run_start(run, &found) == ILIKE_OK), "chains to read");
+  ilike_value_release(found);
+  ilike_run_release(run);
+  ilike_model_release(model);
+
+  check((ilike_results_describe(folder, &found) == ILIKE_OK) && !strcmp(ilike_value_get_text(part(found, "entry"), 0), "MCMC") && (ilike_value_get_reals(part(found, "seed"))[0] == 3.0) &&
+          (ilike_value_get_integers(part(found, "chains"))[0] == 1), "a folder says what made it");
+  ilike_value_release(found);
+
+  maker.context = &long_one;
+  check((ilike_read_table(folder, "output", NULL, &maker, &found) == ILIKE_OK) && (long_one.rows == 4000) && (long_one.rows_calls == 1) && (column(&long_one, "Value") >= 0) && (column(&long_one, "Chain") >= 0),
+        "its chains are read, into memory made here");
+  check((ilike_value_get_reals(part(found, "chains"))[0] == 2.0) && (ilike_value_get_reals(part(found, "longest"))[0] == 2000.0) && (ilike_value_get_integers(part(found, "thin"))[0] == 1), "with what is known of them");
+  ilike_value_release(found);
+  options = ilike_value_list();
+  add(options, "wide", ilike_value_logicals(&yes, 1));
+  maker.context = &wide;
+  check((ilike_read_table(folder, NULL, options, &maker, NULL) == ILIKE_OK) && (wide.rows == 4000) && (column(&wide, "mu_1") >= 0) && (column(&wide, "Value") < 0), "or with a row for each point");
+  for (i = 0; good && (i < wide.rows); ++i)
+  {
+    good = (wide.reals[column(&wide, "mu_1")][i] == long_one.reals[column(&long_one, "Value")][i]) && (long_one.integers[column(&long_one, "ParameterName")][i] == 0);
+    sum += wide.reals[column(&wide, "mu_1")][i];
+  }
+  check(good && !strcmp(long_one.first_text[column(&long_one, "ParameterName")], "mu"), "the two hold the same numbers");
+
+  place = ilike_value_list();
+  add(place, "variable", word("mu"));
+  add(place, "element", number(1.0));
+  check((ilike_results_quantity(folder, "mean", place, &found) == ILIKE_OK) && (fabs(ilike_value_get_reals(found)[0] - sum / 4000.0) < 1e-12), "the mean of a variable is theirs");
+  ilike_value_release(found);
+  check((ilike_results_quantity(folder, "shape", NULL, &shape) == ILIKE_OK) && (ilike_value_length(part(shape, "columns")) == long_one.columns) && (ilike_value_get_reals(part(shape, "rows"))[0] == 4000.0), "and the shape");
+  ilike_value_release(shape);
+
+  /* what is refused */
+  check((ilike_results_quantity(folder, "shape", place, &found) == ILIKE_ERROR) && says("no option called variable") && (ilike_results_quantity(folder, "median", place, &found) == ILIKE_ERROR) && says("median") &&
+          (ilike_results_quantity(folder, NULL, place, &found) == ILIKE_ERROR) && says("what is NULL") && (ilike_results_quantity(folder, "mean", NULL, &found) == ILIKE_ERROR) && says("variable is needed"),
+        "a quantity that there is not, or without its inputs: refused");
+  ilike_value_release(place);
+  check((ilike_results_describe("nowhere", &found) == ILIKE_ERROR) && says("There is no folder nowhere") && (ilike_results_describe(NULL, &found) == ILIKE_ERROR) && says("folder is NULL"), "a folder that is not there: refused");
+  check((ilike_read_table(work, "output", NULL, &maker, NULL) == ILIKE_ERROR) && says("not found"), "one without results: refused");
+  clear(&wide, 0);
+  check((ilike_read_table(folder, "nonsense", NULL, &maker, NULL) == ILIKE_ERROR) && (ilike_last_error()[0] != 0) && (ilike_read_table(folder, "tuning", NULL, &maker, &found) == ILIKE_ERROR) && !found,
+        "a table that there is not, or that this run has not: refused");
+  check((ilike_read_table(folder, "output", NULL, NULL, NULL) == ILIKE_ERROR) && says("maker is NULL"), "nowhere for the table: refused");
+  maker.size = 8;
+  check((ilike_read_table(folder, "output", NULL, &maker, NULL) == ILIKE_ERROR) && says("another version"), "a maker of another size: refused");
+  maker.size = sizeof maker;
+  maker.codes = NULL;
+  check((ilike_read_table(folder, "output", NULL, &maker, NULL) == ILIKE_ERROR) && says("function of maker is NULL"), "one that lacks a function: refused");
+  maker.codes = table_codes;
+  ilike_value_release(options);
+  options = ilike_value_list();
+  add(options, "nonsense", number(1.0));
+  check((ilike_read_table(folder, "output", options, &maker, NULL) == ILIKE_ERROR) && says("no option called nonsense"), "an option that there is not: refused");
+  ilike_value_release(options);
+  for (i = 1, good = 1; i <= long_one.columns + 1; ++i)
+  {
+    clear(&wide, (int)i);
+    good = good && (ilike_read_table(folder, "output", NULL, &maker, NULL) == ILIKE_ERROR) && says("has no room");
+  }
+  check(good, "no room for the rows, or for any one of the columns: the reading ends");
+  clear(&wide, 0);
+  check((ilike_read_table(folder, "output", NULL, &maker, NULL) == ILIKE_OK) && (wide.rows == 4000) && !memcmp(wide.reals[column(&wide, "Value")], long_one.reals[column(&long_one, "Value")], 4000 * sizeof(double)),
+        "and the next reading is whole");
+  clear(&wide, 0);
+  clear(&long_one, 0);
+}
+
 /* A model shares the numbers of its constants with the caller's value: what it does with them must
    not be seen by the caller, or by a later run. */
 static void constants_are_safe(void)
@@ -570,7 +724,7 @@ int main(int argc, char **argv)
 {
   if ((argc == 2) && !strcmp(argv[1], "--version-and-sizes"))
   {
-    printf("version %d.%d\nsizeof ilike_front_end %d\nsizeof ilike_files %d\n", ILIKE_INTERFACE_MAJOR, ILIKE_INTERFACE_MINOR, (int)sizeof(ilike_front_end), (int)sizeof(ilike_files));
+    printf("version %d.%d\nsizeof ilike_front_end %d\nsizeof ilike_files %d\nsizeof ilike_table_maker %d\n", ILIKE_INTERFACE_MAJOR, ILIKE_INTERFACE_MINOR, (int)sizeof(ilike_front_end), (int)sizeof(ilike_files), (int)sizeof(ilike_table_maker));
     return 0;
   }
   if (argc != 3)
@@ -589,6 +743,7 @@ int main(int argc, char **argv)
   front_end();
   models_and_runs();
   constants_are_safe();
+  results();
   {
     ilike_front_end quiet;
     memset(&quiet, 0, sizeof quiet);

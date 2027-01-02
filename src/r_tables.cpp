@@ -281,7 +281,15 @@ std::vector<std::string> stored_names_in_core(const std::string &path, const std
 namespace
 {
 
-ilike::TablePlace place_of(const std::string &folder, const std::string &table, int nesting_level, int factor) { return {folder, table, nesting_level, factor}; }
+ilike::TablePlace place_of(const std::string &folder, const std::string &table, int nesting_level, int factor) 
+{
+  ilike::TablePlace place;
+  place.folder = folder;
+  place.table = table;
+  place.nesting_level = nesting_level;
+  place.factor = factor;
+  return place;
+}
 
 }
 

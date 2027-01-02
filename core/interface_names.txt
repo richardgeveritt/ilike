@@ -1,6 +1,7 @@
-version 1.1
+version 1.2
 sizeof ilike_front_end 88
 sizeof ilike_files 24
+sizeof ilike_table_maker 48
 ilike_compile
 ilike_describe_files
 ilike_entry_points
@@ -15,6 +16,9 @@ ilike_list_name
 ilike_methods_in_r
 ilike_model_release
 ilike_prepare
+ilike_read_table
+ilike_results_describe
+ilike_results_quantity
 ilike_run_describe
 ilike_run_release
 ilike_run_start

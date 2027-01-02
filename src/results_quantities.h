@@ -21,10 +21,18 @@ struct TablePlace
   std::string table;
   int nesting_level = 0; // 1: the points of the algorithm that estimates a factor inside the one that ran
   int factor = 1;
+  // what is wanted of it
+  bool every_target = true;
+  std::vector<int> targets; // (otherwise)
+  bool wide = false;        // of "output": a row for each point
+  std::string variable;     // of a skeleton ("": the first recorded)
+  bool outer_as_chains = false; // of an algorithm inside MCMC: only its runs at the chains' last stored points, labelled by chain
 };
 
-// The same table as R's loaders give. only_last: of points, those at the last target are enough.
-void read_named_table(const TablePlace &place, TableMaker &table, bool only_last = false);
+// The same table as R's loaders give. only_last: of points, those at the last target are enough. details: what is
+// known of the whole table, by name: of "output", chains, longest, burn_in and thin; of "pairs", burn_in, length, lag and
+// meeting_times; of "filter", covariances (a list of matrices, named by their times); of others, nothing.
+void read_named_table(const TablePlace &place, TableMaker &table, bool only_last = false, RecipeValue *details = NULL);
 
 struct TableShape
 {
