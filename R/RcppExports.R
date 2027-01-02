@@ -301,3 +301,7 @@ ilike_transport_plan <- function(mu, nu, D) {
     .Call(`_ilike_ilike_transport_plan`, mu, nu, D)
 }
 
+read_output_in_core <- function(path, as_chains, is_ensemble, targets, wide, mask_padding, one_parameter_column, external_log_weights) {
+    .Call(`_ilike_read_output_in_core`, path, as_chains, is_ensemble, targets, wide, mask_padding, one_parameter_column, external_log_weights)
+}
+

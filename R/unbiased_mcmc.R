@@ -382,31 +382,9 @@ load_unbiased_mcmc_budget_output <- function(results_directory, info, nonzero)
   L = info$Lag[1]
   kept = info[info$Kept, , drop = FALSE]
   parts = list()
-  # (UM-24) every round has the same recipe: when round 1's file has no
-  # padded or reparameterised variables, the later rounds open only their
-  # output (their chains have no burn-in or thinning to read)
-  rounds = sort(unique(kept$Round))
-  extras = TRUE
-  first_file = padded_output_file(file.path(results_directory, "round_1"))
-  if (first_file != "")
+  for (r in sort(unique(kept$Round)))
   {
-    h5f = hdf5r::H5File$new(first_file, mode = "r")
-    extras = any(c("padded_variables", "reparameterised_names") %in% hdf5r::h5attr_names(h5f))
-    h5f$close_all()
-  }
-  ilike_loading$no_reparameterisation = NULL
-  on.exit(ilike_loading$no_reparameterisation <- NULL, add = TRUE)
-  for (r in rounds)
-  {
-    folder = file.path(results_directory, paste0("round_", r))
-    if ((r == 1) || extras)
-      output = load_mcmc_output(folder)
-    else
-    {
-      ilike_loading$no_reparameterisation = TRUE
-      output = load_smc_output(results_directory = folder, ggmcmc = FALSE, ggsmc = FALSE, ilike.output = TRUE, as.mcmc = TRUE)
-      ilike_loading$no_reparameterisation = NULL
-    }
+    output = load_mcmc_output(file.path(results_directory, paste0("round_", r)))
     chain = as.integer(output$Chain)
     round_pair = (chain + 1L) %/% 2L
     in_round = kept[kept$Round == r, , drop = FALSE]

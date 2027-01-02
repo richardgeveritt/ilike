@@ -1014,6 +1014,23 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// read_output_in_core
+Rcpp::List read_output_in_core(const std::string& path, bool as_chains, bool is_ensemble, SEXP targets, bool wide, bool mask_padding, bool one_parameter_column, const std::vector<double>& external_log_weights);
+RcppExport SEXP _ilike_read_output_in_core(SEXP pathSEXP, SEXP as_chainsSEXP, SEXP is_ensembleSEXP, SEXP targetsSEXP, SEXP wideSEXP, SEXP mask_paddingSEXP, SEXP one_parameter_columnSEXP, SEXP external_log_weightsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const std::string& >::type path(pathSEXP);
+    Rcpp::traits::input_parameter< bool >::type as_chains(as_chainsSEXP);
+    Rcpp::traits::input_parameter< bool >::type is_ensemble(is_ensembleSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type targets(targetsSEXP);
+    Rcpp::traits::input_parameter< bool >::type wide(wideSEXP);
+    Rcpp::traits::input_parameter< bool >::type mask_padding(mask_paddingSEXP);
+    Rcpp::traits::input_parameter< bool >::type one_parameter_column(one_parameter_columnSEXP);
+    Rcpp::traits::input_parameter< const std::vector<double>& >::type external_log_weights(external_log_weightsSEXP);
+    rcpp_result_gen = Rcpp::wrap(read_output_in_core(path, as_chains, is_ensemble, targets, wide, mask_padding, one_parameter_column, external_log_weights));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_ilike_reset_informs", (DL_FUNC) &_ilike_reset_informs, 0},
@@ -1091,6 +1108,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_do_path_estimate_check", (DL_FUNC) &_ilike_do_path_estimate_check, 10},
     {"_ilike_do_selected_variances", (DL_FUNC) &_ilike_do_selected_variances, 3},
     {"_ilike_ilike_transport_plan", (DL_FUNC) &_ilike_ilike_transport_plan, 3},
+    {"_ilike_read_output_in_core", (DL_FUNC) &_ilike_read_output_in_core, 8},
     {NULL, NULL, 0}
 };
 

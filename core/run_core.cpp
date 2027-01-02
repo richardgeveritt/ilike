@@ -15,6 +15,7 @@
 #include "core_functions.h"
 #include "distributions.h"
 #include "entry_points.h"
+#include "held_table.h"
 #include "ilike_hdf5_utils.h"
 #include "model_library.h"
 #include "model_source.h"
@@ -439,6 +440,17 @@ int main(int argc, char **argv)
       const auto run = prepare_run(request_for("MCMC", named("chains", 4.0), in_folder), FrontEnd(), said);
       check((run->options["number_of_chains"].as_double() == 4.0) && std::filesystem::is_directory(folder / "prepared"), "chains are prepared, and their folder made");
       check(run->run().is_null() && !std::filesystem::is_empty(folder / "prepared") && said.empty(), "they are run, and write their results");
+      // and these are read back as tables: one row for each number, and one for each point
+      OutputRequest output;
+      output.path = (folder / "prepared" / "ilike_smc" / "output.h5").string();
+      output.as_chains = true;
+      HeldTable longer, wide;
+      const OutputSummary found = read_output(output, longer);
+      output.wide = true;
+      read_output(output, wide);
+      check((found.chains == 4) && (longer.rows == 4 * found.longest) && (longer.integer["Chain"].back() == 4) && (longer.text["ParameterName"].rows.front() == "mu") &&
+                (wide.names == std::vector<std::string>({"ExternalIndex", "Time", "Iteration", "Chain", "mu_1"})) && (wide.real["mu_1"] == longer.real["Value"]),
+            "and the results are read back as tables of " + std::to_string(longer.rows) + " rows");
     }
     // a run that is only described: every setting as it would be used, and no folder
     {
