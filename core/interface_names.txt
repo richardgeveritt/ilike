@@ -1,0 +1,27 @@
+version 1.0
+sizeof ilike_front_end 64
+ilike_entry_points
+ilike_interface_major
+ilike_interface_minor
+ilike_last_error
+ilike_list_add
+ilike_list_entry
+ilike_list_name
+ilike_set_front_end
+ilike_uniform_draws
+ilike_value_columns
+ilike_value_get_integers
+ilike_value_get_reals
+ilike_value_get_text
+ilike_value_integers
+ilike_value_kind
+ilike_value_length
+ilike_value_list
+ilike_value_logicals
+ilike_value_matrix
+ilike_value_reals
+ilike_value_release
+ilike_value_rows
+ilike_value_texts
+ilike_value_to_json
+ilike_version

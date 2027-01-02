@@ -1,6 +1,7 @@
-# The C++ core of ilike, built without R: every file of the engine in ../src
-# compiled into one shared library, and a small program that runs it. The R
-# package does not use this file: it is built by R, from ../src/Makevars.in.
+# The C++ core of ilike, built without R: every file of the engine in ../src and
+# its C interface (ilike_c.h) as one shared library, which shows the interface
+# alone, and programs that test them. The R package does not use this file: it is
+# built by R, from ../src/Makevars.in.
 #
 #   cmake -S core -B <a folder outside the repository>
 #   cmake --build <that folder> --parallel 4
@@ -46,11 +47,12 @@ find_package(HDF5 REQUIRED COMPONENTS C)
 find_package(LAPACK REQUIRED) # (with the BLAS it needs)
 find_package(Threads REQUIRED)
 
-# Shared, since other languages will load it, and since linking it shows that
-# nothing it uses is missing (a static library may lack anything).
-add_library(ilike_core SHARED ${ILIKE_SOURCES})
-target_include_directories(ilike_core PUBLIC "${ILIKE_ROOT}/src" "${ILIKE_ROOT}/inst/include")
-target_include_directories(ilike_core SYSTEM PUBLIC
+# The engine, compiled once: for the library, and for the programs that test its C++,
+# which the library does not show
+add_library(ilike_engine OBJECT ${ILIKE_SOURCES})
+set_target_properties(ilike_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(ilike_engine PUBLIC "${ILIKE_ROOT}/src" "${ILIKE_ROOT}/inst/include")
+target_include_directories(ilike_engine SYSTEM PUBLIC
   ${ILIKE_ARMADILLO_INCLUDE} ${ILIKE_BOOST_INCLUDE} ${ILIKE_EIGEN_INCLUDE}
   ${ILIKE_HIGHFIVE_INCLUDE} ${ILIKE_TBB_INCLUDE} ${HDF5_C_INCLUDE_DIRS})
 # PUBLIC: what is linked to the core must see the same types. The integers of
@@ -61,17 +63,29 @@ set(ILIKE_DEFINITIONS
   ARMA_32BIT_WORD ARMA_DONT_USE_WRAPPER ARMA_DONT_USE_ARPACK ARMA_DONT_USE_SUPERLU
   ARMA_DONT_USE_HDF5 ARMA_DONT_USE_OPENMP
   BOOST_DISABLE_ASSERTS HIGHFIVE_USE_EIGEN=0 HIGHFIVE_USE_BOOST=0)
-target_compile_definitions(ilike_core PUBLIC ${ILIKE_DEFINITIONS})
+target_compile_definitions(ilike_engine PUBLIC ${ILIKE_DEFINITIONS})
 # The version, written with every result (the R package tells it when it is loaded)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ILIKE_ROOT}/DESCRIPTION")
 file(STRINGS "${ILIKE_ROOT}/DESCRIPTION" ILIKE_VERSION REGEX "^Version:")
 string(REGEX REPLACE "^Version: *" "" ILIKE_VERSION "${ILIKE_VERSION}")
 set_source_files_properties("${ILIKE_ROOT}/src/results_record.cpp" PROPERTIES COMPILE_DEFINITIONS "ILIKE_VERSION=\"${ILIKE_VERSION}\"")
-target_link_libraries(ilike_core PUBLIC
+target_link_libraries(ilike_engine PUBLIC
   ${ILIKE_TBB_LIBRARY} ${HDF5_C_LIBRARIES} LAPACK::LAPACK Threads::Threads ${CMAKE_DL_LIBS})
-# On macOS a symbol that nothing defines is an error; on Linux only when asked
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  target_link_options(ilike_core PRIVATE "LINKER:--no-undefined")
+
+# The library that other languages load. Linking it shows that nothing it uses is
+# missing (a static library may lack anything): on macOS a symbol that nothing defines
+# is an error, on Linux only when asked. Its names are hidden but for the interface's,
+# so that they cannot be taken for those of a model, or of another library in the
+# same program.
+add_library(ilike_core SHARED c_interface.cpp)
+target_include_directories(ilike_core INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ilike_core PRIVATE ilike_engine)
+if(APPLE)
+  file(WRITE "${CMAKE_BINARY_DIR}/shown_names.txt" "_ilike_*\n")
+  target_link_options(ilike_core PRIVATE "LINKER:-exported_symbols_list,${CMAKE_BINARY_DIR}/shown_names.txt")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  file(WRITE "${CMAKE_BINARY_DIR}/shown_names.txt" "{ global: ilike_*; local: *; };\n")
+  target_link_options(ilike_core PRIVATE "LINKER:--version-script=${CMAKE_BINARY_DIR}/shown_names.txt" "LINKER:--no-undefined")
 endif()
 
 # How a model's C++ is compiled by a program that uses this build: model_compiler.txt, for
@@ -115,13 +129,22 @@ endforeach()
 file(WRITE "${CMAKE_BINARY_DIR}/model_compiler.txt" "# How ilike's models are compiled (written by CMake)\ncompiler ${CMAKE_CXX_COMPILER}\n${ILIKE_MODEL_FLAGS}headers ${ILIKE_ROOT}/inst/include\n")
 
 add_executable(run_core run_core.cpp)
-target_link_libraries(run_core PRIVATE ilike_core)
+target_link_libraries(run_core PRIVATE ilike_engine)
 add_executable(run_checks run_checks.cpp)
-target_link_libraries(run_checks PRIVATE ilike_core)
+target_link_libraries(run_checks PRIVATE ilike_engine)
 add_executable(run_compiler run_compiler.cpp)
-target_link_libraries(run_compiler PRIVATE ilike_core)
+target_link_libraries(run_compiler PRIVATE ilike_engine)
+# (C, with the header and the library and nothing else)
+add_executable(check_interface check_interface.c)
+set_target_properties(check_interface PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_compile_options(check_interface PRIVATE -Wall -Wextra -pedantic -Werror)
+target_link_libraries(check_interface PRIVATE ilike_core Threads::Threads)
 
 enable_testing()
+add_test(NAME interface COMMAND check_interface)
+set_tests_properties(interface PROPERTIES TIMEOUT 300)
+add_test(NAME interface_names COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/check_names.sh"
+  "$<TARGET_FILE:ilike_core>" "$<TARGET_FILE:check_interface>" "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME runs_without_r COMMAND run_core "${CMAKE_BINARY_DIR}/results")
 # Some of the checks stored as data: whole model files, compiled and run, one of each kind of run
 set(ILIKE_CHECKS "${ILIKE_ROOT}/tests/testthat/checks")
