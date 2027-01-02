@@ -4,8 +4,11 @@
 #include "results_reader.h"
 #include <map>
 
-// A table of results in C++'s own vectors, for the programs here.
-struct HeldTable : public ilike::TableMaker
+// A table of results in C++'s own vectors.
+namespace ilike
+{
+
+struct HeldTable : public TableMaker
 {
   struct HeldTexts : public Texts
   {
@@ -34,6 +37,7 @@ struct HeldTable : public ilike::TableMaker
     this->names.push_back(name);
     return (this->integer[name] = std::vector<int>(this->rows)).data();
   }
+  int *logicals(const std::string &name) override { return this->integers(name); }
   Texts &texts(const std::string &name, const std::vector<std::string> &values, bool) override
   {
     this->names.push_back(name);
@@ -43,5 +47,7 @@ struct HeldTable : public ilike::TableMaker
     return column;
   }
 };
+
+}
 
 #endif

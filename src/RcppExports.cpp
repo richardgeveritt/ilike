@@ -1031,6 +1031,36 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// read_nested_output_in_core
+Rcpp::List read_nested_output_in_core(const std::string& folder, const std::string& prefix, int factor, bool as_chains, SEXP targets, bool wide, const std::string& target_parameters);
+RcppExport SEXP _ilike_read_nested_output_in_core(SEXP folderSEXP, SEXP prefixSEXP, SEXP factorSEXP, SEXP as_chainsSEXP, SEXP targetsSEXP, SEXP wideSEXP, SEXP target_parametersSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const std::string& >::type folder(folderSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type prefix(prefixSEXP);
+    Rcpp::traits::input_parameter< int >::type factor(factorSEXP);
+    Rcpp::traits::input_parameter< bool >::type as_chains(as_chainsSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type targets(targetsSEXP);
+    Rcpp::traits::input_parameter< bool >::type wide(wideSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type target_parameters(target_parametersSEXP);
+    rcpp_result_gen = Rcpp::wrap(read_nested_output_in_core(folder, prefix, factor, as_chains, targets, wide, target_parameters));
+    return rcpp_result_gen;
+END_RCPP
+}
+// read_table_in_core
+Rcpp::List read_table_in_core(const std::string& folder, const std::string& name, const std::string& who, SEXP targets, SEXP variable);
+RcppExport SEXP _ilike_read_table_in_core(SEXP folderSEXP, SEXP nameSEXP, SEXP whoSEXP, SEXP targetsSEXP, SEXP variableSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const std::string& >::type folder(folderSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type name(nameSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type who(whoSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type targets(targetsSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type variable(variableSEXP);
+    rcpp_result_gen = Rcpp::wrap(read_table_in_core(folder, name, who, targets, variable));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_ilike_reset_informs", (DL_FUNC) &_ilike_reset_informs, 0},
@@ -1109,6 +1139,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_do_selected_variances", (DL_FUNC) &_ilike_do_selected_variances, 3},
     {"_ilike_ilike_transport_plan", (DL_FUNC) &_ilike_ilike_transport_plan, 3},
     {"_ilike_read_output_in_core", (DL_FUNC) &_ilike_read_output_in_core, 8},
+    {"_ilike_read_nested_output_in_core", (DL_FUNC) &_ilike_read_nested_output_in_core, 7},
+    {"_ilike_read_table_in_core", (DL_FUNC) &_ilike_read_table_in_core, 5},
     {NULL, NULL, 0}
 };
 

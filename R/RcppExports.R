@@ -305,3 +305,11 @@ read_output_in_core <- function(path, as_chains, is_ensemble, targets, wide, mas
     .Call(`_ilike_read_output_in_core`, path, as_chains, is_ensemble, targets, wide, mask_padding, one_parameter_column, external_log_weights)
 }
 
+read_nested_output_in_core <- function(folder, prefix, factor, as_chains, targets, wide, target_parameters) {
+    .Call(`_ilike_read_nested_output_in_core`, folder, prefix, factor, as_chains, targets, wide, target_parameters)
+}
+
+read_table_in_core <- function(folder, name, who, targets = NULL, variable = NULL) {
+    .Call(`_ilike_read_table_in_core`, folder, name, who, targets, variable)
+}
+

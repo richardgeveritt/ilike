@@ -57,6 +57,7 @@ public:
   }
   double *reals(const std::string &name) override { return REAL(this->add(name, REALSXP)); }
   int *integers(const std::string &name) override { return INTEGER(this->add(name, INTSXP)); }
+  int *logicals(const std::string &name) override { return LOGICAL(this->add(name, LGLSXP)); }
   Texts &texts(const std::string &name, const std::vector<std::string> &values, bool categories) override
   {
     SEXP column = this->add(name, categories ? INTSXP : STRSXP);
@@ -114,4 +115,57 @@ Rcpp::List read_output_in_core(const std::string &path, bool as_chains, bool is_
   const ilike::OutputSummary found = ilike::read_output(request, table);
   return Rcpp::List::create(Rcpp::Named("output") = table.finish(), Rcpp::Named("chains") = int(found.chains), Rcpp::Named("longest") = double(found.longest),
                             Rcpp::Named("burn_in") = found.burn_in, Rcpp::Named("thin") = found.thin);
+}
+
+// The points of the algorithm inside another (read_nested_output()). targets: of the inner one, NULL for all.
+// [[Rcpp::export(rng = false)]]
+Rcpp::List read_nested_output_in_core(const std::string &folder, const std::string &prefix, int factor, bool as_chains, SEXP targets, bool wide,
+                                      const std::string &target_parameters)
+{
+  ilike::NestedRequest request;
+  request.target_parameters = target_parameters;
+  request.folder = folder;
+  request.prefix = prefix;
+  request.factor = factor;
+  request.as_chains = as_chains;
+  request.every_target = Rf_isNull(targets);
+  if (!request.every_target)
+    request.targets = Rcpp::as<std::vector<int>>(targets);
+  request.wide = wide;
+  DataFrameMaker table;
+  ilike::read_nested_output(request, table);
+  return table.finish();
+}
+
+// Another table of a results folder (read_table()); who: the function that asks, for its errors. The
+// table "filter" has an attribute, covariances: a list of matrices, named by their targets.
+// [[Rcpp::export(rng = false)]]
+Rcpp::List read_table_in_core(const std::string &folder, const std::string &name, const std::string &who, SEXP targets = R_NilValue, SEXP variable = R_NilValue)
+{
+  ilike::TableRequest request;
+  request.folder = folder;
+  request.table = name;
+  request.who = who;
+  request.every_target = Rf_isNull(targets);
+  if (!request.every_target)
+    request.targets = Rcpp::as<std::vector<int>>(targets);
+  if (!Rf_isNull(variable))
+    request.variable = Rcpp::as<std::string>(variable);
+  DataFrameMaker table;
+  std::vector<std::pair<int, arma::mat>> covariances;
+  ilike::read_table(request, table, (name == "filter") ? &covariances : NULL);
+  Rcpp::List output = table.finish();
+  if (name == "filter")
+  {
+    Rcpp::List matrices(covariances.size());
+    Rcpp::CharacterVector names(covariances.size());
+    for (size_t t = 0; t < covariances.size(); ++t)
+    {
+      matrices[t] = Rcpp::wrap(covariances[t].second);
+      names[t] = std::to_string(covariances[t].first);
+    }
+    matrices.attr("names") = names;
+    output.attr("covariances") = matrices;
+  }
+  return output;
 }

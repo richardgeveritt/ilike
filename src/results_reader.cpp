@@ -1,82 +1,20 @@
 #include "results_reader.h"
-#include "ilike_hdf5_utils.h"
+#include "held_table.h"
 #include "pareto_smoothing.h"
+#include "results_datasets.h"
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <functional>
 #include <map>
 #include <numeric>
+#include <optional>
 
 namespace ilike
 {
 
 namespace
 {
-
-// ---- reading datasets
-
-std::vector<double> numbers_of(const HighFive::DataSet &dataset)
-{
-  std::vector<double> values(dataset.getElementCount());
-  if (!values.empty())
-    dataset.read_raw(values.data());
-  return values;
-}
-
-std::vector<double> numbers_of(const HighFive::Group &group, const std::string &name) { return numbers_of(group.getDataSet(name)); }
-
-std::vector<std::string> texts_of(const HighFive::DataSet &dataset)
-{
-  std::vector<std::string> values;
-  if (dataset.getElementCount() == 0)
-    return values;
-  if (dataset.getDimensions().empty()) // (one text)
-  {
-    values.resize(1);
-    dataset.read(values[0]);
-  }
-  else
-    dataset.read(values);
-  return values;
-}
-
-// a list of names: an attribute, or a dataset if it is too long for one (h5_set_str_attr)
-std::vector<std::string> names_in(const HighFive::Group &group, const std::string &name)
-{
-  if (!group.hasAttribute(name))
-    return texts_of(group.getDataSet(name));
-  std::vector<std::string> values;
-  group.getAttribute(name).read(values);
-  return values;
-}
-
-template <class T>
-std::vector<T> attribute_of(const HighFive::Group &group, const std::string &name)
-{
-  std::vector<T> values;
-  const HighFive::Attribute attribute = group.getAttribute(name);
-  if (attribute.getSpace().getDimensions().empty())
-  {
-    values.resize(1);
-    attribute.read(values[0]);
-  }
-  else
-    attribute.read(values);
-  return values;
-}
-
-std::vector<std::string> split_at_commas(const std::string &text)
-{
-  std::vector<std::string> parts;
-  size_t start = 0;
-  while (start <= text.size())
-  {
-    const size_t comma = std::min(text.find(',', start), text.size());
-    if ((comma > start) || (comma < text.size()))
-      parts.push_back(text.substr(start, comma - start));
-    start = comma + 1;
-  }
-  return parts;
-}
 
 // Takes its log sum from log weights, which then sum to 1; what is not a number has weight 0.
 // (The largest is left out of the sum, which is then exact for a single large weight.)
@@ -107,63 +45,97 @@ void normalise(double *log_weights, size_t n)
 
 // ---- the table
 
-struct Column
-{
-  enum class Kind { Real, Integer, Text };
-  std::string name;
-  Kind kind;
-  size_t targets = 0; // how many have it
-  double *reals = NULL;
-  int *integers = NULL;
-  TableMaker::Texts *texts = NULL;
-};
-
 // One target: its points, and how they are shared among outer points, particles and iterations.
 struct Target
 {
   int number;
-  HighFive::Group group;
+  std::optional<HighFive::Group> opened;
   size_t points = 0, first_point = 0;
   std::vector<size_t> runs; // the outer points whose runs are here, from 0
   size_t chains = 0, length = 0; // the particles of a run, and the stored points of each
   std::vector<size_t> lengths; // of chains that differ in them (otherwise empty)
   size_t row = 0; // in the datasets with one row for each target written; from 1, or 0: none
+  const HighFive::Group &group() const { return *this->opened; }
+};
+
+// The points of an outer algorithm, for the runs inside it that one file holds (in the same order).
+struct OuterPoints
+{
+  double target = 0.0;
+  std::string parameters; // of the target
+  std::vector<int> iteration, particle; // (empty: not known)
+  // theta = A a + B i, where the outer algorithm moves a and the inner one draws i
+  bool reparameterised = false;
+  std::string theta, inner;
+  arma::mat A, B, a; // (a: one column for each point)
+  std::vector<std::string> names_of_a; // its elements
 };
 
 class OutputReader
 {
 public:
 
-  OutputReader(const OutputRequest &request_in, TableMaker &table_in)
-    : request(request_in), table(table_in), file(request_in.path, HighFive::File::ReadOnly), top(file.getGroup("/"))
+  // outer: NULL, or the points whose runs the file holds
+  OutputReader(const OutputRequest &request_in, const TableMaker &table_in, const OuterPoints *outer_in = NULL)
+    : request(request_in), table(table_in), outer(outer_in)
   {
-  }
-
-  OutputSummary read()
-  {
+    this->open();
     this->read_top();
     this->choose_targets();
     for (Target &target : this->targets)
       this->share_points(target);
     this->plan_columns();
+  }
+
+  Layout layout;
+  OutputSummary summary;
+
+  // Closes the file until the table is filled (there may be more files than a process can have open)
+  void close()
+  {
+    for (Target &target : this->targets)
+      target.opened.reset();
+    this->opened_top.reset();
+    this->file.reset();
+  }
+
+  void fill(const Block &block_in)
+  {
+    this->open();
+    this->block = &block_in;
+    this->find_columns();
     for (Target &target : this->targets)
     {
       this->fill_values(target);
       this->fill_index(target);
     }
+    this->fill_covariances();
+    this->fill_outer();
     this->add_reparameterised();
     if (this->request.mask_padding)
       this->mask_padding();
-    return this->summary;
+    this->close();
   }
 
 private:
 
   const OutputRequest &request;
-  TableMaker &table;
-  HighFive::File file;
-  HighFive::Group top;
-  OutputSummary summary;
+  const TableMaker &table; // (for what is missing)
+  const OuterPoints *outer;
+  const Block *block = NULL;
+  std::unique_ptr<HighFive::File> file;
+  std::optional<HighFive::Group> opened_top;
+  const HighFive::Group &top() const { return *this->opened_top; }
+
+  void open()
+  {
+    if (this->file)
+      return;
+    this->file.reset(new HighFive::File(this->request.path, HighFive::File::ReadOnly));
+    this->opened_top = this->file->getGroup("/");
+    for (Target &target : this->targets)
+      target.opened = this->top().getGroup("iteration/" + std::to_string(target.number));
+  }
 
   std::vector<std::string> variables;
   std::vector<size_t> sizes, offsets; // of the variables in a point
@@ -175,12 +147,11 @@ private:
   size_t points = 0;
   std::vector<std::string> subspaces;
   std::vector<std::string> schedule_values; // the distinct texts of "TargetParameters"
-  std::vector<Column> columns;
-  std::map<std::string, size_t> place;
+  std::map<std::string, size_t> targets_with; // how many have each column of the index
   double *values = NULL; // (long: the column "Value")
   std::vector<double *> value_columns; // (wide)
 
-  // theta = A a + B i of a reparameterised model, if its a and i are stored
+  // theta = A a + B i of a reparameterised model, if its a and i are stored (or a by the outer algorithm)
   bool reparameterised = false;
   size_t at_a = 0, at_i = 0;
   arma::mat A, B;
@@ -198,10 +169,10 @@ private:
 
   void read_top()
   {
-    if (!this->top.hasAttribute("variable_names") && !this->top.exist("variable_names"))
+    if (!this->top().hasAttribute("variable_names") && !this->top().exist("variable_names"))
       this->refuse(this->request.path + " holds no points: this estimate keeps only its values, or its simulations.");
-    this->variables = names_in(this->top, "variable_names");
-    this->sizes = attribute_of<size_t>(this->top, "variable_sizes");
+    this->variables = names_in(this->top(), "variable_names");
+    this->sizes = attribute_of<size_t>(this->top(), "variable_sizes");
     if (this->variables.size() != this->sizes.size())
       ilike::stop("Variable names and sizes are of different lengths.");
     for (size_t size : this->sizes)
@@ -209,25 +180,37 @@ private:
       this->offsets.push_back(this->width);
       this->width += size;
     }
-    this->evidence = numbers_of(this->top, "log_likelihood");
-    this->times = numbers_of(this->top, "time");
-    this->nested = this->top.hasAttribute("nested_external_points");
-    if (this->nested && this->top.exist("nested_first_iteration"))
+    this->evidence = numbers_of(this->top(), "log_likelihood");
+    this->times = numbers_of(this->top(), "time");
+    this->nested = this->top().hasAttribute("nested_external_points");
+    if (this->nested && this->top().exist("nested_first_iteration"))
     {
-      this->nested_first = numbers_of(this->top, "nested_first_iteration");
-      this->nested_last = numbers_of(this->top, "nested_last_iteration");
+      this->nested_first = numbers_of(this->top(), "nested_first_iteration");
+      this->nested_last = numbers_of(this->top(), "nested_last_iteration");
     }
     if (this->nested && ((this->evidence.size() != this->outer_points()) || (this->times.size() != this->outer_points())))
       this->refuse("the nested output holds " + std::to_string(this->evidence.size()) + " outer points, but " + std::to_string(this->outer_points()) +
                    " external weights were given.");
-    if (this->top.hasAttribute("mcmc_burn_in"))
-      this->summary.burn_in = attribute_of<int>(this->top, "mcmc_burn_in").at(0);
-    if (this->top.hasAttribute("mcmc_thin"))
-      this->summary.thin = attribute_of<int>(this->top, "mcmc_thin").at(0);
-    if (this->top.hasAttribute("reparameterised_names"))
+    if (this->top().hasAttribute("mcmc_burn_in"))
+      this->summary.burn_in = attribute_of<int>(this->top(), "mcmc_burn_in").at(0);
+    if (this->top().hasAttribute("mcmc_thin"))
+      this->summary.thin = attribute_of<int>(this->top(), "mcmc_thin").at(0);
+    if (this->outer != NULL)
     {
-      const std::vector<std::string> names = attribute_of<std::string>(this->top, "reparameterised_names");
-      const std::vector<int> d = attribute_of<int>(this->top, "reparameterised_dimensions");
+      const size_t i = this->find_variable(this->outer->inner);
+      if (this->outer->reparameterised && (i < this->variables.size()) && (this->sizes[i] == this->outer->B.n_cols))
+      {
+        this->reparameterised = true;
+        this->theta = this->outer->theta;
+        this->at_i = this->offsets[i];
+        this->A = this->outer->A;
+        this->B = this->outer->B;
+      }
+    }
+    else if (this->top().hasAttribute("reparameterised_names"))
+    {
+      const std::vector<std::string> names = attribute_of<std::string>(this->top(), "reparameterised_names");
+      const std::vector<int> d = attribute_of<int>(this->top(), "reparameterised_dimensions");
       const size_t a = this->find_variable(names.at(1)), i = this->find_variable(names.at(2));
       if ((a < this->variables.size()) && (i < this->variables.size()) && (this->sizes[a] == size_t(d.at(1))) && (this->sizes[i] == size_t(d.at(2))))
       {
@@ -237,19 +220,15 @@ private:
         this->at_i = this->offsets[i];
         this->A.set_size(d[0], d[1]);
         this->B.set_size(d[0], d[2]);
-        this->top.getDataSet("reparameterised_A").read_raw(this->A.memptr());
-        this->top.getDataSet("reparameterised_B").read_raw(this->B.memptr());
+        this->top().getDataSet("reparameterised_A").read_raw(this->A.memptr());
+        this->top().getDataSet("reparameterised_B").read_raw(this->B.memptr());
       }
     }
   }
 
   void choose_targets()
   {
-    const HighFive::Group iterations = this->top.getGroup("iteration");
-    std::vector<int> stored;
-    for (const std::string &name : iterations.listObjectNames())
-      stored.push_back(std::stoi(name));
-    std::sort(stored.begin(), stored.end());
+    const std::vector<int> stored = stored_targets(this->top());
     std::vector<int> chosen;
     if (this->request.every_target)
       chosen = stored;
@@ -265,39 +244,24 @@ private:
       this->refuse("the output holds no targets.");
     if (this->request.as_chains)
       chosen = {chosen.back()};
-    // (the datasets with one row for each target hold all those written, or, if only the last ones
-    // kept in memory were written, those: the rows are then of the last numbers)
-    auto row_in = [&](size_t rows, int target) {
-      const long row = long(rows) - long(stored.back() - target);
-      return (row < 1) ? size_t(0) : size_t(row);
-    };
     for (int number : chosen)
     {
-      Target target{number, iterations.getGroup(std::to_string(number))};
-      target.row = this->nested ? 0 : row_in(this->evidence.size(), number);
+      Target target{number, this->top().getGroup("iteration/" + std::to_string(number))};
+      target.row = this->nested ? 0 : row_of_target(this->evidence.size(), number, stored);
       this->targets.push_back(std::move(target));
     }
-    if (!this->nested)
-    {
-      const HighFive::DataSet lengths = this->top.getDataSet("output_lengths");
-      const std::vector<size_t> shape = lengths.getDimensions();
-      for (Target &target : this->targets)
+    for (Target &target : this->targets)
+      if (!this->nested)
       {
-        const size_t row = row_in(shape.at(0), target.number);
-        if (row == 0)
+        target.lengths = stored_lengths(this->top(), target.number, stored);
+        if (target.lengths.empty())
           this->refuse("the output does not say how many points target " + std::to_string(target.number) + " has for each particle.");
-        std::vector<double> of_row(shape.at(1));
-        if (!of_row.empty())
-          lengths.select({row - 1, 0}, {1, of_row.size()}).read_raw(of_row.data());
-        for (double length : of_row)
-          target.lengths.push_back(size_t(length));
       }
-    }
   }
 
   void share_points(Target &target)
   {
-    const std::vector<size_t> shape = target.group.getDataSet("vector_points").getDimensions();
+    const std::vector<size_t> shape = target.group().getDataSet("vector_points").getDimensions();
     target.points = shape.at(0);
     if (((shape.size() > 1) ? shape[1] : 1) != this->width)
       this->refuse("the points of target " + std::to_string(target.number) + " do not have the size of the variables.");
@@ -306,8 +270,8 @@ private:
     for (size_t i = 0; i < this->outer_points(); ++i)
       if (this->nested_first.empty() || ((this->nested_first.at(i) <= target.number) && (this->nested_last.at(i) >= target.number)))
         target.runs.push_back(i);
-    if (this->nested && this->nested_first.empty() && target.group.exist("ess") &&
-        (target.group.getDataSet("ess").getElementCount() != this->outer_points()))
+    if (this->nested && this->nested_first.empty() && target.group().exist("ess") &&
+        (target.group().getDataSet("ess").getElementCount() != this->outer_points()))
       this->refuse("the inner runs in " + this->request.path.substr(0, this->request.path.find_last_of("/\\")) +
                    " have different numbers of targets, and this output, written by an ilike before 0.0.271.10, does not record which outer point each "
                    "belongs to. Run the algorithm again to load its inner output.");
@@ -316,7 +280,7 @@ private:
       this->refuse("target " + std::to_string(target.number) + " of the nested output holds " + std::to_string(target.points) + " points, which " +
                    std::to_string(runs) + " runs cannot share equally.");
     if (this->nested)
-      for (double length : numbers_of(target.group, "output_lengths"))
+      for (double length : numbers_of(target.group(), "output_lengths"))
         target.lengths.push_back(size_t(length));
     target.length = target.lengths.empty() ? 0 : *std::max_element(target.lengths.begin(), target.lengths.end());
     this->summary.chains = target.lengths.size();
@@ -339,11 +303,9 @@ private:
 
   // ---- columns
 
-  void plan(std::vector<Column> &of_target, const std::string &name, Column::Kind kind) { of_target.push_back({name, kind}); }
-
   void plan_columns()
   {
-    const Column::Kind real = Column::Kind::Real, integer = Column::Kind::Integer, text = Column::Kind::Text;
+    const ColumnKind real = ColumnKind::Real, integer = ColumnKind::Integer, text = ColumnKind::Text;
     for (const Target &target : this->targets)
       for (const std::string &name : this->subspaces_of(target))
         if (std::find(this->subspaces.begin(), this->subspaces.end(), name) == this->subspaces.end())
@@ -351,131 +313,141 @@ private:
     const bool weighted = !this->request.is_ensemble || this->nested;
     for (const Target &target : this->targets)
     {
-      std::vector<Column> c;
-      const bool signs = target.group.exist("signs");
-      plan(c, "ExternalIndex", integer);
+      auto plan = [&](const std::string &name, ColumnKind kind) {
+        this->layout.add(name, kind);
+        this->targets_with[name] += 1;
+      };
+      const bool signs = target.group().exist("signs");
+      plan("ExternalIndex", integer);
       if (this->request.as_chains)
       {
-        plan(c, "Time", real);
-        plan(c, "Iteration", integer);
-        plan(c, "Chain", integer);
+        plan("Time", real);
+        plan("Iteration", integer);
+        plan("Chain", integer);
         if (signs)
-          plan(c, "Sign", real);
+          plan("Sign", real);
       }
       else
       {
-        plan(c, "Target", integer);
+        plan("Target", integer);
         if (signs)
-          plan(c, "Sign", real);
+          plan("Sign", real);
         for (const char *name : {"Time", "NormalisingConstant", "ISESS"})
-          plan(c, name, real);
+          plan(name, real);
         if (weighted)
-          plan(c, "ParetoK", real);
+          plan("ParetoK", real);
         if (this->has_schedule(target))
-          plan(c, "TargetParameters", text);
+          plan("TargetParameters", text);
         for (const std::string &name : this->subspaces)
         {
-          plan(c, "SubspaceK_" + name, real);
-          plan(c, "SubspaceESS_" + name, real);
+          plan("SubspaceK_" + name, real);
+          plan("SubspaceESS_" + name, real);
         }
-        plan(c, "Iteration", integer);
-        plan(c, "Particle", integer);
+        plan("Iteration", integer);
+        plan("Particle", integer);
         if (weighted)
         {
-          plan(c, "AncestorIndex", integer);
-          plan(c, "LogWeight", real);
+          plan("AncestorIndex", integer);
+          plan("LogWeight", real);
           if (this->has_filtering_weights(target))
-            plan(c, "FilteringLogWeight", real);
+            plan("FilteringLogWeight", real);
         }
       }
-      for (const Column &column : c)
-      {
-        const auto found = this->place.emplace(column.name, this->columns.size());
-        if (found.second)
-          this->columns.push_back(column);
-        this->columns[found.first->second].targets += 1;
-      }
     }
+    if (this->targets_with.count("TargetParameters") > 0)
+      for (Layout::Item &item : this->layout.items)
+        if (item.name == "TargetParameters")
+          item.values = this->texts_of_schedules();
 
     const size_t d = this->A.n_rows;
-    const size_t rows = this->request.wide ? this->points : this->points * (this->width + (this->reparameterised ? d : 0));
-    this->table.set_rows(rows);
-    for (Column &column : this->columns)
-    {
-      const bool everywhere = (column.targets == this->targets.size());
-      if (column.kind == real)
-      {
-        column.reals = this->table.reals(column.name);
-        if (!everywhere)
-          std::fill(column.reals, column.reals + rows, this->table.missing);
-      }
-      else if (column.kind == integer)
-      {
-        column.integers = this->table.integers(column.name);
-        if (!everywhere)
-          std::fill(column.integers, column.integers + rows, this->table.missing_integer);
-      }
-      else
-        column.texts = &this->table.texts(column.name, this->texts_of_schedules(), false);
-    }
-
-    std::vector<std::string> elements; // theta_1, ...
+    this->layout.rows = this->request.wide ? this->points : this->points * (this->width + (this->reparameterised ? d : 0));
     for (size_t v = 0; v < this->variables.size(); ++v)
       for (size_t j = 1; j <= this->sizes[v]; ++j)
-        elements.push_back(this->variables[v] + "_" + std::to_string(j));
+        this->elements.push_back(this->variables[v] + "_" + std::to_string(j));
     if (this->request.wide)
-      for (const std::string &name : elements)
-        this->value_columns.push_back(this->table.reals(name));
-    else
-      this->make_long_columns(elements);
-    // the covariances beside the means of a Kalman filter's runs
-    if (this->nested && std::any_of(this->targets.begin(), this->targets.end(), [](const Target &t) { return t.group.exist("posterior_covariances"); }))
+      for (const std::string &name : this->elements)
+        this->layout.add(name, real);
+    else if (this->request.one_parameter_column)
     {
-      std::vector<double *> covariances;
-      for (const std::string &row : elements)
+      std::vector<std::string> all = this->elements;
+      for (size_t j = 1; this->reparameterised && (j <= d); ++j)
+        all.push_back(this->theta + "_" + std::to_string(j));
+      this->layout.add("Value", real);
+      this->layout.add("Parameter", ColumnKind::Category, all);
+    }
+    else
+    {
+      std::vector<std::string> names = this->variables;
+      if (this->reparameterised)
+        names.push_back(this->theta);
+      this->layout.add("ParameterName", text, names);
+      this->layout.add("Dimension", integer);
+      this->layout.add("Value", real);
+    }
+    // the covariances beside the means of a Kalman filter's runs
+    if (this->nested && std::any_of(this->targets.begin(), this->targets.end(), [](const Target &t) { return t.group().exist("posterior_covariances"); }))
+      for (const std::string &row : this->elements)
       {
         if (this->request.wide)
-          for (const std::string &other : elements)
-            covariances.push_back(this->table.reals("Covariance_" + row + "_" + other));
+          for (const std::string &other : this->elements)
+            this->covariance_names.push_back("Covariance_" + row + "_" + other);
         else
-          covariances.push_back(this->table.reals("Covariance_" + row));
+          this->covariance_names.push_back("Covariance_" + row);
       }
-      const size_t many = covariances.size();
-      for (const Target &target : this->targets)
+    for (const std::string &name : this->covariance_names)
+      this->layout.add(name, real);
+    if (this->outer != NULL)
+    {
+      this->layout.add("ExternalTarget", real);
+      this->layout.add("ExternalTargetParameters", text, {this->outer->parameters});
+      if (!this->outer->iteration.empty())
       {
-        const std::vector<double> found = target.group.exist("posterior_covariances") ? numbers_of(target.group, "posterior_covariances") : std::vector<double>();
-        const size_t n = target.points * this->repeats(), start = target.first_point * this->repeats();
-        if (!found.empty() && (found.size() != n * many))
-          this->refuse("the covariances of target " + std::to_string(target.number) + " do not match its points.");
-        for (size_t c = 0; c < many; ++c)
-          for (size_t i = 0; i < n; ++i)
-            covariances[c][start + i] = found.empty() ? this->table.missing : found[i * many + c];
+        this->layout.add("ExternalIteration", integer);
+        this->layout.add("ExternalParticle", integer);
       }
     }
     if (this->request.wide && this->reparameterised)
       for (size_t j = 1; j <= d; ++j)
-        this->theta_columns.push_back(this->table.reals(this->theta + "_" + std::to_string(j)));
+        this->layout.add(this->theta + "_" + std::to_string(j), real);
   }
 
-  void make_long_columns(std::vector<std::string> elements)
+  std::vector<std::string> elements; // theta_1, ...
+  std::vector<std::string> covariance_names;
+
+  // The columns as they were made, and those that do not depend on a target.
+  void find_columns()
   {
-    const size_t d = this->reparameterised ? this->A.n_rows : 0;
-    const size_t added = this->points * this->width;
-    std::vector<int> all(this->width), all_added(d);
-    std::iota(all.begin(), all.end(), 0);
-    std::iota(all_added.begin(), all_added.end(), int(this->width));
-    if (this->request.one_parameter_column)
+    for (const Layout::Item &item : this->layout.items)
     {
-      this->values = this->table.reals("Value");
+      const auto with = this->targets_with.find(item.name);
+      if ((with == this->targets_with.end()) || (with->second == this->targets.size()))
+        continue;
+      if (item.kind == ColumnKind::Real)
+        std::fill_n(this->block->reals(item.name), this->layout.rows, this->table.missing);
+      else if (item.kind == ColumnKind::Integer)
+        std::fill_n(this->block->integers(item.name), this->layout.rows, this->table.missing_integer);
+    }
+    const size_t d = this->reparameterised ? this->A.n_rows : 0;
+    if (this->request.wide)
+    {
+      for (const std::string &name : this->elements)
+        this->value_columns.push_back(this->block->reals(name));
       for (size_t j = 1; j <= d; ++j)
-        elements.push_back(this->theta + "_" + std::to_string(j));
-      TableMaker::Texts &names = this->table.texts("Parameter", elements, true);
-      names.fill(0, all, this->points);
-      if (d > 0)
-        names.fill(added, all_added, this->points);
+        this->theta_columns.push_back(this->block->reals(this->theta + "_" + std::to_string(j)));
       return;
     }
-    std::vector<std::string> names = this->variables;
+    this->values = this->block->reals("Value");
+    const size_t added = this->points * this->width;
+    if (this->request.one_parameter_column)
+    {
+      std::vector<int> all(this->width), all_added(d);
+      std::iota(all.begin(), all.end(), 0);
+      std::iota(all_added.begin(), all_added.end(), int(this->width));
+      this->block->texts("Parameter").fill(0, all, this->points);
+      if (d > 0)
+        this->block->texts("Parameter").fill(added, all_added, this->points);
+      return;
+    }
     std::vector<int> name, dimension;
     for (size_t v = 0; v < this->variables.size(); ++v)
       for (size_t j = 1; j <= this->sizes[v]; ++j)
@@ -483,19 +455,58 @@ private:
         name.push_back(int(v));
         dimension.push_back(int(j));
       }
-    if (d > 0)
-      names.push_back(this->theta);
-    TableMaker::Texts &name_column = this->table.texts("ParameterName", names, false);
-    int *dimensions = this->table.integers("Dimension");
-    this->values = this->table.reals("Value");
-    name_column.fill(0, name, this->points);
+    int *dimensions = this->block->integers("Dimension");
+    this->block->texts("ParameterName").fill(0, name, this->points);
     for (size_t i = 0; i < this->points; ++i)
       std::copy(dimension.begin(), dimension.end(), dimensions + i * this->width);
     if (d > 0)
     {
-      name_column.fill(added, {int(this->variables.size())}, this->points * d);
+      this->block->texts("ParameterName").fill(added, {int(this->variables.size())}, this->points * d);
       for (size_t i = 0; i < this->points; ++i)
         std::iota(dimensions + added + i * d, dimensions + added + (i + 1) * d, 1);
+    }
+  }
+
+  void fill_covariances()
+  {
+    const size_t many = this->covariance_names.size(), each = this->repeats();
+    if (many == 0)
+      return;
+    const size_t rows = this->layout.rows;
+    std::vector<double *> columns;
+    for (const std::string &name : this->covariance_names)
+    {
+      columns.push_back(this->block->reals(name));
+      std::fill(columns.back() + this->points * each, columns.back() + rows, this->table.missing); // (the rows added for theta)
+    }
+    for (const Target &target : this->targets)
+    {
+      const std::vector<double> found = target.group().exist("posterior_covariances") ? numbers_of(target.group(), "posterior_covariances") : std::vector<double>();
+      const size_t n = target.points * each, start = target.first_point * each;
+      if (!found.empty() && (found.size() != n * many))
+        this->refuse("the covariances of target " + std::to_string(target.number) + " do not match its points.");
+      for (size_t c = 0; c < many; ++c)
+        for (size_t i = 0; i < n; ++i)
+          columns[c][start + i] = found.empty() ? this->table.missing : found[i * many + c];
+    }
+  }
+
+  // what each row has of its outer point
+  void fill_outer()
+  {
+    if ((this->outer == NULL) || (this->layout.rows == 0))
+      return;
+    const size_t rows = this->layout.rows;
+    std::fill_n(this->block->reals("ExternalTarget"), rows, this->outer->target);
+    this->block->texts("ExternalTargetParameters").fill(0, {0}, rows);
+    if (this->outer->iteration.empty())
+      return;
+    const int *index = this->block->integers("ExternalIndex");
+    int *iteration = this->block->integers("ExternalIteration"), *particle = this->block->integers("ExternalParticle");
+    for (size_t i = 0; i < rows; ++i)
+    {
+      iteration[i] = this->outer->iteration.at(size_t(index[i] - 1));
+      particle[i] = this->outer->particle.at(size_t(index[i] - 1));
     }
   }
 
@@ -503,21 +514,21 @@ private:
 
   static bool has_schedule(const Target &target)
   {
-    return target.group.exist("schedule_parameters") && (target.group.getDataSet("schedule_parameters").getElementCount() > 0);
+    return target.group().exist("schedule_parameters") && (target.group().getDataSet("schedule_parameters").getElementCount() > 0);
   }
 
   static std::vector<std::string> subspaces_of(const Target &target)
   {
-    return target.group.exist("subspace_names") ? split_at_commas(texts_of(target.group.getDataSet("subspace_names")).at(0)) : std::vector<std::string>();
+    return target.group().exist("subspace_names") ? split_at_commas(texts_of(target.group().getDataSet("subspace_names")).at(0)) : std::vector<std::string>();
   }
 
   // (a filter with a look-ahead: its filtering weights, beside the weights of the run)
   bool has_filtering_weights(const Target &target) const
   {
-    if (!target.group.exist("filtering_log_weights"))
+    if (!target.group().exist("filtering_log_weights"))
       return false;
-    const size_t weights = this->request.is_ensemble ? target.points / target.length : target.group.getDataSet("unnormalised_log_weights").getElementCount();
-    return target.group.getDataSet("filtering_log_weights").getElementCount() == weights;
+    const size_t weights = this->request.is_ensemble ? target.points / target.length : target.group().getDataSet("unnormalised_log_weights").getElementCount();
+    return target.group().getDataSet("filtering_log_weights").getElementCount() == weights;
   }
 
   // the text of each run at each target, as its number in schedule_values
@@ -537,12 +548,12 @@ private:
       std::vector<int> of_runs(target.runs.size(), -1);
       if (this->has_schedule(target))
       {
-        std::fill(of_runs.begin(), of_runs.end(), number(texts_of(target.group.getDataSet("schedule_parameters")).at(0)));
+        std::fill(of_runs.begin(), of_runs.end(), number(texts_of(target.group().getDataSet("schedule_parameters")).at(0)));
         // (the runs whose own target differs from that of the first)
-        if (target.group.exist("other_schedule_runs"))
+        if (target.group().exist("other_schedule_runs"))
         {
-          const std::vector<double> others = numbers_of(target.group, "other_schedule_runs");
-          const std::vector<std::string> texts = texts_of(target.group.getDataSet("other_schedule_parameters"));
+          const std::vector<double> others = numbers_of(target.group(), "other_schedule_runs");
+          const std::vector<std::string> texts = texts_of(target.group().getDataSet("other_schedule_parameters"));
           for (size_t i = others.size(); i-- > 0;) // (the first of a run counts)
           {
             const auto run = std::find(target.runs.begin(), target.runs.end(), size_t(others[i]));
@@ -557,12 +568,6 @@ private:
   }
 
   // ---- filling
-
-  Column *column(const std::string &name)
-  {
-    const auto found = this->place.find(name);
-    return (found == this->place.end()) ? NULL : &this->columns[found->second];
-  }
 
   // value(i) for each of the target's points i, in all the rows of the point
   template <class T, class Value>
@@ -581,13 +586,13 @@ private:
   }
 
   template <class Value>
-  void set_reals(const char *name, const Target &target, Value value) { this->set(this->column(name)->reals, target, value); }
+  void set_reals(const char *name, const Target &target, Value value) { this->set(this->block->reals(name), target, value); }
   template <class Value>
-  void set_integers(const char *name, const Target &target, Value value) { this->set(this->column(name)->integers, target, value); }
+  void set_integers(const char *name, const Target &target, Value value) { this->set(this->block->integers(name), target, value); }
 
   void fill_values(const Target &target)
   {
-    const HighFive::DataSet dataset = target.group.getDataSet("vector_points");
+    const HighFive::DataSet dataset = target.group().getDataSet("vector_points");
     if (target.points == 0)
       return;
     if (!this->request.wide)
@@ -642,9 +647,9 @@ private:
     this->set_reals("Time", target, [&](size_t i) { return of_outer(this->times, i); });
     this->set_integers("Iteration", target, [&](size_t i) { return place_of(i) + 1; });
     this->set_integers(this->request.as_chains ? "Chain" : "Particle", target, [&](size_t i) { return chain_of(i) + 1; });
-    if (target.group.exist("signs"))
+    if (target.group().exist("signs"))
     {
-      const std::vector<double> signs = numbers_of(target.group, "signs");
+      const std::vector<double> signs = numbers_of(target.group(), "signs");
       check(signs, "signs");
       this->set_reals("Sign", target, [&](size_t i) { return signs[i]; });
     }
@@ -653,7 +658,7 @@ private:
 
     this->set_integers("Target", target, [&](size_t) { return target.number; });
     this->set_reals("NormalisingConstant", target, [&](size_t i) { return of_outer(this->evidence, i); });
-    const std::vector<double> ess = target.group.exist("ess") ? numbers_of(target.group, "ess") : std::vector<double>{this->table.missing};
+    const std::vector<double> ess = target.group().exist("ess") ? numbers_of(target.group(), "ess") : std::vector<double>{this->table.missing};
     if ((ess.size() != 1) && (ess.size() != target.runs.size()))
       this->refuse("target " + std::to_string(target.number) + " has " + std::to_string(ess.size()) + " effective sample sizes for " + std::to_string(target.runs.size()) + " runs.");
     this->set_reals("ISESS", target, [&](size_t i) { return (ess.size() == 1) ? ess[0] : ess[run_of(i)]; });
@@ -661,7 +666,7 @@ private:
     const std::vector<int> &texts = this->schedules.empty() ? std::vector<int>() : this->schedules[size_t(&target - this->targets.data())];
     if (!texts.empty())
     {
-      TableMaker::Texts &column = *this->column("TargetParameters")->texts;
+      const Block::Place &column = this->block->texts("TargetParameters");
       const size_t each = this->repeats(), d = (this->reparameterised && !this->request.wide) ? this->A.n_rows : 0;
       for (size_t r = 0; r < texts.size(); ++r)
       {
@@ -672,14 +677,14 @@ private:
     }
 
     const std::vector<std::string> named = this->subspaces_of(target);
-    const std::vector<double> k = named.empty() ? std::vector<double>() : numbers_of(target.group, "subspace_dimensions");
-    const std::vector<double> median = named.empty() ? std::vector<double>() : numbers_of(target.group, "subspace_median_ess");
+    const std::vector<double> k = named.empty() ? std::vector<double>() : numbers_of(target.group(), "subspace_dimensions");
+    const std::vector<double> median = named.empty() ? std::vector<double>() : numbers_of(target.group(), "subspace_median_ess");
     for (const std::string &name : this->subspaces)
     {
       const size_t j = size_t(std::find(named.begin(), named.end(), name) - named.begin());
       const bool here = (j < named.size());
-      this->set(this->column("SubspaceK_" + name)->reals, target, [&](size_t) { return here ? k.at(j) : this->table.missing; });
-      this->set(this->column("SubspaceESS_" + name)->reals, target, [&](size_t) { return here ? median.at(j) : this->table.missing; });
+      this->set(this->block->reals("SubspaceK_" + name), target, [&](size_t) { return here ? k.at(j) : this->table.missing; });
+      this->set(this->block->reals("SubspaceESS_" + name), target, [&](size_t) { return here ? median.at(j) : this->table.missing; });
     }
     if (!this->request.is_ensemble || this->nested)
       this->fill_weights(target, per_run);
@@ -690,7 +695,7 @@ private:
     const size_t runs = target.runs.size();
     auto run_of = [&](size_t i) { return i / per_run; };
     // (an ensemble's members count equally)
-    const std::vector<double> raw = this->request.is_ensemble ? std::vector<double>(target.points / target.length, 0.0) : numbers_of(target.group, "unnormalised_log_weights");
+    const std::vector<double> raw = this->request.is_ensemble ? std::vector<double>(target.points / target.length, 0.0) : numbers_of(target.group(), "unnormalised_log_weights");
     if (raw.size() * target.length != target.points)
       this->refuse("target " + std::to_string(target.number) + " has " + std::to_string(raw.size()) + " weights but " + std::to_string(target.chains * runs) + " particles.");
     // normalised in each run, then multiplied by the weight of its outer point
@@ -704,7 +709,7 @@ private:
       }
       return log_weights;
     };
-    std::vector<double> of_states = target.group.exist("state_log_weights") ? numbers_of(target.group, "state_log_weights") : std::vector<double>();
+    std::vector<double> of_states = target.group().exist("state_log_weights") ? numbers_of(target.group(), "state_log_weights") : std::vector<double>();
     if (!of_states.empty() && (of_states.size() == target.points))
     {
       // (files of 0.0.151.x: every state of the moves, with its own weight)
@@ -720,7 +725,7 @@ private:
     }
     if (this->has_filtering_weights(target))
     {
-      const std::vector<double> weights = in_runs(numbers_of(target.group, "filtering_log_weights"));
+      const std::vector<double> weights = in_runs(numbers_of(target.group(), "filtering_log_weights"));
       this->set_reals("FilteringLogWeight", target, [&](size_t i) { return weights[i / target.length]; });
     }
 
@@ -731,9 +736,9 @@ private:
     if (!this->request.is_ensemble)
       for (size_t r = 0; r < runs; ++r)
         pareto_k[r] = pareto_k_hat(arma::colvec(raw.data() + r * n, n));
-    if (target.group.exist("pareto_k_raw"))
+    if (target.group().exist("pareto_k_raw"))
     {
-      const std::vector<double> before = numbers_of(target.group, "pareto_k_raw");
+      const std::vector<double> before = numbers_of(target.group(), "pareto_k_raw");
       for (size_t r = 0; (r < runs) && (before.size() == runs); ++r)
         if (!std::isnan(before[r]))
           pareto_k[r] = before[r];
@@ -741,7 +746,7 @@ private:
     this->set_reals("ParetoK", target, [&](size_t i) { return pareto_k[run_of(i)]; });
 
     // the ancestor of each particle in its run, from 1 (its own number where none is stored)
-    std::vector<double> ancestors = target.group.exist("ancestor_index") ? numbers_of(target.group, "ancestor_index") : std::vector<double>();
+    std::vector<double> ancestors = target.group().exist("ancestor_index") ? numbers_of(target.group(), "ancestor_index") : std::vector<double>();
     std::vector<size_t> place_of_run(runs, runs); // (among the runs that have ancestors: a run's first target has none)
     size_t with_ancestors = 0;
     for (size_t r = 0; r < runs; ++r)
@@ -766,15 +771,16 @@ private:
   {
     if (!this->reparameterised)
       return;
-    const size_t d = this->A.n_rows, k = this->A.n_cols, m = this->B.n_cols, block = 4096;
-    for (size_t start = 0; start < this->points; start += block)
+    const size_t d = this->A.n_rows, k = this->A.n_cols, m = this->B.n_cols, many = 4096;
+    const int *index = this->block->integers("ExternalIndex");
+    for (size_t start = 0; start < this->points; start += many)
     {
-      const size_t n = std::min(block, this->points - start);
+      const size_t n = std::min(many, this->points - start);
       arma::mat a(k, n), i(m, n);
       for (size_t p = 0; p < n; ++p)
       {
         for (size_t j = 0; j < k; ++j)
-          a(j, p) = this->at(start + p, this->at_a + j);
+          a(j, p) = (this->outer == NULL) ? this->at(start + p, this->at_a + j) : this->outer->a(j, size_t(index[(start + p) * this->repeats()] - 1));
         for (size_t j = 0; j < m; ++j)
           i(j, p) = this->at(start + p, this->at_i + j);
       }
@@ -795,9 +801,9 @@ private:
 
   void mask_padding()
   {
-    if (!this->top.hasAttribute("padded_variables") && !this->top.exist("padded_variables"))
+    if (!this->top().hasAttribute("padded_variables") && !this->top().exist("padded_variables"))
       return;
-    const std::vector<std::string> padded = names_in(this->top, "padded_variables"), indicators = names_in(this->top, "padded_indicators");
+    const std::vector<std::string> padded = names_in(this->top(), "padded_variables"), indicators = names_in(this->top(), "padded_indicators");
     for (size_t v = 0; v < padded.size(); ++v)
     {
       const size_t variable = this->find_variable(padded[v]), indicator = this->find_variable(indicators.at(v));
@@ -816,9 +822,202 @@ private:
 
 }
 
+std::vector<Block> make_columns(TableMaker &table, const std::vector<const Layout *> &parts)
+{
+  Layout all;
+  std::map<std::string, size_t> place;
+  std::vector<Block> blocks(parts.size());
+  for (size_t p = 0; p < parts.size(); ++p)
+  {
+    all.rows += parts[p]->rows;
+    for (const Layout::Item &item : parts[p]->items)
+    {
+      const auto found = place.emplace(item.name, all.items.size());
+      if (found.second)
+        all.items.push_back({item.name, item.kind, {}});
+      std::vector<std::string> &values = all.items[found.first->second].values;
+      std::vector<int> &numbers = blocks[p].places[item.name].numbers;
+      for (const std::string &value : item.values)
+      {
+        const auto at = std::find(values.begin(), values.end(), value);
+        numbers.push_back(int(at - values.begin()));
+        if (at == values.end())
+          values.push_back(value);
+      }
+    }
+  }
+  table.set_rows(all.rows);
+  for (const Layout::Item &item : all.items)
+  {
+    Block::Place column;
+    if (item.kind == ColumnKind::Real)
+      column.reals = table.reals(item.name);
+    else if (item.kind == ColumnKind::Integer)
+      column.integers = table.integers(item.name);
+    else if (item.kind == ColumnKind::Logical)
+      column.integers = table.logicals(item.name);
+    else
+      column.texts = &table.texts(item.name, item.values, item.kind == ColumnKind::Category);
+    size_t start = 0;
+    for (size_t p = 0; p < parts.size(); ++p)
+    {
+      const size_t rows = parts[p]->rows;
+      const auto found = blocks[p].places.find(item.name);
+      if (found != blocks[p].places.end())
+      {
+        found->second.reals = (column.reals == NULL) ? NULL : column.reals + start;
+        found->second.integers = (column.integers == NULL) ? NULL : column.integers + start;
+        found->second.texts = column.texts;
+        found->second.start = start;
+      }
+      else if (column.reals != NULL)
+        std::fill_n(column.reals + start, rows, table.missing);
+      else if (column.integers != NULL)
+        std::fill_n(column.integers + start, rows, table.missing_integer);
+      else
+        column.texts->fill(start, {-1}, rows);
+      start += rows;
+    }
+  }
+  return blocks;
+}
+
 OutputSummary read_output(const OutputRequest &request, TableMaker &table)
 {
-  return OutputReader(request, table).read();
+  OutputReader reader(request, table);
+  const std::vector<Block> blocks = make_columns(table, {&reader.layout});
+  reader.fill(blocks[0]);
+  return reader.summary;
+}
+
+void read_nested_output(const NestedRequest &request, TableMaker &table)
+{
+  const std::filesystem::path directory = request.folder + "/" + request.prefix + "_smc";
+  // the iterationK folders hold what the factors wrote
+  std::vector<int> numbers;
+  for (const auto &entry : std::filesystem::directory_iterator(directory))
+  {
+    const std::string name = entry.path().filename().string();
+    if (entry.is_directory() && (name.compare(0, 9, "iteration") == 0) && (name.size() > 9) && (name.find_first_not_of("0123456789", 9) == std::string::npos))
+      numbers.push_back(std::stoi(name.substr(9)));
+  }
+  if (numbers.empty())
+    ilike::stop("No factor outputs in " + directory.string() + ": was the algorithm run with write_factor_output = FALSE?");
+  std::sort(numbers.begin(), numbers.end());
+  if (request.as_chains) // (the chains are at the last)
+    numbers = {numbers.back()};
+
+  OutputRequest of_outer;
+  of_outer.path = (directory / "output.h5").string();
+  if (!std::filesystem::exists(of_outer.path))
+    ilike::stop("HDF5 output file not found: " + of_outer.path);
+  of_outer.as_chains = request.as_chains;
+  of_outer.wide = true;
+  OuterPoints shared; // (the reparameterisation: the same at every target)
+  std::vector<int> stored;
+  {
+    const HighFive::File file(of_outer.path, HighFive::File::ReadOnly);
+    const HighFive::Group top = file.getGroup("/");
+    stored = stored_targets(top);
+    if (top.hasAttribute("reparameterised_names"))
+    {
+      const std::vector<std::string> names = attribute_of<std::string>(top, "reparameterised_names");
+      const std::vector<int> d = attribute_of<int>(top, "reparameterised_dimensions");
+      shared.reparameterised = true;
+      shared.theta = names.at(0);
+      shared.inner = names.at(2);
+      shared.a.set_size(d.at(1), 0);
+      shared.A.set_size(d[0], d[1]);
+      shared.B.set_size(d[0], d.at(2));
+      top.getDataSet("reparameterised_A").read_raw(shared.A.memptr());
+      top.getDataSet("reparameterised_B").read_raw(shared.B.memptr());
+      for (size_t j = 1; j <= shared.A.n_cols; ++j)
+        shared.names_of_a.push_back(names.at(1) + "_" + std::to_string(j));
+    }
+  }
+
+  struct Part
+  {
+    OuterPoints outer;
+    OutputRequest request;
+    std::unique_ptr<OutputReader> reader;
+  };
+  std::vector<std::unique_ptr<Part>> parts;
+  for (int number : numbers)
+  {
+    std::unique_ptr<Part> part(new Part);
+    // a particle filter or SMC, an ensemble Kalman filter, or a Kalman filter (one point, its mean);
+    // none when nothing was stored
+    std::string kind;
+    for (const char *one : {"_smc", "_enk", "_kf"})
+      if (kind.empty() && std::filesystem::is_directory(directory / ("iteration" + std::to_string(number)) / ("factor" + std::to_string(request.factor) + one)))
+        kind = one;
+    if (kind.empty())
+      continue;
+    part->request.path = (directory / ("iteration" + std::to_string(number)) / ("factor" + std::to_string(request.factor) + kind) / "output.h5").string();
+    if (kind != "_smc")
+    {
+      // (a filter's file that does not hold the runs of the outer points)
+      if (!std::filesystem::exists(part->request.path))
+        continue;
+      const HighFive::File file(part->request.path, HighFive::File::ReadOnly);
+      if (!file.getGroup("/").hasAttribute("nested_external_points") || !file.exist("log_likelihood"))
+        continue;
+    }
+    else if (!std::filesystem::exists(part->request.path))
+      ilike::stop("HDF5 output file not found: " + part->request.path);
+
+    // the outer points in the order in which their runs were written, and their weights
+    OuterPoints &outer = part->outer;
+    outer = shared;
+    outer.target = number;
+    outer.parameters = request.target_parameters;
+    HeldTable points;
+    if (request.as_chains || (std::find(stored.begin(), stored.end(), number) != stored.end()))
+    {
+      of_outer.every_target = request.as_chains;
+      of_outer.targets = {number};
+      of_outer.mask_padding = !request.as_chains;
+      read_output(of_outer, points);
+    }
+    part->request.external_log_weights = (points.real.count("LogWeight") > 0) ? points.real["LogWeight"] : std::vector<double>(points.rows, 0.0);
+    if ((points.text.count("TargetParameters") > 0) && (points.rows > 0))
+      outer.parameters = points.text["TargetParameters"].rows[0];
+    if (!request.as_chains)
+    {
+      outer.iteration = points.integer["Iteration"];
+      outer.particle = points.integer["Particle"];
+    }
+    if (outer.reparameterised)
+    {
+      outer.a.set_size(outer.names_of_a.size(), points.rows);
+      for (size_t j = 0; outer.reparameterised && (j < outer.names_of_a.size()); ++j)
+      {
+        const auto column = points.real.find(outer.names_of_a[j]);
+        outer.reparameterised = (column != points.real.end());
+        for (size_t i = 0; outer.reparameterised && (i < points.rows); ++i)
+          outer.a(j, i) = column->second[i];
+      }
+    }
+    part->request.is_ensemble = (kind != "_smc");
+    part->request.every_target = request.every_target;
+    part->request.targets = request.targets;
+    part->request.wide = request.wide;
+    part->reader.reset(new OutputReader(part->request, table, &part->outer));
+    part->reader->close();
+    parts.push_back(std::move(part));
+  }
+  if (parts.empty())
+    ilike::stop("No nested output for factor " + std::to_string(request.factor) + " in " + directory.string() + ".");
+  std::vector<const Layout *> layouts;
+  for (const auto &part : parts)
+    layouts.push_back(&part->reader->layout);
+  const std::vector<Block> blocks = make_columns(table, layouts);
+  for (size_t p = 0; p < parts.size(); ++p)
+  {
+    parts[p]->reader->fill(blocks[p]);
+    parts[p].reset();
+  }
 }
 
 }

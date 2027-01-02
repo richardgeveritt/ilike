@@ -1,9 +1,11 @@
 #ifndef RESULTS_READER_H
 #define RESULTS_READER_H
 
+#include "linear_algebra.h"
 #include <limits>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Reads the output files of runs as tables: the same columns, in the same order, in every language.
@@ -31,6 +33,7 @@ public:
   virtual void set_rows(size_t n) = 0;
   virtual double *reals(const std::string &name) = 0;
   virtual int *integers(const std::string &name) = 0;
+  virtual int *logicals(const std::string &name) = 0; // (0, 1 or missing_integer)
   // categories: the column is one of categories (a factor), in this order
   virtual Texts &texts(const std::string &name, const std::vector<std::string> &values, bool categories) = 0;
 
@@ -65,6 +68,39 @@ struct OutputSummary
 // The points that a run stored. Rows are in the order: target, outer point, particle or chain,
 // iteration, then the numbers of a point; those of a reparameterised model's own variable are last.
 OutputSummary read_output(const OutputRequest &request, TableMaker &table);
+
+// The points of the algorithm that estimates a factor inside the one that ran: of the runs for each
+// point of the outer algorithm, with its weight, iteration and particle beside them.
+struct NestedRequest
+{
+  std::string folder; // the results folder
+  std::string prefix = "ilike";
+  int factor = 1;
+  bool as_chains = false; // the outer points are of Markov chains
+  bool every_target = true;
+  std::vector<int> targets; // of the inner algorithm
+  bool wide = false;
+  std::string target_parameters; // the text for an outer target that has none of its own, as chains have
+};
+void read_nested_output(const NestedRequest &request, TableMaker &table);
+
+// The other tables of a results folder (results_tables.cpp):
+//   "filter": the means and standard deviations of a Kalman filter
+//   "adaptation", "adaptation_final": what the moves' adaptors learned, at each iteration and at the end
+//   "diagnostics_of_chains", "diagnostics_of_particles": of hmc and nuts
+//   "skeleton_of_chains", "skeleton_of_particles": the corners of the paths of zig_zag and bps
+//   "tuning": the values tried by esjd; "inner_particles": the filters' changes of their numbers
+struct TableRequest
+{
+  std::string folder;
+  std::string table;
+  std::string who; // the front end's name of the function, for its errors
+  bool every_target = true; // (of chains: the last)
+  std::vector<int> targets;
+  std::string variable; // of a skeleton ("": the first recorded)
+};
+// covariances: if not NULL, given those of a filter, one for each time
+void read_table(const TableRequest &request, TableMaker &table, std::vector<std::pair<int, arma::mat>> *covariances = NULL);
 
 }
 
