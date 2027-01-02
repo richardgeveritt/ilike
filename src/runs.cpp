@@ -1755,11 +1755,9 @@ void add_record(Preparation &p)
     record.burn_in = recipe["mcmc_burn_in"].as_int();
     record.thin = recipe["mcmc_thin"].as_int();
   }
-  if (chains || pairs || smc)
-  {
-    record.padded_variables = entry_of(recipe, "padded_variables");
-    record.padded_indicators = entry_of(recipe, "padded_indicators");
-  }
+  // (whatever ran: without these the loaders would take entries that a point does not have for zeros)
+  record.padded_variables = entry_of(recipe, "padded_variables");
+  record.padded_indicators = entry_of(recipe, "padded_indicators");
   if (chains || pairs || smc || (entry == "IS"))
     record.reparameterisation = entry_of(recipe, "reparameterisation");
   record.own_transform = (entry == "MFDS") && !entry_of(recipe, "mfds_transform").is_null();

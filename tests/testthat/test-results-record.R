@@ -101,3 +101,26 @@ test_that("the pairs of unbiased MCMC are in a file that any language reads, and
     expect_identical(record_attributes("b/round_1")$ilike_entry, "unbiased_MCMC")
   })
 })
+
+test_that("importance sampling marks the entries that a point does not have", {
+  f = tempfile(fileext = ".ilike")
+  on.exit(unlink(f))
+  writeLines(c("data { y = [0.5, 1.5, 3] }", "model {", "  k ~ categorical([0.3, 0.3, 0.4])", "  for (j in 1:k) b[j] ~ norm(5, 1)",
+               "  for (i in 1:3) y[i] ~ norm(b[1], 1)", "}", "algorithm is { importance_points = 2000 }"), f)
+  r = ilike::compile(f)
+  in_new_folder({
+    suppressMessages(ilike::IS(r, results_name = "i", seed = 1))
+    wide = ilike::load_smc_output("i", wide = TRUE)
+    b = as.matrix(wide[paste0("b_", 1:3)])
+    expect_identical(unname(is.na(b)), unname(col(b) > wide$k_1))
+    long = ilike::load_smc_output("i")
+    long = long[long$ParameterName == "b", ]
+    expect_identical(long$Value, as.vector(t(b)))
+    # b[3] is not in the likelihood: given that there is one, it has its prior, norm(5, 1) (the zeros gave a mean of about 2)
+    third = long[long$Dimension == 3 & !is.na(long$Value), ]
+    w = exp(third$LogWeight - max(third$LogWeight))
+    expect_lt(abs(sum(w*third$Value)/sum(w) - 5), 4*sqrt(sum(w^2))/sum(w))
+    # (a fit would have taken the zeros for values; after MCMC it is refused in the same way)
+    expect_error(ilike::fit_proposal("i"), "no value for some parameters")
+  })
+})
