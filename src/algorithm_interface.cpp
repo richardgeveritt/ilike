@@ -4103,16 +4103,11 @@ double ilike::do_evaluate_log(const RecipeValue &model,
       data_created_in_get_likelihood_estimators,
       data_created_in_get_measurement_covariance_estimators);
 
-  Factors* factors = new VectorFactors(likelihood_estimators);
-
-  Index* index;
-  if (index_in.size() == 0) {
-    index = full_index;
-  }
-  else
-  {
-    index = user_factor_index(index_in, likelihood_estimators.size());
-  }
+  std::unique_ptr<VectorIndex> without_cancelled_owner(without_cancelled_index), without_priors_owner(without_priors_index),
+    full_owner(full_index);
+  std::unique_ptr<Factors> factors(new VectorFactors(likelihood_estimators)); // (which owns the estimators)
+  std::unique_ptr<Index> given_index((index_in.size() == 0) ? NULL : user_factor_index(index_in, likelihood_estimators.size()));
+  const Index *index = (index_in.size() == 0) ? full_index : given_index.get();
 
   factors->setup(parameters);
 
@@ -4124,7 +4119,7 @@ double ilike::do_evaluate_log(const RecipeValue &model,
   const std::vector<const ProposalKernel*>* proposals_to_transform_for_in = NULL;
   const std::vector<const ProposalKernel*>* proposals_to_find_gradient_for_in = NULL;
   Particle particle(parameters,
-                    factors,
+                    factors.get(),
                     proposals_to_transform_for_in,
                     proposals_to_find_gradient_for_in);
 
@@ -4202,6 +4197,9 @@ double ilike::do_predictive_score(const RecipeValue &model,
       factors_affected_by_smc_sequence,
       data_created_in_get_likelihood_estimators,
       data_created_in_get_measurement_covariance_estimators);
+  std::unique_ptr<VectorIndex> without_cancelled_owner(without_cancelled_index), without_priors_owner(without_priors_index),
+    full_owner(full_index);
+  std::vector<std::unique_ptr<LikelihoodEstimator>> estimators_owner(likelihood_estimators.begin(), likelihood_estimators.end());
   if ((factor_in < 1) || (size_t(factor_in) > likelihood_estimators.size()))
     ilike::stop("predictive score: the factor is numbered from 1 to " + std::to_string(likelihood_estimators.size()) + ".");
   const DensityLikelihoodEstimator* estimator =
@@ -4247,6 +4245,9 @@ std::vector<double> ilike::do_evaluate_terms(const RecipeValue &model,
       factors_affected_by_smc_sequence,
       data_created_in_get_likelihood_estimators,
       data_created_in_get_measurement_covariance_estimators);
+  std::unique_ptr<VectorIndex> without_cancelled_owner(without_cancelled_index), without_priors_owner(without_priors_index),
+    full_owner(full_index);
+  std::vector<std::unique_ptr<LikelihoodEstimator>> estimators_owner(likelihood_estimators.begin(), likelihood_estimators.end());
   if ((factor_in < 1) || (size_t(factor_in) > likelihood_estimators.size()))
     ilike::stop("terms: the factor is numbered from 1 to " + std::to_string(likelihood_estimators.size()) + ".");
   LikelihoodEstimator* estimator = likelihood_estimators[size_t(factor_in) - 1];

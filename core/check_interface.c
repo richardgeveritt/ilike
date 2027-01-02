@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <time.h>
 
 static int failures = 0;
 
@@ -25,6 +26,13 @@ static void check(int passed, const char *what)
     printf("        (the last error: %s)\n", ilike_last_error());
     ++failures;
   }
+}
+
+static double seconds(void)
+{
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (double)now.tv_sec + 1e-9*(double)now.tv_nsec;
 }
 
 static int says(const char *text)
@@ -304,7 +312,7 @@ static void models_and_runs(void)
   ilike_model model = 0, other = 0, none = 7;
   ilike_run run = 0, second = 0;
   ilike_value *found = NULL, *again = NULL;
-  double x = 0.0, y = 0.0;
+  double x = 0.0, y = 0.0, began, took;
   const char *name = "model.ilike", *missing = "nowhere.ilike";
   ilike_files files;
   struct told told;
@@ -424,8 +432,10 @@ static void models_and_runs(void)
   told.questions = 0;
   told.stop_after = 500;
   check((prepared(model, "MCMC", "long_chain", 5.0, NULL, NULL, 0, &second) == ILIKE_OK) && (told.seeds == 1) && (told.seed == 5.0), "the seed is told");
+  began = seconds();
   check((ilike_run_start(second, &found) == ILIKE_INTERRUPTED) && (told.questions == 501) && !found, "a run stops when the program says so");
-  check((told.started == told.done) && (told.started <= 1) && (told.set <= 20), "its progress is ended, and was not told too often");
+  took = seconds() - began; /* (the limit is a rate, ten times a second: a slow machine is told more often in all) */
+  check((told.started == told.done) && (told.started <= 1) && (told.set <= 10.0*took), "its progress is ended, and was not told too often");
   ilike_run_release(second);
   told.questions = 0;
   told.stop_after = INT_MAX;
