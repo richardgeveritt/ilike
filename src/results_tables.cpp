@@ -536,7 +536,11 @@ RecipeValue describe_results(const std::string &folder)
       output.set("seed", attribute_of<double>(top, "ilike_seed").at(0));
     // (MCMC has recorded its burn-in for longer than its name)
     if (top.hasAttribute("mcmc_burn_in"))
+    {
       output.set("chains", true);
+      output.set("burn_in", attribute_of<int>(top, "mcmc_burn_in").at(0));
+      output.set("thin", top.hasAttribute("mcmc_thin") ? attribute_of<int>(top, "mcmc_thin").at(0) : 1);
+    }
     if (top.hasAttribute("mfds_own_transform"))
       output.set("own_transform", true);
   }

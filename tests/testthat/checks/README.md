@@ -1,6 +1,6 @@
 # Checks stored as data
 
-Each folder is one check: a model file with its algorithm sections, and `check.json`, which names the runs and the values expected of them. They hold no R code (except the models that call functions of a host language), so any front end of ilike can run them. R's runner is `../test-checks.R`. A folder's `README.md`, where there is one, says what the check shows, where its reference comes from and why its tolerance is what it is.
+Each folder is one check: a model file with its algorithm sections, and `check.json`, which names the runs and the values expected of them. They hold no R code (except the models that call functions of a host language), so any front end of ilike can run them. R's runner is `../test-checks.R`; `core/run_checks.cpp` runs them without R. A folder's `README.md`, where there is one, says what the check shows, where its reference comes from and why its tolerance is what it is.
 
 No reference value comes from ilike itself. A check that fails is a fault in the check or in the package: find out which. Do not widen a tolerance or change a reference to make it pass.
 
@@ -50,7 +50,7 @@ The evaluations, with their inputs. All take `parameters` (a value for each vari
 
 ## An expectation
 
-Every value has an absolute `tolerance` and a `source`. `quantity` is one of:
+Every value has an absolute `tolerance` and a `source`. The means, variances, entries and shapes of what a run stored are computed by the core (`src/results_quantities.h`), so that every runner compares the same numbers. `quantity` is one of:
 
 - `log_evidence`: the number a run returns.
 - `value`: what an evaluation or an entry returns: a number, a vector or a matrix. `name` picks one part of a list; a list of names is a path.

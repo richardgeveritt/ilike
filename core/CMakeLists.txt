@@ -128,6 +128,9 @@ set(ILIKE_CHECKS "${ILIKE_ROOT}/tests/testthat/checks")
 add_test(NAME model_files COMMAND run_checks "${CMAKE_BINARY_DIR}/model_compiler.txt" "${CMAKE_BINARY_DIR}"
   ${ILIKE_CHECKS}/importance_sampling ${ILIKE_CHECKS}/importance_sampling_cpp ${ILIKE_CHECKS}/evaluate_matrix ${ILIKE_CHECKS}/gradient_vector
   ${ILIKE_CHECKS}/constant_at_run ${ILIKE_CHECKS}/kalman_filter ${ILIKE_CHECKS}/smc_with_mcmc ${ILIKE_CHECKS}/particle_filter ${ILIKE_CHECKS}/evaluate_imported_model ${ILIKE_CHECKS}/constant_new_compile)
+# and some whose results are read back: chains, tables, pairs of chains, and an algorithm inside another
+add_test(NAME stored_results COMMAND run_checks "${CMAKE_BINARY_DIR}/model_compiler.txt" "${CMAKE_BINARY_DIR}/stored_results"
+  ${ILIKE_CHECKS}/mcmc_burn_in_and_thinning ${ILIKE_CHECKS}/mcmc_tables ${ILIKE_CHECKS}/unbiased_mcmc ${ILIKE_CHECKS}/particle_filter_inside_mcmc ${ILIKE_CHECKS}/forward_backward)
 add_test(NAME compiler_driver COMMAND run_compiler "${CMAKE_BINARY_DIR}/model_compiler.txt" "${CMAKE_BINARY_DIR}/compiler_driver")
 add_test(NAME nothing_of_r COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/check_no_r.sh"
   "${CMAKE_BINARY_DIR}" "$<TARGET_FILE:ilike_core>" "$<TARGET_FILE:run_core>")

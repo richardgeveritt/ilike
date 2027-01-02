@@ -122,7 +122,7 @@ check_run = function(file, recipe, run, folder)
       invokeRestart("muffleWarning")
     }
   })
-  list(value = value, entry = entry, table = function(...) check_table(folder, entry, ...), messages = messages, warnings = warnings)
+  list(value = value, entry = entry, folder = folder, table = function(...) check_table(folder, entry, ...), messages = messages, warnings = warnings)
 }
 
 # What a run stored, to compare two runs: the value and the main table, without the column of elapsed seconds.
@@ -146,6 +146,7 @@ check_part = function(value, name)
   value
 }
 
+# The table an expectation names (none: the run's main one), as R's loaders give it.
 expected_table = function(result, expected)
 {
   table = if (is.null(expected$table)) main_table[[result$entry]] else expected$table
@@ -154,44 +155,26 @@ expected_table = function(result, expected)
   result$table(table, expected$nesting_level, expected$factor)
 }
 
+# The quantities of stored results are the core's (src/results_quantities.h), the same for every language.
 check_quantity = function(result, expected)
 {
   if (expected$quantity == "log_evidence")
     return(as.numeric(result$value))
   if (expected$quantity == "value")
     return(check_part(result$value, expected$name))
+  table = if (is.null(expected$table)) "" else expected$table
+  level = if (is.null(expected$nesting_level)) 0 else expected$nesting_level
+  factor = if (is.null(expected$factor)) 1 else expected$factor
   if (expected$quantity == "entry")
-  {
-    x = expected_table(result, expected)
-    chosen = rep(TRUE, nrow(x))
-    for (column in names(expected$where))
-      chosen = chosen & (x[[column]] == expected$where[[column]])
-    if (sum(chosen) != 1)
-      stop("check.json: where picks ", sum(chosen), " rows of the table, not one")
-    entry = x[[expected$column]][chosen]
-    return(if (is.factor(entry)) as.character(entry) else entry)
-  }
+    return(ilike:::entry_of_table_in_core(result$folder, table, expected$column, expected$where, level, factor))
   if (!(expected$quantity %in% c("mean", "variance")))
     stop("check.json: unknown quantity ", expected$quantity)
   if (is.null(expected$variable)) # (of a returned array, over its first index; element counts the others by columns)
   {
     x = check_part(result$value, expected$name)
-    x = matrix(x, dim(x)[1])[, expected$element]
-    w = rep(1, length(x))
+    return(ilike:::moments_in_core(matrix(x, dim(x)[1])[, expected$element])[[expected$quantity]])
   }
-  else
-  {
-    x = expected_table(result, expected)
-    # (the points at the last target; inside another algorithm, those of its last target too, whose weights sum to 1:
-    # the inner runs at the starting points of an MCMC are a target of their own)
-    for (column in intersect(c("ExternalTarget", "Target"), names(x)))
-      x = x[x[[column]] == max(x[[column]]), ]
-    x = x[(x$ParameterName == expected$variable) & (x$Dimension == expected$element), ]
-    w = if (!is.null(x$Weight)) x$Weight else if (!is.null(x$LogWeight)) exp(x$LogWeight - max(x$LogWeight)) else rep(1, nrow(x))
-    x = x$Value
-  }
-  mean = sum(w*x)/sum(w)
-  if (expected$quantity == "mean") mean else sum(w*(x - mean)^2)/sum(w)
+  ilike:::moments_in_table_in_core(result$folder, table, expected$variable, expected$element, level, factor)[[expected$quantity]]
 }
 
 expect_quantity = function(result, expected, label)
@@ -201,6 +184,10 @@ expect_quantity = function(result, expected, label)
   {
     x = expected_table(result, expected)
     expect_identical(names(x), unlist(expected$columns), label = paste(label, "columns"))
+    # (the core's own table, which other languages are given, has the same shape)
+    shape = ilike:::shape_of_table_in_core(result$folder, if (is.null(expected$table)) "" else expected$table,
+                                           if (is.null(expected$nesting_level)) 0 else expected$nesting_level, if (is.null(expected$factor)) 1 else expected$factor)
+    expect_identical(shape, list(columns = names(x), rows = as.numeric(nrow(x))), label = paste(label, "the core's table"))
     if (!is.null(expected$rows))
       expect_equal(nrow(x), expected$rows, tolerance = 0, label = paste(label, "rows"))
     else

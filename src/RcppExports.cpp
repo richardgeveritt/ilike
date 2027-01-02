@@ -1145,6 +1145,59 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// moments_in_table_in_core
+Rcpp::NumericVector moments_in_table_in_core(const std::string& folder, const std::string& table, const std::string& variable, int element, int nesting_level, int factor);
+RcppExport SEXP _ilike_moments_in_table_in_core(SEXP folderSEXP, SEXP tableSEXP, SEXP variableSEXP, SEXP elementSEXP, SEXP nesting_levelSEXP, SEXP factorSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const std::string& >::type folder(folderSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type table(tableSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type variable(variableSEXP);
+    Rcpp::traits::input_parameter< int >::type element(elementSEXP);
+    Rcpp::traits::input_parameter< int >::type nesting_level(nesting_levelSEXP);
+    Rcpp::traits::input_parameter< int >::type factor(factorSEXP);
+    rcpp_result_gen = Rcpp::wrap(moments_in_table_in_core(folder, table, variable, element, nesting_level, factor));
+    return rcpp_result_gen;
+END_RCPP
+}
+// moments_in_core
+Rcpp::NumericVector moments_in_core(const std::vector<double>& values);
+RcppExport SEXP _ilike_moments_in_core(SEXP valuesSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const std::vector<double>& >::type values(valuesSEXP);
+    rcpp_result_gen = Rcpp::wrap(moments_in_core(values));
+    return rcpp_result_gen;
+END_RCPP
+}
+// entry_of_table_in_core
+SEXP entry_of_table_in_core(const std::string& folder, const std::string& table, const std::string& column, const Rcpp::List& where, int nesting_level, int factor);
+RcppExport SEXP _ilike_entry_of_table_in_core(SEXP folderSEXP, SEXP tableSEXP, SEXP columnSEXP, SEXP whereSEXP, SEXP nesting_levelSEXP, SEXP factorSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const std::string& >::type folder(folderSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type table(tableSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type column(columnSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type where(whereSEXP);
+    Rcpp::traits::input_parameter< int >::type nesting_level(nesting_levelSEXP);
+    Rcpp::traits::input_parameter< int >::type factor(factorSEXP);
+    rcpp_result_gen = Rcpp::wrap(entry_of_table_in_core(folder, table, column, where, nesting_level, factor));
+    return rcpp_result_gen;
+END_RCPP
+}
+// shape_of_table_in_core
+Rcpp::List shape_of_table_in_core(const std::string& folder, const std::string& table, int nesting_level, int factor);
+RcppExport SEXP _ilike_shape_of_table_in_core(SEXP folderSEXP, SEXP tableSEXP, SEXP nesting_levelSEXP, SEXP factorSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const std::string& >::type folder(folderSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type table(tableSEXP);
+    Rcpp::traits::input_parameter< int >::type nesting_level(nesting_levelSEXP);
+    Rcpp::traits::input_parameter< int >::type factor(factorSEXP);
+    rcpp_result_gen = Rcpp::wrap(shape_of_table_in_core(folder, table, nesting_level, factor));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_ilike_reset_informs", (DL_FUNC) &_ilike_reset_informs, 0},
@@ -1232,6 +1285,10 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_describe_results_in_core", (DL_FUNC) &_ilike_describe_results_in_core, 1},
     {"_ilike_read_stored_in_core", (DL_FUNC) &_ilike_read_stored_in_core, 2},
     {"_ilike_stored_names_in_core", (DL_FUNC) &_ilike_stored_names_in_core, 2},
+    {"_ilike_moments_in_table_in_core", (DL_FUNC) &_ilike_moments_in_table_in_core, 6},
+    {"_ilike_moments_in_core", (DL_FUNC) &_ilike_moments_in_core, 1},
+    {"_ilike_entry_of_table_in_core", (DL_FUNC) &_ilike_entry_of_table_in_core, 6},
+    {"_ilike_shape_of_table_in_core", (DL_FUNC) &_ilike_shape_of_table_in_core, 4},
     {NULL, NULL, 0}
 };
 

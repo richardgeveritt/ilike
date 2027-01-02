@@ -341,3 +341,19 @@ stored_names_in_core <- function(path, group) {
     .Call(`_ilike_stored_names_in_core`, path, group)
 }
 
+moments_in_table_in_core <- function(folder, table, variable, element, nesting_level = 0L, factor = 1L) {
+    .Call(`_ilike_moments_in_table_in_core`, folder, table, variable, element, nesting_level, factor)
+}
+
+moments_in_core <- function(values) {
+    .Call(`_ilike_moments_in_core`, values)
+}
+
+entry_of_table_in_core <- function(folder, table, column, where, nesting_level = 0L, factor = 1L) {
+    .Call(`_ilike_entry_of_table_in_core`, folder, table, column, where, nesting_level, factor)
+}
+
+shape_of_table_in_core <- function(folder, table, nesting_level = 0L, factor = 1L) {
+    .Call(`_ilike_shape_of_table_in_core`, folder, table, nesting_level, factor)
+}
+

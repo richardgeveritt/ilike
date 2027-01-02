@@ -2,6 +2,7 @@
 
 #include <RcppArmadillo.h>
 #include "recipe_from_r.h"
+#include "results_quantities.h"
 #include "results_reader.h"
 #include "hooks.h"
 #include <deque>
@@ -274,4 +275,44 @@ Rcpp::List read_stored_in_core(const std::string &path, const std::vector<std::s
 std::vector<std::string> stored_names_in_core(const std::string &path, const std::string &group)
 {
   return ilike::StoredFile(path).names(group);
+}
+
+// The quantities of the checks stored as data (results_quantities.h). table: "" for the one with the run's points.
+namespace
+{
+
+ilike::TablePlace place_of(const std::string &folder, const std::string &table, int nesting_level, int factor) { return {folder, table, nesting_level, factor}; }
+
+}
+
+// c(mean, variance) of an element of a variable
+// [[Rcpp::export(rng = false)]]
+Rcpp::NumericVector moments_in_table_in_core(const std::string &folder, const std::string &table, const std::string &variable, int element,
+                                             int nesting_level = 0, int factor = 1)
+{
+  const ilike::Moments found = ilike::moments_in_table(place_of(folder, table, nesting_level, factor), variable, element);
+  return Rcpp::NumericVector::create(Rcpp::Named("mean") = found.mean, Rcpp::Named("variance") = found.variance);
+}
+
+// the same of numbers given, equally weighted
+// [[Rcpp::export(rng = false)]]
+Rcpp::NumericVector moments_in_core(const std::vector<double> &values)
+{
+  const ilike::Moments found = ilike::moments_of(values);
+  return Rcpp::NumericVector::create(Rcpp::Named("mean") = found.mean, Rcpp::Named("variance") = found.variance);
+}
+
+// [[Rcpp::export(rng = false)]]
+SEXP entry_of_table_in_core(const std::string &folder, const std::string &table, const std::string &column, const Rcpp::List &where,
+                            int nesting_level = 0, int factor = 1)
+{
+  return ilike::recipe_to_R(ilike::entry_of_table(place_of(folder, table, nesting_level, factor), column, ilike::value_from_R(where)));
+}
+
+// list(columns, rows)
+// [[Rcpp::export(rng = false)]]
+Rcpp::List shape_of_table_in_core(const std::string &folder, const std::string &table, int nesting_level = 0, int factor = 1)
+{
+  const ilike::TableShape found = ilike::shape_of_table(place_of(folder, table, nesting_level, factor));
+  return Rcpp::List::create(Rcpp::Named("columns") = found.columns, Rcpp::Named("rows") = double(found.rows));
 }

@@ -136,7 +136,7 @@ struct TableRequest
 void read_table(const TableRequest &request, TableMaker &table, std::vector<std::pair<int, arma::mat>> *covariances = NULL);
 
 // What a results folder says of its run: a list of what is known of "entry", "version", "seed", "chains"
-// (whether it holds Markov chains) and "own_transform" (MFDS with the user's own transformation).
+// (whether it holds Markov chains; with their "burn_in" and "thin") and "own_transform" (MFDS with the user's own transformation).
 RecipeValue describe_results(const std::string &folder);
 
 // What one file of a results folder holds, as it is stored: for methods that need more than the tables.
