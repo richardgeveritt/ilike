@@ -184,6 +184,38 @@ BEGIN_RCPP
     return R_NilValue;
 END_RCPP
 }
+// equations_report
+std::string equations_report(double solved, double too_many_steps, double not_finite);
+RcppExport SEXP _ilike_equations_report(SEXP solvedSEXP, SEXP too_many_stepsSEXP, SEXP not_finiteSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< double >::type solved(solvedSEXP);
+    Rcpp::traits::input_parameter< double >::type too_many_steps(too_many_stepsSEXP);
+    Rcpp::traits::input_parameter< double >::type not_finite(not_finiteSEXP);
+    rcpp_result_gen = Rcpp::wrap(equations_report(solved, too_many_steps, not_finite));
+    return rcpp_result_gen;
+END_RCPP
+}
+// laplace_report
+std::string laplace_report(double gradient_norm, double tolerance);
+RcppExport SEXP _ilike_laplace_report(SEXP gradient_normSEXP, SEXP toleranceSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< double >::type gradient_norm(gradient_normSEXP);
+    Rcpp::traits::input_parameter< double >::type tolerance(toleranceSEXP);
+    rcpp_result_gen = Rcpp::wrap(laplace_report(gradient_norm, tolerance));
+    return rcpp_result_gen;
+END_RCPP
+}
+// last_version_step
+std::string last_version_step();
+RcppExport SEXP _ilike_last_version_step() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    rcpp_result_gen = Rcpp::wrap(last_version_step());
+    return rcpp_result_gen;
+END_RCPP
+}
 // model_ode_counts
 Rcpp::NumericVector model_ode_counts(SEXP library, bool reset);
 RcppExport SEXP _ilike_model_ode_counts(SEXP librarySEXP, SEXP resetSEXP) {
@@ -1214,6 +1246,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_model_set_constants", (DL_FUNC) &_ilike_model_set_constants, 2},
     {"_ilike_model_set_file", (DL_FUNC) &_ilike_model_set_file, 2},
     {"_ilike_model_set_ode_solver", (DL_FUNC) &_ilike_model_set_ode_solver, 6},
+    {"_ilike_equations_report", (DL_FUNC) &_ilike_equations_report, 3},
+    {"_ilike_laplace_report", (DL_FUNC) &_ilike_laplace_report, 2},
+    {"_ilike_last_version_step", (DL_FUNC) &_ilike_last_version_step, 0},
     {"_ilike_model_ode_counts", (DL_FUNC) &_ilike_model_ode_counts, 2},
     {"_ilike_prepare_run_in_core", (DL_FUNC) &_ilike_prepare_run_in_core, 12},
     {"_ilike_run_prepared", (DL_FUNC) &_ilike_run_prepared, 3},

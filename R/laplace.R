@@ -76,8 +76,7 @@ Laplace = function(recipe,
   # a column vector for each variable (as the starting values), not a one-column matrix
   out$mode = lapply(out$mode, function(v) if (is.matrix(v) && (ncol(v) == 1)) as.numeric(v) else v)
   if (!isTRUE(out$converged))
-    warning(paste0("Laplace: Newton's method stopped with gradient norm ", signif(out$gradient_norm, 3),
-                   " (tolerance ", part$tolerance, "): the Gaussian is at the point reached."), call. = FALSE)
+    warning(laplace_report(out$gradient_norm, part$tolerance), call. = FALSE)
   out
 }
 

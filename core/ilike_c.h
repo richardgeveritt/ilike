@@ -6,7 +6,8 @@
   Rules of the whole interface
    1. Every function that can fail returns a status, or NULL in place of a value. After
       that, ilike_last_error() has the message. No C++ exception leaves the library.
-   2. What is given to keep is released once. Each side frees only its own memory.
+   2. What is given to keep (a value, a model, a run) is released once, in any order.
+      Each side frees only its own memory.
    3. Pointers that the library hands to a callback are valid until the callback returns;
       those read out of a value, until that value is added to or released.
    4. Arrays given to the library are copied, once.
@@ -27,7 +28,7 @@
    changes or goes, the second when something is added. A program stops if the library's
    first number is not that of the header it was written with, or its second is lower. */
 #define ILIKE_INTERFACE_MAJOR 1
-#define ILIKE_INTERFACE_MINOR 0
+#define ILIKE_INTERFACE_MINOR 1
 
 #if defined(_WIN32)
 #define ILIKE_API __declspec(dllexport)
@@ -116,16 +117,99 @@ typedef struct
   void (*progress_start)(void *context, double total, const char *label);
   void (*progress_set)(void *context, double position, const char *status);
   void (*progress_done)(void *context);
+  /* (the next three since 1.1)
+     A folder for results is there already: anything but 0 to delete it. (the run is refused) */
+  int32_t (*may_replace)(void *context, const char *folder);
+  /* The seed of a run is settled, and nothing has been drawn yet: for a program whose own
+     random numbers the model uses. */
+  void (*seed_chosen)(void *context, double seed);
+  /* Room for a large result: for sizes[0] * sizes[1] * ... numbers, by columns. names are of
+     the last dimension's entries. NULL stops the run. what: "smoothed_members", of an ensemble
+     smoother: members, times, elements. (they are in the results folder alone) */
+  double *(*make_array)(void *context, const char *what, const size_t *sizes, size_t dimensions,
+                        const char *const *names, size_t number_of_names);
 } ilike_front_end;
 
-/* Copies it. At any time between calls; NULL: as if none had been given. */
+/* Copies it. At any time between calls; NULL: as if none had been given. The functions that a
+   struct of an earlier version does not have are NULL. */
 ILIKE_API ilike_status ilike_set_front_end(const ilike_front_end *front_end);
+/* How many threads share the work of a run that asks for it (parallel). 0: as many as the
+   machine has, which is also what holds without this. The results do not depend on it. */
+ILIKE_API ilike_status ilike_set_threads(int32_t number);
+
+/* ------------------------------------------------------------------ models */
+
+/* Models and runs are numbers, from 1 on, and none is given twice: so one that was released,
+   or never given, is recognised and refused. */
+typedef int64_t ilike_model;
+typedef int64_t ilike_run;
+
+/* The files that make up one model. */
+typedef struct
+{
+  const char *const *names; /* their paths: imported files and headers are looked for beside them */
+  const char *const *texts; /* NULL, or NULL for one of them: read from the file */
+  size_t number;
+} ilike_files;
+
+/* What they hold, without compiling: a list of "sections" (each with the "entry" that most
+   likely runs it), "constants" (name, type, value), "variables" and "languages" (of functions
+   that are not in C++). */
+ILIKE_API ilike_status ilike_describe_files(const ilike_files *files, ilike_value **out);
+
+/* constants: a named list, or NULL. Those of an imported file are a list under its name.
+   options: a named list of "settings" (the path of a file that says how C++ is compiled,
+   written when this library was built) and "cache" (a folder for compiled models), which are
+   needed, and "time_limit" (seconds, for each model's C++). */
+ILIKE_API ilike_status ilike_compile(const ilike_files *files, const ilike_value *constants,
+                                     const ilike_value *options, ilike_model *out);
+/* Runs that were prepared with it go on working. */
+ILIKE_API ilike_status ilike_model_release(ilike_model model);
 
 /* -------------------------------------------------------------------- runs */
 
 /* What can be run or evaluated with a model: a list by name, each with its title, the kinds
    of its section and output, and its options with type, default and help. */
 ILIKE_API ilike_status ilike_entry_points(ilike_value **out);
+/* The names of the methods that this version has in the R package alone: texts. */
+ILIKE_API ilike_status ilike_methods_in_r(ilike_value **out);
+
+/* entry: a name of ilike_entry_points(). section: the name of an algorithm section, or NULL for
+   the only one. constants: as for ilike_compile(). options: a named list of the entry's, or NULL;
+   "initial_values" is a named list, or for chains also a list of these, one for each. With
+   "describe" among them (a logical) the run is prepared to be described, and no folder is made.
+   A constant that is fixed when compiling, and has another value here, compiles the model again,
+   for this run alone. */
+ILIKE_API ilike_status ilike_prepare(ilike_model model, const char *entry, const char *section,
+                                     const ilike_value *constants, const ilike_value *options, ilike_run *out);
+/* A named list: "entry", "options" (every setting as it will be used) and "constants". */
+ILIKE_API ilike_status ilike_run_describe(ilike_run run, ilike_value **out);
+/* A named list: "value", if the entry has one, and what else was found; and "results_folder",
+   if there is one, which is complete. A run can be started again only if it has no folder. */
+ILIKE_API ilike_status ilike_run_start(ilike_run run, ilike_value **out);
+/* A folder in which nothing was written is removed. */
+ILIKE_API ilike_status ilike_run_release(ilike_run run);
+
+/* Values of a model at given values of its variables. section, constants: as above. inputs: a
+   named list. "parameters" has a value for each variable; "seed" is 1 without one; "factors"
+   are numbers from 1, and without them all are used.
+     what                     further inputs                        gives
+     "log"                    factors                               a list: "value", and "sign" if it may be negative
+     "gradient"               variable, factors                     a matrix, in the variable's shape
+     "hessian"                variables, factors                    a matrix: the variables stacked, each by columns
+     "gradients_at_points"    variable, points (a row each), factors, draws   a list: "points", "gradients"
+     "terms"                  factors (one)                         the terms of that factor
+     "data"                   (no parameters)                       a named list
+     "predictive_score"       parameters_list, log_weights, factors (one), draws, data (no parameters)   a number
+     "forward_backward"                                             a list: "log_likelihood", "filtering", ...
+     "simulate_forecast"      time, draws                           a matrix, a draw in each row
+     "simulate_unnormalised"  variable, draws, method ("exact"), sweeps (100)   the same */
+ILIKE_API ilike_status ilike_evaluate(ilike_model model, const char *what, const char *section,
+                                      const ilike_value *constants, const ilike_value *inputs, ilike_value **out);
+
+/* Of numbers alone: "pareto_k_hat" and "pareto_smooth_log_weights" (log_weights), and
+   "weighted_pareto_k_hat" (log_values, log_particle_weights). */
+ILIKE_API ilike_status ilike_helper(const char *name, const ilike_value *inputs, ilike_value **out);
 
 /* The first numbers, uniform from 0 to 1, of the stream of a seed (a whole number from 0 to
    2^53): to show that every language and platform has the same. */

@@ -6,15 +6,14 @@
 // One line for each run: ok, FAILED, or skipped and why, with the value it returned. Skipped are
 // the checks whose model has functions in another language, those of old files, which R converts,
 // and the runs of which a part is written in R.
+//
+// Models are compiled and run by the C interface (ilike_c.h), as another language would. What they
+// stored is read by the C++ underneath.
 
-#include "compiled_recipe.h"
-#include "core_functions.h"
-#include "finite_state_recursions.h"
+#include "ilike_c.h"
+
 #include "held_table.h"
-#include "pareto_smoothing.h"
 #include "results_quantities.h"
-#include "entry_points.h"
-#include "runs.h"
 #include <boost/property_tree/json_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
 #include <cstdio>
@@ -74,175 +73,165 @@ static RecipeValue child(const Json &json, const std::string &name)
   return ((found == json.not_found()) || (found->second.empty() && found->second.data().empty())) ? RecipeValue::list() : value_of(found->second);
 }
 
-static Parameters parameters_of(const RecipeValue &values)
-{
-  Parameters parameters;
-  for (size_t i = 0; i < values.size(); ++i)
-    parameters[values.name_of(i)] = values[i].as_matrix();
-  return parameters;
-}
-
 struct Skip
 {
   std::string why;
 };
 
-struct ModelFile
+// ---- the C interface: a value for each of its own, released when it goes
+
+struct Owned
 {
-  std::string name, text;
-  RecipeValue recipe;
+  ilike_value *value;
+  explicit Owned(ilike_value *given = NULL) : value(given) {}
+  ~Owned() { ilike_value_release(this->value); }
+  Owned(const Owned &) = delete;
+  Owned &operator=(const Owned &) = delete;
 };
 
-// its model compiled again, if a constant that was fixed is given another value
-static void compile_again(ModelFile &file, const PreparedRecipe &prepared, CompiledModels &models)
+static void refuse(const std::string &why)
 {
-  file.recipe = ilike::compile_again(file.recipe, prepared.given, prepared.compile_again, models.host());
-  if (file.recipe.is_null())
-    ilike::stop("the recipe cannot be compiled again");
+  // (a method, or a part of one, that R alone has)
+  if (why.find("can only be used from R in this version") != std::string::npos)
+    throw Skip{why};
+  throw std::runtime_error(why);
 }
 
-static RecipeValue run_entry(ModelFile &file, const Json &run, CompiledModels &models, const std::filesystem::path &results, std::vector<Told> &told)
+static void good(ilike_status status)
 {
-  RunRequest request;
-  request.entry = text_of(run, "function");
-  if (run.find("algorithm") != run.not_found())
-    request.section = {text_of(run, "algorithm")};
-  request.constants = child(run, "constants");
-  request.options = RecipeValue::list();
+  if (status != ILIKE_OK)
+    refuse(ilike_last_error());
+}
+
+static ilike_value *to_c(const RecipeValue &x)
+{
+  ilike_value *output = NULL;
+  if (x.is_list())
+  {
+    output = ilike_value_list();
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+      const Owned entry(to_c(x[i]));
+      good(ilike_list_add(output, x.name_of(i).c_str(), entry.value));
+    }
+  }
+  else if (x.is_string())
+  {
+    std::vector<const char *> texts;
+    for (const std::string &text : x.strings())
+      texts.push_back(text.c_str());
+    output = ilike_value_texts(texts.data(), texts.size());
+  }
+  else if (x.is_matrix())
+    output = ilike_value_matrix(x.matrix().memptr(), x.matrix().n_rows, x.matrix().n_cols);
+  else if (x.is_real())
+    output = ilike_value_reals(x.reals().data(), x.size());
+  else
+    output = ilike_value_logicals(x.ints().data(), x.size());
+  if (output == NULL)
+    good(ILIKE_ERROR);
+  return output;
+}
+
+static RecipeValue from_c(const ilike_value *x)
+{
+  const size_t n = ilike_value_length(x);
+  switch (ilike_value_kind(x))
+  {
+    case ILIKE_LOGICALS: return RecipeValue::logicals(std::vector<int>(ilike_value_get_integers(x), ilike_value_get_integers(x) + n));
+    case ILIKE_INTEGERS: return RecipeValue::integers(std::vector<int>(ilike_value_get_integers(x), ilike_value_get_integers(x) + n));
+    case ILIKE_REALS: return RecipeValue(std::vector<double>(ilike_value_get_reals(x), ilike_value_get_reals(x) + n));
+    case ILIKE_MATRIX: return RecipeValue(arma::mat(ilike_value_get_reals(x), ilike_value_rows(x), ilike_value_columns(x)));
+    case ILIKE_TEXTS:
+    {
+      std::vector<std::string> texts;
+      for (size_t i = 0; i < n; ++i)
+        texts.push_back(ilike_value_get_text(x, i));
+      return RecipeValue(texts);
+    }
+    case ILIKE_LIST:
+    {
+      RecipeValue list = RecipeValue::list();
+      for (size_t i = 0; i < n; ++i)
+        list.push_back(from_c(ilike_list_entry(x, i)), ilike_list_name(x, i));
+      return list;
+    }
+    default: return RecipeValue();
+  }
+}
+
+// what the interface tells the program, and the room that it asks for
+static std::string notes;
+static arma::mat smoothed;
+
+static void note(void *, const char *text)
+{
+  notes += std::string(text) + "\n";
+}
+
+// (an ensemble smoother's members: one row for each, and the times and then the variables side by side)
+static double *make_array(void *, const char *, const size_t *sizes, size_t, const char *const *, size_t)
+{
+  smoothed.set_size(sizes[0], sizes[1] * sizes[2]);
+  return smoothed.memptr();
+}
+
+static RecipeValue run_entry(ilike_model model, const Json &run, const std::filesystem::path &results)
+{
+  RecipeValue options = RecipeValue::list();
   double seed = 0.0;
   if (is_number(text_of(run, "seed"), seed))
-    request.options.push_back(seed, "seed");
-  request.options.push_back(results.filename().string(), "results_name");
-  request.options.push_back(results.parent_path().string(), "results_path");
-  request.number_of_threads = 2;
-  FrontEnd front_end;
-  // (an ensemble smoother's members: one row for each, and the times and then the variables side by side)
-  arma::mat smoothed;
-  front_end.smoothed_members = [&smoothed](const std::vector<size_t> &sizes, const std::vector<std::string> &) {
-    smoothed.set_size(sizes[0], sizes[1] * sizes[2]);
-    return smoothed.memptr();
-  };
-  const RecipeValue starts = child(run, "initial_values");
-  if ((starts.size() > 0) && (request.entry == "Laplace"))
-    request.options.push_back(starts, "initial_values"); // (one start, where its search begins)
-  else if (starts.size() > 0)
-  {
-    const RecipeValue chains = starts.name_of(0).empty() ? starts : RecipeValue::list({starts});
-    front_end.starting_values = [chains](double) {
-      return StartingValues{chains, [chains]() {
-        std::vector<Parameters> points;
-        for (size_t i = 0; i < chains.size(); ++i)
-          points.push_back(parameters_of(chains[i]));
-        return points; }}; };
-  }
-  for (int attempt = 0; ; ++attempt)
-  {
-    request.recipe = file.recipe;
-    request.can_compile_again = (attempt == 0);
-    const std::unique_ptr<PreparedRun> prepared = prepare_run(request, front_end, told);
-    if (!prepared->prepared.compile_again.empty())
-    {
-      compile_again(file, prepared->prepared, models);
-      continue;
-    }
-    const RecipeValue &part = prepared->front_end_part;
-    auto asks = [&](const char *name) { return part.contains(name) && !part[name].is_null() && part[name].as_bool(); };
-    // (the rest of these is done by the core: a budget's rounds, the chains of the second stage of
-    // MFDS and its correction, and the other searches of Laplace are written in R)
-    const bool all_here = part.is_null() || ((request.entry == "unbiased_MCMC") && part["budget"].is_null()) ||
-                          ((request.entry == "MFDS") && !asks("hierarchical") && !asks("correct")) ||
-                          ((request.entry == "Laplace") && (part["optimisers"].as_double() == 1.0));
-    if (!all_here)
-      throw Skip{"a part of this method is written in R"};
-    models.tell(prepared->prepared);
-    RecipeValue found = prepared->run();
-    if (!smoothed.is_empty())
-      found.push_back(std::move(smoothed), "smoothed");
-    return found;
-  }
+    options.push_back(seed, "seed");
+  options.push_back(results.filename().string(), "results_name");
+  options.push_back(results.parent_path().string(), "results_path");
+  if (child(run, "initial_values").size() > 0)
+    options.push_back(child(run, "initial_values"), "initial_values");
+  const Owned constants(to_c(child(run, "constants"))), given(to_c(options));
+  const std::string section = text_of(run, "algorithm");
+  smoothed.reset();
+  ilike_run prepared = 0;
+  good(ilike_prepare(model, text_of(run, "function").c_str(), section.empty() ? NULL : section.c_str(), constants.value, given.value, &prepared));
+  Owned found;
+  const ilike_status status = ilike_run_start(prepared, &found.value);
+  const std::string why = ilike_last_error();
+  good(ilike_run_release(prepared));
+  if (status != ILIKE_OK)
+    refuse(why);
+  RecipeValue output = from_c(found.value);
+  if (!smoothed.is_empty())
+    output.push_back(smoothed, "smoothed");
+  return output;
 }
 
-static RecipeValue evaluate(ModelFile &file, const Json &run, CompiledModels &models)
+static std::vector<std::string> texts_of(const Json &json)
 {
-  const std::string function = text_of(run, "function");
-  const RecipeValue given = child(run, "constants");
-  std::vector<std::string> section, told;
-  if (run.find("algorithm") != run.not_found())
-    section = {text_of(run, "algorithm")};
-  PreparedRecipe prepared = prepare_recipe(file.recipe, section, given, PreparationOptions(), told);
-  if (!prepared.compile_again.empty())
+  std::vector<std::string> output;
+  for (const auto &item : json)
+    output.push_back(item.second.data());
+  return output;
+}
+
+static RecipeValue evaluate(ilike_model model, const Json &run)
+{
+  RecipeValue inputs = RecipeValue::list();
+  for (const auto &item : run)
+    for (const char *name : {"parameters", "seed", "factors", "variable", "points", "draws", "log_weights", "data", "time"})
+      if (item.first == name)
+        inputs.push_back(child(run, name), name);
+  if (run.find("variables") != run.not_found())
+    inputs.push_back(texts_of(run.get_child("variables")), "variables");
+  if (run.find("parameters_list") != run.not_found())
   {
-    compile_again(file, prepared, models);
-    prepared = prepare_recipe(file.recipe, section, given, PreparationOptions(), told);
-  }
-  models.tell(prepared);
-  const Parameters at = parameters_of(child(run, "parameters"));
-  auto count = [&](const char *name) { return run.get<size_t>(name); };
-  const RecipeValue numbers = child(run, "factors");
-  const std::vector<int> factors = numbers.is_numeric() ? numbers.as_ints() : std::vector<int>();
-  double seed = 1.0;
-  is_number(text_of(run, "seed", "1"), seed);
-  const RecipeValue &recipe = prepared.recipe, &constants = prepared.constants;
-  if (function == "evaluate_log")
-  {
-    double sign = 0.0;
-    return do_evaluate_log(recipe, constants, Parameters(), at, factors, "", size_t(seed), sign);
-  }
-  if (function == "evaluate_gradient")
-    return do_evaluate_gradient_log(recipe, constants, at, text_of(run, "variable"), factors, size_t(seed));
-  if (function == "evaluate_hessian")
-  {
-    std::vector<std::string> variables;
-    for (const auto &item : run.get_child("variables"))
-      variables.push_back(item.second.data());
-    return do_evaluate_hessian_log(recipe, constants, at, variables, factors, size_t(seed));
-  }
-  if (function == "evaluate_terms")
-    return do_evaluate_terms(recipe, constants, [&at]() { return at; }, factors.at(0), size_t(seed));
-  if (function == "evaluate_data")
-  {
-    const Data data = do_get_data(recipe);
-    RecipeValue output = RecipeValue::list();
-    for (const std::string &name : data.get_vector_variables())
-      output.push_back(data[name], name);
-    return output;
-  }
-  if (function == "evaluate_gradients_at_points")
-    return do_evaluate_gradients_at_points(recipe, constants, [&at]() { return at; }, child(run, "points").as_matrix(), text_of(run, "variable"), factors, 0, size_t(seed));
-  if (function == "evaluate_predictive_score")
-  {
-    std::vector<Parameters> points;
+    RecipeValue list = RecipeValue::list();
     for (const auto &item : run.get_child("parameters_list"))
-      points.push_back(parameters_of(value_of(item.second)));
-    const Data test = parameters_of(child(run, "data"));
-    return do_predictive_score(recipe, constants, points.size(), [&](size_t i) { return points[i]; }, child(run, "log_weights").as_colvec(), factors.at(0), count("draws"),
-                               [&]() { return test; }, size_t(seed));
+      list.push_back(value_of(item.second));
+    inputs.push_back(list, "parameters_list");
   }
-  if (function == "evaluate_forward_backward")
-  {
-    RecipeValue output = RecipeValue::list();
-    do_forward_backward(recipe, constants, Parameters(), 1, [&](size_t) { return at; }, 0, false, 1, [&](size_t, const FiniteStateSmoothing &found) {
-      output.push_back(found.log_likelihood, "log_likelihood");
-      output.push_back(found.filtering, "filtering");
-      output.push_back(found.smoothing, "smoothing");
-      output.push_back(std::vector<double>(found.viterbi.begin(), found.viterbi.end()), "viterbi");
-    });
-    return output;
-  }
-  if (function == "evaluate_simulate_forecast")
-  {
-    // (the one factor whose forecasts are drawn a row at a time)
-    int factor = 0;
-    for (size_t i = 0; i < recipe["factor"].size(); ++i)
-      if (recipe["factor"][i].is_list() && recipe["factor"][i].contains("forecast_simulate"))
-        factor = int(i + 1);
-    arma::mat output;
-    do_simulate_forecast(recipe, factor, 1, [&](size_t) { return at; }, int(count("time")), int(count("draws")), size_t(seed), [&](size_t, const arma::mat &draws) { output = draws; });
-    return output;
-  }
-  if (function == "evaluate_simulate_unnormalised")
-    return do_simulate_unnormalised(recipe, text_of(run, "variable"), [&at]() { return at; }, count("draws"), "exact", 100, size_t(seed));
-  throw Skip{function + " is not known to this runner"};
+  const Owned constants(to_c(child(run, "constants"))), given(to_c(inputs));
+  const std::string section = text_of(run, "algorithm"), what = text_of(run, "function").substr(std::string("evaluate_").size());
+  Owned found;
+  good(ilike_evaluate(model, what.c_str(), section.empty() ? NULL : section.c_str(), constants.value, given.value, &found.value));
+  return from_c(found.value);
 }
 
 // "0.5", or "2 x 3: 0.5 ..." with all digits
@@ -262,24 +251,10 @@ static std::string digits(const arma::mat &value)
 
 static RecipeValue help(const Json &run)
 {
-  const std::string function = text_of(run, "function");
-  arma::colvec log_weights = value_of(run.get_child("arguments").get_child("log_weights")).as_colvec();
-  if (function == "helper_pareto_k_hat")
-    return pareto_k_hat(log_weights);
-  if (function == "helper_pareto_smooth_log_weights")
-  {
-    pareto_smooth_log_weights(log_weights);
-    return log_weights;
-  }
-  throw Skip{function + " is not known to this runner"};
-}
-
-static std::vector<std::string> texts_of(const Json &json)
-{
-  std::vector<std::string> output;
-  for (const auto &item : json)
-    output.push_back(item.second.data());
-  return output;
+  const Owned inputs(to_c(child(run, "arguments")));
+  Owned found;
+  good(ilike_helper(text_of(run, "function").substr(std::string("helper_").size()).c_str(), inputs.value, &found.value));
+  return from_c(found.value);
 }
 
 // the part of a returned list that name picks: a name, or a path of them
@@ -409,19 +384,21 @@ int main(int argc, char **argv)
     return 2;
   }
   const std::filesystem::path work = std::filesystem::absolute(argv[2]), results = work / "check_results";
-  CompilerSettings settings = read_compiler_settings(argv[1]);
-  settings.cache = (work / "compiled_models").string();
-  settings.time_limit = 600.0;
-  CompiledModels models(settings);
-  std::ostringstream notes;
-  std::streambuf *const clog_buffer = std::clog.rdbuf(notes.rdbuf()); // (what the engine notes)
+  ilike_front_end front_end = {sizeof(ilike_front_end), NULL, note, note, NULL, NULL, NULL, NULL, NULL, NULL, make_array};
+  good(ilike_set_front_end(&front_end));
+  good(ilike_set_threads(2));
+  RecipeValue compiling = RecipeValue::list();
+  compiling.push_back(argv[1], "settings");
+  compiling.push_back((work / "compiled_models").string(), "cache");
+  compiling.push_back(600.0, "time_limit");
+  const Owned compile_options(to_c(compiling));
   int failures = 0, ok = 0, skipped = 0;
   for (int i = 3; i < argc; ++i)
   {
     const std::filesystem::path folder(argv[i]);
     Json check;
     boost::property_tree::read_json((folder / "check.json").string(), check);
-    ModelFile file;
+    ilike_model model = 0;
     std::string why;
     if (check.find("needs") != check.not_found())
     {
@@ -430,22 +407,11 @@ int main(int argc, char **argv)
     }
     else if (check.find("file") != check.not_found())
     {
-      const std::filesystem::path model = folder / text_of(check, "file");
-      std::ifstream in(model);
-      std::ostringstream text;
-      text << in.rdbuf();
-      file.name = model.string();
-      file.text = text.str();
-      if (file.text.find("// ilike-version:") != std::string::npos)
-        why = "names an older or newer version, which R converts or refuses";
-      else try
-      {
-        file.recipe = compile_recipe({file.text}, {file.name}, RecipeValue::list(), models.host());
-      }
-      catch (const std::exception &error)
-      {
-        why = std::string("not compiled: ") + error.what();
-      }
+      const std::string file = (folder / text_of(check, "file")).string();
+      const char *const names[1] = {file.c_str()};
+      const ilike_files files = {names, NULL, 1};
+      if (ilike_compile(&files, NULL, compile_options.value, &model) != ILIKE_OK)
+        why = std::string("not compiled: ") + ilike_last_error();
     }
     std::map<std::string, Stored> by_name; // (for identical_to and differs_from)
     int number = 0;
@@ -457,18 +423,17 @@ int main(int argc, char **argv)
       std::filesystem::remove_all(results / (folder.filename().string() + "_" + std::to_string(number)));
       std::filesystem::create_directories(results);
       std::string outcome = "ok", said;
-      const size_t noted = notes.str().size();
+      const size_t noted = notes.size();
       try
       {
         if (!why.empty() && (refusal.empty() || (why.find(refusal) == std::string::npos)))
           throw Skip{why};
         if (why.empty())
         {
-          std::vector<Told> told;
           const std::string function = text_of(run, "function");
           const std::string stored = (results / (folder.filename().string() + "_" + std::to_string(number))).string();
-          const RecipeValue found = (function.compare(0, 9, "evaluate_") == 0) ? evaluate(file, run, models)
-                                    : (function.compare(0, 7, "helper_") == 0) ? help(run) : run_entry(file, run, models, stored, told);
+          const RecipeValue found = (function.compare(0, 9, "evaluate_") == 0) ? evaluate(model, run)
+                                    : (function.compare(0, 7, "helper_") == 0) ? help(run) : run_entry(model, run, stored);
           const RecipeValue result = (found.is_list() && found.contains("value")) ? found["value"] : found;
           std::string wrong;
           if (!refusal.empty())
@@ -478,9 +443,7 @@ int main(int argc, char **argv)
             for (const Json *expectations : {static_cast<const Json *>(&check), &run})
               if (expectations->find("expect") != expectations->not_found())
                 wrong += compare(found, result, stored, expectations->get_child("expect"));
-            std::string said_by_it = notes.str().substr(noted);
-            for (const Told &one : told)
-              said_by_it += "\n" + one.text;
+            const std::string said_by_it = notes.substr(noted);
             for (const char *kind : {"message", "warning"})
               if (said_by_it.find(text_of(run, kind)) == std::string::npos)
                 wrong += std::string(" no ") + kind + " says: " + text_of(run, kind) + ";";
@@ -517,8 +480,9 @@ int main(int argc, char **argv)
       (outcome == "ok" ? ok : (outcome == "skipped" ? skipped : failures)) += 1;
       std::cout << outcome << " | " << name << " | " << said << std::endl;
     }
+    if (model != 0)
+      good(ilike_model_release(model));
   }
-  std::clog.rdbuf(clog_buffer);
   std::cout << ok << " ok, " << failures << " failed, " << skipped << " skipped" << std::endl;
   return ((failures == 0) && (ok > 0)) ? 0 : 1;
 }

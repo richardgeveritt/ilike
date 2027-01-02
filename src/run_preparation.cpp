@@ -43,6 +43,33 @@ RecipeValue kept_numbers(size_t length, const std::vector<size_t> &dimensions)
   return RecipeValue::other(text);
 }
 
+// a count with commas: 1,234,567
+static std::string with_commas(double count)
+{
+  char text[64];
+  std::snprintf(text, sizeof(text), "%.0f", count);
+  std::string output = text;
+  for (size_t i = output.size(); i > 3; i -= 3)
+    output.insert(i - 3, ",");
+  return output;
+}
+
+std::string equations_report(double solved, double too_many_steps, double not_finite)
+{
+  if (too_many_steps + not_finite == 0.0)
+    return "";
+  return "The differential equations had no solution in " + with_commas(too_many_steps + not_finite) + " of the " + with_commas(solved) + " times they were solved (" +
+         ((too_many_steps > 0.0) ? with_commas(too_many_steps) + " with more than max_steps steps" : "") + (((too_many_steps > 0.0) && (not_finite > 0.0)) ? ", " : "") +
+         ((not_finite > 0.0) ? with_commas(not_finite) + " where the solution is not finite" : "") + "): the density was taken as 0 at those points. " +
+         ((too_many_steps > 0.0) ? "If there are many, the equation may be stiff there: try solver = implicit(...). " : "") +
+         "A few are expected at the start of a run, before the moves are adapted.";
+}
+
+std::string laplace_report(double gradient_norm, double tolerance)
+{
+  return "Laplace: Newton's method stopped with gradient norm " + number_text(gradient_norm, 3) + " (tolerance " + number_text(tolerance) + "): the Gaussian is at the point reached.";
+}
+
 std::string number_text(double value, int most)
 {
   if (std::isnan(value))

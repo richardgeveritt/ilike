@@ -835,6 +835,7 @@ CompileHost CompiledModels::host()
     BuiltModel built;
     built.key = "model_" + std::to_string(this->models.size() + 1);
     this->models[built.key] = loaded;
+    this->files[built.key] = model.file;
     for (const std::pair<std::string, ModelFunction> &function : loaded->library().functions)
     {
       FunctionReference reference;
@@ -851,13 +852,48 @@ void CompiledModels::tell(const PreparedRecipe &prepared) const
 {
   Parameters values;
   for (size_t i = 0; prepared.read_constants.is_list() && (i < prepared.read_constants.size()); ++i)
-    values[prepared.read_constants.name_of(i)] = prepared.read_constants[i].as_matrix();
+  {
+    const RecipeValue &value = prepared.read_constants[i];
+    const std::string &name = prepared.read_constants.name_of(i);
+    if (!value.is_matrix() && (value.kind() != RecipeValue::Kind::Real))
+    {
+      values[name] = value.as_matrix();
+      continue;
+    }
+    // (a matrix that reads the value's own numbers, and keeps it: a model only reads its constants)
+    const std::shared_ptr<RecipeValue> held = std::make_shared<RecipeValue>(value);
+    double *const numbers = const_cast<double *>(value.is_matrix() ? held->matrix().memptr() : held->reals().data());
+    const arma::uword rows = arma::uword(value.is_matrix() ? held->matrix().n_rows : held->size()), columns = value.is_matrix() ? held->matrix().n_cols : (rows > 0);
+    values[name];
+    for (auto it = values.vector_begin(); it != values.vector_end(); ++it)
+      if (it->first == name)
+        it->second.first = std::shared_ptr<arma::mat>(new arma::mat(numbers, rows, columns, false, true), [held](arma::mat *matrix) { delete matrix; });
+  }
   // (what an earlier run left in a model that this run does not tell anything is taken out)
   for (const auto &model : this->models)
+  {
     if (model.second->library().setters.constants != NULL)
       model.second->library().setters.constants(is_in(model.first, prepared.constant_setters) ? values : Parameters());
+    if (model.second->library().setters.file != NULL)
+      model.second->library().setters.file(this->files.at(model.first));
+  }
   for (const OdeSolverChoice &choice : prepared.ode_solvers)
     this->models.at(choice.setter)->library().setters.ode_solver(choice.method, choice.tolerance, choice.absolute_tolerance, choice.max_steps, choice.steps);
+}
+
+std::vector<double> CompiledModels::equation_counts(const PreparedRecipe &prepared) const
+{
+  std::vector<double> total(3, 0.0);
+  for (const OdeSolverChoice &choice : prepared.ode_solvers) // (the counts are then 0: a model named twice counts once)
+  {
+    double counts[3] = {0.0, 0.0, 0.0};
+    const ModelSetters &setters = this->models.at(choice.setter)->library().setters;
+    if (setters.ode_counts != NULL)
+      setters.ode_counts(counts, true);
+    for (size_t i = 0; i < 3; ++i)
+      total[i] += counts[i];
+  }
+  return total;
 }
 
 }

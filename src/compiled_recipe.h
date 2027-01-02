@@ -86,8 +86,13 @@ public:
 
   CompileHost host();
   // Tells the models of a recipe what they are told before a run: the constants that their C++ reads
-  // by name, and how their differential equations are solved.
+  // by name, how their differential equations are solved, and the names of their files (two models with
+  // the same C++ are one library, which has what it was told last). The constants are not copied: prepared
+  // and the models share them.
   void tell(const PreparedRecipe &prepared) const;
+  // How often the differential equations of these models were solved since this was last asked, were
+  // stopped after too many steps, and had a solution that is not finite.
+  std::vector<double> equation_counts(const PreparedRecipe &prepared) const;
 
   // how functions in other languages are called (ModelHost::foreign), and what is made of those of a
   // model (ModelToBuild::foreign) for that
@@ -97,6 +102,7 @@ public:
 private:
   CompilerSettings settings;
   std::map<std::string, std::shared_ptr<LoadedModel>> models;
+  std::map<std::string, std::string> files; // (theirs, by the same names)
 };
 
 }

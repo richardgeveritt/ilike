@@ -208,14 +208,9 @@ watch_odes <- function(models, frame)
   report = function()
   {
     counts = Reduce(`+`, lapply(models, function(key) model_ode_counts(.ilike_env$told_models[[key]], TRUE)))
-    if (sum(counts[2:3]) == 0)
-      return(invisible(NULL))
-    number = function(v) format(v, big.mark = ",", scientific = FALSE, trim = TRUE)
-    message("The differential equations had no solution in ", number(sum(counts[2:3])), " of the ", number(counts[1]), " times they were solved (",
-            paste(c(if (counts[2] > 0) paste(number(counts[2]), "with more than max_steps steps"), if (counts[3] > 0) paste(number(counts[3]), "where the solution is not finite")), collapse = ", "),
-            "): the density was taken as 0 at those points. ",
-            if (counts[2] > 0) "If there are many, the equation may be stiff there: try solver = implicit(...). " else "",
-            "A few are expected at the start of a run, before the moves are adapted.")
+    text = equations_report(counts[1], counts[2], counts[3])
+    if (nzchar(text))
+      message(text)
   }
   do.call("on.exit", list(as.call(list(report)), add = TRUE), envir = frame)
   invisible(NULL)

@@ -61,6 +61,12 @@ struct PreparedRecipe
   std::vector<OdeSolverChoice> ode_solvers;
 };
 
+// What to tell the user after a run, from how often its differential equations were solved, were
+// stopped after too many steps, and had a solution that is not finite ("": nothing).
+std::string equations_report(double solved, double too_many_steps, double not_finite);
+// The same of a Laplace approximation whose search did not converge.
+std::string laplace_report(double gradient_norm, double tolerance);
+
 // The recipe of a compiled file in the ilike language, ready for a run of one of
 // its algorithm sections (sections: its name, or nothing, for the only one) with
 // constants given by name. warnings: what the user should know, also when it stops.

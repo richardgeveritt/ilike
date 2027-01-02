@@ -57,6 +57,18 @@ model_set_ode_solver <- function(library, method, tolerance, absolute_tolerance,
     invisible(.Call(`_ilike_model_set_ode_solver`, library, method, tolerance, absolute_tolerance, max_steps, steps))
 }
 
+equations_report <- function(solved, too_many_steps, not_finite) {
+    .Call(`_ilike_equations_report`, solved, too_many_steps, not_finite)
+}
+
+laplace_report <- function(gradient_norm, tolerance) {
+    .Call(`_ilike_laplace_report`, gradient_norm, tolerance)
+}
+
+last_version_step <- function() {
+    .Call(`_ilike_last_version_step`)
+}
+
 model_ode_counts <- function(library, reset) {
     .Call(`_ilike_model_ode_counts`, library, reset)
 }

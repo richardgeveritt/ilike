@@ -10,6 +10,7 @@
 #include "compiled_recipe.h"
 #include "core_functions.h"
 #include "entry_points.h"
+#include "file_version.h"
 #include "finite_state_recursions.h"
 #include "gaussian_mcmc_adaptor.h"
 #include "ilike_language.h"
@@ -513,6 +514,26 @@ void model_set_file(SEXP library, const std::string &file)
 void model_set_ode_solver(SEXP library, int method, double tolerance, double absolute_tolerance, double max_steps, int steps)
 {
   Rcpp::XPtr<ilike::ModelLibrary>(library)->setters.ode_solver(method, tolerance, absolute_tolerance, max_steps, steps);
+}
+
+// what to tell the user of these counts, and of a Laplace approximation that did not converge (run_preparation.h)
+// [[Rcpp::export(rng = false)]]
+std::string equations_report(double solved, double too_many_steps, double not_finite)
+{
+  return ilike::equations_report(solved, too_many_steps, not_finite);
+}
+
+// [[Rcpp::export(rng = false)]]
+std::string laplace_report(double gradient_norm, double tolerance)
+{
+  return ilike::laplace_report(gradient_norm, tolerance);
+}
+
+// the last version that changed what files mean (file_version.h), for the test that holds it against R/version.R
+// [[Rcpp::export(rng = false)]]
+std::string last_version_step()
+{
+  return ilike::last_version_step();
 }
 
 // how often its differential equations were solved, too many steps were needed, and the solution was not finite

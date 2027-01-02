@@ -1,13 +1,25 @@
-version 1.0
-sizeof ilike_front_end 64
+version 1.1
+sizeof ilike_front_end 88
+sizeof ilike_files 24
+ilike_compile
+ilike_describe_files
 ilike_entry_points
+ilike_evaluate
+ilike_helper
 ilike_interface_major
 ilike_interface_minor
 ilike_last_error
 ilike_list_add
 ilike_list_entry
 ilike_list_name
+ilike_methods_in_r
+ilike_model_release
+ilike_prepare
+ilike_run_describe
+ilike_run_release
+ilike_run_start
 ilike_set_front_end
+ilike_set_threads
 ilike_uniform_draws
 ilike_value_columns
 ilike_value_get_integers

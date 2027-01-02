@@ -273,3 +273,8 @@ test_that("an older file with a clash of names is compiled with the sequence ren
   # without a version line the file is taken to be current, and refused
   expect_error(run(c(model("power"), algorithm("power", "power"))), "power is a variable of the model")
 })
+
+test_that("the core knows the last version that changed what files mean", {
+  steps = vapply(ilike:::.ilike_version_steps, function(s) s$at, character(1))
+  expect_identical(ilike:::last_version_step(), as.character(max(package_version(steps))))
+})
