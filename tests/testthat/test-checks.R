@@ -67,7 +67,7 @@ main_table = c(MCMC = "output", IS = "output", SMC = "output", SMC_with_MCMC = "
 check_table = function(folder, entry, table, nesting_level = 0, factor = 1)
 {
   # (MFDS on a hierarchical model writes chains, not an ensemble)
-  chains = (entry == "MCMC") || file.exists(file.path(folder, ilike:::mfds_groups_file))
+  chains = (entry == "MCMC") || ilike:::is_mfds_groups_folder(folder)
   switch(table,
     output = if (nesting_level > 0) ilike::load_smc_output(folder, nesting_level = nesting_level, factor = factor)
              else if (chains) ilike::load_mcmc_output(folder)

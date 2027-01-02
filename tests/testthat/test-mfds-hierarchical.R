@@ -74,7 +74,7 @@ test_that("MFDS samples hierarchical models: linear, curved, and with several mo
     mh_close(mh_summary(name), mh_exact(mh_y, m[[2]]), 0.2)
     expect_equal(length(attr(fit, "effective_points")), 8)
     # one evaluation serves every group: the points, the members at each iteration, and a few to find the groups
-    stored = readRDS(file.path(name, "groups.rds"))
+    stored = ilike:::read_mfds_groups(name)
     expect_lte(attr(fit, "evaluations"), 2000 + 10*stored$iterations + 8)
     unlink(name, recursive = TRUE)
   }
@@ -192,7 +192,7 @@ test_that("MFDS on hierarchical models with an unknown noise", {
                  "algorithm mfds {", "  move a = metropolis(norm_rw(mu, 1))", "  move b = metropolis(norm_rw(tau, 0.8), transform = auto)", "  move c = metropolis(norm_rw(s, 0.3), transform = auto)",
                  "  termination = iterations(4000)", "}"), f)
     fit = mh_run(f, name, number_of_ensemble_members = 10, draws = 2000)
-    stored = readRDS(file.path(name, "groups.rds"))
+    stored = ilike:::read_mfds_groups(name)
     # no evaluation of the mean for a value of the noise
     expect_lte(attr(fit, "evaluations"), 2000 + 10*stored$iterations + 15)
     o = ilike::load_mcmc_output(name)
@@ -229,7 +229,7 @@ test_that("MFDS on hierarchical models: the gradient of the hyperparameters' den
     writeLines(c(paste0("data { y = [", text, "] }"), "model {", "  mu ~ norm(0, 1)", "  tau ~ lnorm(0, 0.5)", if (unknown) "  s ~ lnorm(0, 1)", paste("  for (k in 1:4)", case[[1]]), case[[2]], "}", case[[3]],
                  "algorithm mfds {", paste0("  move a = nuts([mu, tau", if (unknown) ", s", "], step = 0.2, transform = auto)"), "  termination = iterations(20)", "}"), f)
     suppressWarnings(mh_run(f, name, number_of_ensemble_members = 10, draws = 200)) # (20 iterations, few points)
-    expect_equal(all(readRDS(file.path(name, "groups.rds"))$quadratic == 1), !grepl("sin", case[[1]]))
+    expect_equal(all(ilike:::read_mfds_groups(name)$quadratic == 1), !grepl("sin", case[[1]]))
     names = c("mu", "tau", if (unknown) "s")
     for (x in list(c(0.8, 1.1, 0.6), c(0.2, 0.7, 0.9)))
     {

@@ -6,6 +6,7 @@
   # Store libname so compile() can include it in the filesystem search for
   # package include directories (belt-and-suspenders fallback).
   .ilike_env$libname <- libname
+  tell_version_to_core(as.character(utils::packageVersion(pkgname, libname)))
 
   # On Linux/Windows, R loads package shared libraries with RTLD_LOCAL by
   # default, meaning ilike's symbols (including the vtable for `Parameters`)

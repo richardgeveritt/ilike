@@ -8,7 +8,21 @@
 mfds_own_settings = c("ensemble_members", "number_of_ensemble_members", "iterations", "number_of_iterations", "delta_t", "iterations_to_store", "noise",
                       "tolerance", "correct", "draws", "df", "prior_weight", "working_prior", "number_of_chains", "seed", "grain_size", "parallel")
 
-mfds_groups_file = "groups.rds"
+# what stage 2 adds to the folder (earlier versions: groups.rds)
+mfds_groups_file = "groups.h5"
+
+is_mfds_groups_folder = function(folder) any(file.exists(file.path(folder, c(mfds_groups_file, "groups.rds"))))
+
+read_mfds_groups = function(folder)
+{
+  stored = read_values_in_core(path.expand(file.path(folder, mfds_groups_file)), "groups")
+  if (is.null(stored))
+    return(readRDS(file.path(folder, "groups.rds")))
+  stored$labels = as.data.frame(stored$labels)
+  stored$rhat = stats::setNames(stored$rhat, stored$rhat_names)
+  stored$rhat_names = NULL
+  stored
+}
 
 # the recipe with only the section that stage 2 runs, without the settings
 # that are stage 1's (write_algorithm() reads the MCMC run from it too)
@@ -79,8 +93,10 @@ mfds_hierarchical = function(run, original, algorithm, folder, initial_values)
   rhat = apply(values, 2, split_rhat, chain = chain$Chain[first])
   labels = do.call(rbind, lapply(names(fit$points), function(p) data.frame(ParameterName = p, Dimension = seq_len(ncol(fit$points[[p]])))))
   effective = theta$ess
-  saveRDS(list(chain = chain$Chain[first], iteration = chain$Iteration[first], theta = theta$theta, labels = labels, element_group = fit$element_group,
-               effective_points = effective, points = fit$points, evaluations = fit$evaluations, iterations = fit$iterations, quadratic = fit$quadratic, rhat = rhat), file.path(folder, mfds_groups_file))
+  write_values_in_core(path.expand(file.path(folder, mfds_groups_file)), "groups",
+          list(chain = chain$Chain[first], iteration = chain$Iteration[first], theta = theta$theta, labels = labels, element_group = fit$element_group,
+               effective_points = effective, points = fit$points, evaluations = fit$evaluations, iterations = fit$iterations, quadratic = fit$quadratic, rhat = unname(rhat),
+               rhat_names = names(rhat)))
   if (any(effective < 0.02*draws | effective < 20))
     warning("MFDS: some groups' parameters are represented by few of their ", draws, " points (the least effective number is ", signif(min(effective), 2),
             ", in group ", which.min(effective), "): use more (draws), or a wider working prior.", call. = FALSE)
@@ -95,7 +111,7 @@ mfds_hierarchical = function(run, original, algorithm, folder, initial_values)
 # given the hyperparameters: what load_mcmc_output gives for its folder
 load_mfds_groups = function(folder, ...)
 {
-  stored = readRDS(file.path(folder, mfds_groups_file))
+  stored = read_mfds_groups(folder)
   chain = load_mcmc_output(file.path(folder, "hyperparameters"))
   rows = nrow(stored$theta)
   key = paste(chain$Chain, chain$Iteration)

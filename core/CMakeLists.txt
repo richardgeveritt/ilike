@@ -62,6 +62,11 @@ set(ILIKE_DEFINITIONS
   ARMA_DONT_USE_HDF5 ARMA_DONT_USE_OPENMP
   BOOST_DISABLE_ASSERTS HIGHFIVE_USE_EIGEN=0 HIGHFIVE_USE_BOOST=0)
 target_compile_definitions(ilike_core PUBLIC ${ILIKE_DEFINITIONS})
+# The version, written with every result (the R package tells it when it is loaded)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ILIKE_ROOT}/DESCRIPTION")
+file(STRINGS "${ILIKE_ROOT}/DESCRIPTION" ILIKE_VERSION REGEX "^Version:")
+string(REGEX REPLACE "^Version: *" "" ILIKE_VERSION "${ILIKE_VERSION}")
+set_source_files_properties("${ILIKE_ROOT}/src/results_record.cpp" PROPERTIES COMPILE_DEFINITIONS "ILIKE_VERSION=\"${ILIKE_VERSION}\"")
 target_link_libraries(ilike_core PUBLIC
   ${ILIKE_TBB_LIBRARY} ${HDF5_C_LIBRARIES} LAPACK::LAPACK Threads::Threads ${CMAKE_DL_LIBS})
 # On macOS a symbol that nothing defines is an error; on Linux only when asked
@@ -90,7 +95,12 @@ string(APPEND ILIKE_MODEL_FLAGS "flag -I${ILIKE_ROOT}/inst/include\n")
 set(ILIKE_MODEL_FOLDERS ${ILIKE_ARMADILLO_INCLUDE} ${ILIKE_BOOST_INCLUDE})
 list(REMOVE_DUPLICATES ILIKE_MODEL_FOLDERS)
 foreach(FOLDER ${ILIKE_MODEL_FOLDERS})
-  string(APPEND ILIKE_MODEL_FLAGS "flag -isystem\nflag ${FOLDER}\n")
+  # (not a folder that the compiler searches by itself, as /usr/include on Linux: naming it puts it
+  # before the folders of the C++ library, whose <cstdlib> then does not find <stdlib.h>. CMake
+  # leaves these out of its own commands too.)
+  if(NOT FOLDER IN_LIST CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES)
+    string(APPEND ILIKE_MODEL_FLAGS "flag -isystem\nflag ${FOLDER}\n")
+  endif()
 endforeach()
 foreach(DEFINITION ${ILIKE_DEFINITIONS})
   string(APPEND ILIKE_MODEL_FLAGS "flag -D${DEFINITION}\n")

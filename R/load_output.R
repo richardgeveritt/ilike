@@ -846,7 +846,7 @@ load_mcmc_output = function(results_directory,
                             wide = FALSE)
 {
   # (MH, dev/algorithms/kalman.md) MFDS() on a hierarchical model
-  if (file.exists(file.path(results_directory, mfds_groups_file)))
+  if (is_mfds_groups_folder(results_directory))
   {
     if (isTRUE(ggmcmc) || identical(ilike.output, FALSE))
       stop("load_mcmc_output: ggmcmc output is not available for MFDS on a hierarchical model.", call. = FALSE)
@@ -918,22 +918,8 @@ padded_output_file <- function(results_directory)
   ""
 }
 
-# (IF3, C420) MCMC's burn-in and thinning, recorded in the output file for
-# load_mcmc_output (absent in older results: 0 and 1)
-write_mcmc_settings <- function(results_directory, burn_in, thin)
-{
-  if (results_directory == "")
-    return(invisible(NULL))
-  path = padded_output_file(results_directory)
-  if (path == "")
-    return(invisible(NULL))
-  h5f = hdf5r::H5File$new(path, mode = "r+")
-  on.exit(try(h5f$close_all(), silent = TRUE), add = TRUE)
-  hdf5r::h5attr(h5f, "mcmc_burn_in") = as.integer(burn_in)
-  hdf5r::h5attr(h5f, "mcmc_thin") = as.integer(thin)
-  invisible(NULL)
-}
-
+# MCMC's burn-in and thinning, which the run records in its output file (src/results_record.cpp;
+# absent in older results: 0 and 1)
 read_mcmc_settings <- function(results_directory)
 {
   settings = list(burn_in = 0L, thin = 1L)
@@ -950,46 +936,12 @@ read_mcmc_settings <- function(results_directory)
   settings
 }
 
-write_padded_variables <- function(recipe, results_directory)
-{
-  if ((results_directory == "") || (length(recipe$padded_variables) == 0))
-    return(invisible(NULL))
-  path = padded_output_file(results_directory)
-  if (path == "")
-    return(invisible(NULL))
-  h5f = hdf5r::H5File$new(path, mode = "r+")
-  on.exit(try(h5f$close_all(), silent = TRUE), add = TRUE)
-  hdf5r::h5attr(h5f, "padded_variables") = as.character(recipe$padded_variables)
-  hdf5r::h5attr(h5f, "padded_indicators") = as.character(recipe$padded_indicators)
-  invisible(NULL)
-}
-
 # (dev/algorithms/active-subspaces.md AS2a) A model with reparameterise
 # theta = A %*% a + B %*% i has a and i as its variables and theta as a
 # deterministic node. The run records the reparameterisation in the output
 # file, and the loaders add theta = A a + B i at every point (iteration or
 # particle), so results can be compared in theta.
-write_reparameterisation <- function(recipe, results_directory)
-{
-  r = recipe$reparameterisation
-  if ((results_directory == "") || is.null(r))
-    return(invisible(NULL))
-  path = padded_output_file(results_directory)
-  if (path == "")
-    return(invisible(NULL))
-  h5f = hdf5r::H5File$new(path, mode = "r+")
-  on.exit(try(h5f$close_all(), silent = TRUE), add = TRUE)
-  A = as.matrix(r$A); B = as.matrix(r$B)
-  hdf5r::h5attr(h5f, "reparameterised_names") = c(as.character(r$variable), as.character(r$active), as.character(r$inactive))
-  hdf5r::h5attr(h5f, "reparameterised_dimensions") = as.integer(c(nrow(A), ncol(A), ncol(B)))
-  # A and B are datasets, not attributes: an attribute holds at most 64 KB
-  # (B alone is d (d - k) numbers, over that for d = 100)
-  h5f[["reparameterised_A"]] = as.vector(A)
-  h5f[["reparameterised_B"]] = as.vector(B)
-  invisible(NULL)
-}
-
-# the reparameterisation written by write_reparameterisation, or NULL
+# the reparameterisation recorded with a run, or NULL
 read_reparameterisation <- function(h5f)
 {
   if (!("reparameterised_names" %in% hdf5r::h5attr_names(h5f)))

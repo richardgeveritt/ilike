@@ -90,8 +90,6 @@ MFDS = function(recipe,
     return(mfds_hierarchical(run, recipe, algorithm, folder, initial_values))
 
   run_prepared(run$run)
-  if (part$own_transform)
-    file.create(file.path(folder, own_transform_file))
   if (!part$correct)
     return(invisible(folder))
 

@@ -4,23 +4,12 @@
 # after run-time loop sizes, engine.md item 17 S2-a).
 
 # (C1080) the data of a run over the data (sequence = data(...)), as continue_SMC checks them: each numeric
-# variable's rows, and two sums that change with its values and their order
+# variable's rows, and two sums that change with its values and their order (as the run wrote them: data_record() in
+# src/results_record.cpp)
 data_record = function(data)
 {
   numeric = data[sapply(data, is.numeric)]
   lapply(numeric, function(v) { v = as.matrix(v); c(rows = nrow(v), sum = sum(v), weighted = sum(v * seq_along(v))) })
-}
-
-# (SMC_with_MCMC calls it with its prepared recipe: the chosen section's settings are among the recipe's methods)
-write_data_record = function(recipe, results_directory)
-{
-  # (results_directory is the prefix of the results' files, inside the directory)
-  directory = dirname(results_directory)
-  if (!dir.exists(directory))
-    return(invisible(NULL))
-  tryCatch(saveRDS(data_record(do_get_data(recipe)), file.path(directory, "ilike_data_record.rds")),
-           error = function(e) NULL)
-  invisible(NULL)
 }
 
 #' Continue an SMC run over the data when new observations arrive.
@@ -238,17 +227,23 @@ continue_SMC = function(results,
                  "sequence does not take it in, so it cannot be continued.", sep = ""), call. = FALSE)
   }
   # the data continued, and the new data
-  previous = file.path(results, "ilike_continuation.rds")
-  stored = if (file.exists(previous)) readRDS(previous) else NULL
+  output_file = file.path(results, "ilike_smc", "output.h5")
+  stored = read_values_in_core(output_file, "continuation")
+  previous = file.path(results, "ilike_continuation.rds") # (of earlier versions)
+  if (is.null(stored) && file.exists(previous))
+    stored = readRDS(previous)
   old = if (!is.null(stored)) stored$data else {
     prepared = prepare_recipe(recipe, algorithm, constants)
     do_get_data(prepared$recipe)
   }
   # (C1080) the recipe's data must be those the stored run took in (a run written before this check has no record)
-  record_file = file.path(results, "ilike_data_record.rds")
-  if (is.null(stored) && file.exists(record_file))
-  {
+  kept = read_values_in_core(output_file, "data_record")
+  kept = if (!is.null(kept)) lapply(kept, stats::setNames, c("rows", "sum", "weighted"))
+  record_file = file.path(results, "ilike_data_record.rds") # (of earlier versions)
+  if (is.null(kept) && file.exists(record_file))
     kept = readRDS(record_file)
+  if (is.null(stored) && !is.null(kept))
+  {
     now = data_record(old)
     for (v in names(kept))
     {
@@ -654,8 +649,8 @@ continue_SMC = function(results,
       if (!is.null(shifts) && !is.na(shifts[as.character(item$factor)]))
         total = total + shifts[[as.character(item$factor)]]
     }
-  saveRDS(list(data = combined, log_evidence = total, continued = results),
-          file.path(results_path, results_name, "ilike_continuation.rds"))
+  write_values_in_core(file.path(path.expand(results_path), results_name, "ilike_smc", "output.h5"), "continuation",
+                       list(data = combined, log_evidence = total, continued = results))
   out = as.numeric(increment)
   attr(out, "log_evidence") = total
   attr(out, "start") = start

@@ -54,23 +54,8 @@ MCMC = function(recipe,
                 fixed_parameter_list)
 {
   run = prepare_call("MCMC", match.call(), environment())
-  if (run$results_directory != "")
-    on.exit(write_chain_settings(run), add = TRUE)
   run_prepared(run$run)
   if (run$check_chains)
-  {
-    # (written on exit too: the loader reads them)
-    write_chain_settings(run)
     return(invisible(check_mcmc_chains(dirname(run$results_directory))))
-  }
   invisible(NULL)
-}
-
-# What the loaders of chains need to know, added to the results: the burn-in and thinning, the
-# variables padded to a model indicator, and a reparameterised model's own variable
-write_chain_settings = function(run)
-{
-  write_mcmc_settings(run$results_directory, run$burn_in, run$thin)
-  write_padded_variables(run$recipe, run$results_directory)
-  write_reparameterisation(run$recipe, run$results_directory)
 }

@@ -73,6 +73,22 @@ release_prepared <- function(prepared) {
     invisible(.Call(`_ilike_release_prepared`, prepared))
 }
 
+tell_version_to_core <- function(version) {
+    invisible(.Call(`_ilike_tell_version_to_core`, version))
+}
+
+write_values_in_core <- function(path, group, values) {
+    invisible(.Call(`_ilike_write_values_in_core`, path, group, values))
+}
+
+read_values_in_core <- function(path, group) {
+    .Call(`_ilike_read_values_in_core`, path, group)
+}
+
+cost_of_pairs_in_core <- function(meeting_times, length, lag, cap) {
+    .Call(`_ilike_cost_of_pairs_in_core`, meeting_times, length, lag, cap)
+}
+
 smc_weighting_in_core <- function(recipe, section, weighting) {
     .Call(`_ilike_smc_weighting_in_core`, recipe, section, weighting)
 }

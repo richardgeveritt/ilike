@@ -16,6 +16,7 @@
 #include "ilike_spectral.h"
 #include "pareto_smoothing.h"
 #include "recipe_from_r.h"
+#include "results_record.h"
 #include "run_preparation.h"
 #include "runs.h"
 #include "smc_mcmc_move.h"
@@ -699,6 +700,33 @@ SEXP run_prepared(SEXP prepared, SEXP changes = R_NilValue, bool last = true)
 void release_prepared(SEXP prepared)
 {
   Rcpp::XPtr<HeldRun>(prepared)->run.reset();
+}
+
+// The package's version, for what is written with the results.
+// [[Rcpp::export(rng = false)]]
+void tell_version_to_core(const std::string &version)
+{
+  ilike::set_ilike_version(version);
+}
+
+// Named values kept in an HDF5 file with the results, and read back (NULL: none).
+// [[Rcpp::export(rng = false)]]
+void write_values_in_core(const std::string &path, const std::string &group, const Rcpp::List &values)
+{
+  ilike::write_values(path, group, value_from_R(values));
+}
+
+// [[Rcpp::export(rng = false)]]
+SEXP read_values_in_core(const std::string &path, const std::string &group)
+{
+  return recipe_to_R(ilike::read_values(path, group));
+}
+
+// The cost of pairs of chains (cost_of_pairs() in results_record.h); cap: NULL or 0 for none.
+// [[Rcpp::export(rng = false)]]
+Rcpp::IntegerVector cost_of_pairs_in_core(const std::vector<int> &meeting_times, int length, int lag, int cap)
+{
+  return Rcpp::wrap(ilike::cost_of_pairs(meeting_times, length, lag, cap));
 }
 
 // Which of the SMC samplers runs a section (smc_weighting() in runs.h). weighting: as given, or NULL.

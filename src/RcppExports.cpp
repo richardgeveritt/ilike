@@ -239,6 +239,50 @@ BEGIN_RCPP
     return R_NilValue;
 END_RCPP
 }
+// tell_version_to_core
+void tell_version_to_core(const std::string& version);
+RcppExport SEXP _ilike_tell_version_to_core(SEXP versionSEXP) {
+BEGIN_RCPP
+    Rcpp::traits::input_parameter< const std::string& >::type version(versionSEXP);
+    tell_version_to_core(version);
+    return R_NilValue;
+END_RCPP
+}
+// write_values_in_core
+void write_values_in_core(const std::string& path, const std::string& group, const Rcpp::List& values);
+RcppExport SEXP _ilike_write_values_in_core(SEXP pathSEXP, SEXP groupSEXP, SEXP valuesSEXP) {
+BEGIN_RCPP
+    Rcpp::traits::input_parameter< const std::string& >::type path(pathSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type group(groupSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type values(valuesSEXP);
+    write_values_in_core(path, group, values);
+    return R_NilValue;
+END_RCPP
+}
+// read_values_in_core
+SEXP read_values_in_core(const std::string& path, const std::string& group);
+RcppExport SEXP _ilike_read_values_in_core(SEXP pathSEXP, SEXP groupSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const std::string& >::type path(pathSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type group(groupSEXP);
+    rcpp_result_gen = Rcpp::wrap(read_values_in_core(path, group));
+    return rcpp_result_gen;
+END_RCPP
+}
+// cost_of_pairs_in_core
+Rcpp::IntegerVector cost_of_pairs_in_core(const std::vector<int>& meeting_times, int length, int lag, int cap);
+RcppExport SEXP _ilike_cost_of_pairs_in_core(SEXP meeting_timesSEXP, SEXP lengthSEXP, SEXP lagSEXP, SEXP capSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const std::vector<int>& >::type meeting_times(meeting_timesSEXP);
+    Rcpp::traits::input_parameter< int >::type length(lengthSEXP);
+    Rcpp::traits::input_parameter< int >::type lag(lagSEXP);
+    Rcpp::traits::input_parameter< int >::type cap(capSEXP);
+    rcpp_result_gen = Rcpp::wrap(cost_of_pairs_in_core(meeting_times, length, lag, cap));
+    return rcpp_result_gen;
+END_RCPP
+}
 // smc_weighting_in_core
 SEXP smc_weighting_in_core(const Rcpp::List& recipe, SEXP section, SEXP weighting);
 RcppExport SEXP _ilike_smc_weighting_in_core(SEXP recipeSEXP, SEXP sectionSEXP, SEXP weightingSEXP) {
@@ -990,6 +1034,10 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_prepare_run_in_core", (DL_FUNC) &_ilike_prepare_run_in_core, 12},
     {"_ilike_run_prepared", (DL_FUNC) &_ilike_run_prepared, 3},
     {"_ilike_release_prepared", (DL_FUNC) &_ilike_release_prepared, 1},
+    {"_ilike_tell_version_to_core", (DL_FUNC) &_ilike_tell_version_to_core, 1},
+    {"_ilike_write_values_in_core", (DL_FUNC) &_ilike_write_values_in_core, 3},
+    {"_ilike_read_values_in_core", (DL_FUNC) &_ilike_read_values_in_core, 2},
+    {"_ilike_cost_of_pairs_in_core", (DL_FUNC) &_ilike_cost_of_pairs_in_core, 4},
     {"_ilike_smc_weighting_in_core", (DL_FUNC) &_ilike_smc_weighting_in_core, 3},
     {"_ilike_ilike_language_syntax_tree", (DL_FUNC) &_ilike_ilike_language_syntax_tree, 3},
     {"_ilike_is_ilike_language_text", (DL_FUNC) &_ilike_is_ilike_language_text, 1},

@@ -1,6 +1,7 @@
 #include "runs.h"
 #include "entry_points.h"
 #include "hooks.h"
+#include "results_record.h"
 #include "smc_mcmc_move.h" // (AdaptationRecord)
 #include <algorithm>
 #include <cmath>
@@ -469,6 +470,7 @@ struct Preparation
     const double seed = !given.is_null() ? given.as_double() : !new_seed.is_null() ? new_seed.as_double() : double(default_seed());
     if (this->front_end.seed_chosen)
       this->front_end.seed_chosen(seed);
+    this->output.seed = seed;
     return seed;
   }
 };
@@ -1360,7 +1362,7 @@ void prepare_unbiased_mcmc(Preparation &p)
     p.output.front_end_part.push_back(options[name], name);
   p.output.runner = [recipe, constants = p.output.prepared.constants, number_of_starts = starts.size(), points = start.points, power,
                      // (not used by the pairs, which have their own stopping rule)
-                     termination = method_with("iterations", "1"), weights, pairs, length, lag, unmoved = texts("unmoved_variables"), cap, parallel,
+                     termination = method_with("iterations", "1"), weights, pairs, burn_in, length, lag, budget = !options["budget"].is_null(), unmoved = texts("unmoved_variables"), cap, parallel,
                      grain_size = options.count("grain_size"), prefix = p.output.folder->prefix(), seed](const RecipeValue &changes) {
     const size_t pairs_now = changes.contains("pairs") ? changes["pairs"].as_size_t() : size_t(pairs);
     const auto starting_points = [&]() {
@@ -1378,12 +1380,14 @@ void prepare_unbiased_mcmc(Preparation &p)
       return output;
     };
     RecipeValue result = RecipeValue::list();
-    result.push_back(RecipeValue::integers(do_unbiased_mcmc(
+    std::vector<int> meeting_times = do_unbiased_mcmc(
                          recipe, constants, proposal_parameters(constants, recipe), number_of_starts > 0, starting_points, termination, weights, pairs_now, size_t(length), size_t(lag),
                          unmoved, changes.contains("cap") ? changes["cap"].as_size_t() : size_t(cap), parallel, grain_size,
                          changes.contains("prefix") ? changes["prefix"].as_string() : prefix,
-                         size_t(seed + (changes.contains("add_to_seed") ? changes["add_to_seed"].as_double() : 0.0)))),
-                     "value");
+                         size_t(seed + (changes.contains("add_to_seed") ? changes["add_to_seed"].as_double() : 0.0)));
+    if (!budget)
+      write_pairs(prefix, meeting_times, int(burn_in), int(length), int(lag), int(cap));
+    result.push_back(RecipeValue::integers(std::move(meeting_times)), "value");
     return result;
   };
 }
@@ -1731,6 +1735,65 @@ std::string smc_weighting(const RecipeValue &recipe, const std::vector<std::stri
   return found;
 }
 
+namespace
+{
+
+// Each run then ends by writing what the readers of its results need, also when it is stopped
+void add_record(Preparation &p)
+{
+  const std::string entry = p.request.entry;
+  if (!p.output.runner || p.request.to_describe || (entry == "evaluate_log") || !p.output.folder || p.output.folder->prefix().empty())
+    return;
+  const RecipeValue &recipe = p.recipe();
+  RunRecord record;
+  record.entry = entry;
+  record.has_seed = (entry != "KF");
+  const bool chains = (entry == "MCMC"), pairs = (entry == "unbiased_MCMC"), smc = (entry == "SMC_with_MCMC") || (entry == "SMC_marginal");
+  record.of_chains = chains || pairs; // (every state of a pair is stored)
+  if (chains)
+  {
+    record.burn_in = recipe["mcmc_burn_in"].as_int();
+    record.thin = recipe["mcmc_thin"].as_int();
+  }
+  if (chains || pairs || smc)
+  {
+    record.padded_variables = entry_of(recipe, "padded_variables");
+    record.padded_indicators = entry_of(recipe, "padded_indicators");
+  }
+  if (chains || pairs || smc || (entry == "IS"))
+    record.reparameterisation = entry_of(recipe, "reparameterisation");
+  record.own_transform = (entry == "MFDS") && !entry_of(recipe, "mfds_transform").is_null();
+  if ((entry == "SMC_with_MCMC") && p.output.over_data)
+    record.data = [recipe]() { return do_get_data(recipe); };
+  // (after an error in a function of R, no other is called before R has dealt with it)
+  const bool data_after_error = !Preparation::notes(p.request.recipe, "uses_r_functions");
+  p.output.runner = [run = std::move(p.output.runner), record, data_after_error, prefix = p.output.folder->prefix(), seed = p.output.seed](const RecipeValue &changes) {
+    RunRecord of_this = record;
+    of_this.seed = seed + (changes.contains("add_to_seed") ? changes["add_to_seed"].as_double() : 0.0);
+    const std::string files = changes.contains("prefix") ? changes["prefix"].as_string() : prefix;
+    RecipeValue result;
+    try
+    {
+      result = run(changes);
+    }
+    catch (...)
+    {
+      try
+      {
+        if (!data_after_error)
+          of_this.data = nullptr;
+        write_run_record(files, of_this);
+      }
+      catch (...) {} // (the first error is the one to report)
+      throw;
+    }
+    write_run_record(files, of_this);
+    return result;
+  };
+}
+
+}
+
 std::unique_ptr<PreparedRun> prepare_run(const RunRequest &request, const FrontEnd &front_end, std::vector<Told> &told)
 {
   if (request.entry == "SMC")
@@ -1772,6 +1835,7 @@ std::unique_ptr<PreparedRun> prepare_run(const RunRequest &request, const FrontE
     prepare_evaluation(preparation);
   else
     ilike::stop("There is no run called " + request.entry + ".");
+  add_record(preparation);
   return output;
 }
 

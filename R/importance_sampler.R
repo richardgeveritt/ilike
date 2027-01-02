@@ -50,8 +50,6 @@ IS = function(recipe,
                              fixed_parameter_list)
 {
   run = prepare_call("IS", match.call(), environment())
-  if (run$results_directory != "")
-    on.exit(write_reparameterisation(run$recipe, run$results_directory), add = TRUE) # (a reparameterised model's own variable, added when loading)
   run_prepared(run$run)
 }
 

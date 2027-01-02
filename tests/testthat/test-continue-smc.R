@@ -35,7 +35,7 @@ test_that("continue_SMC refuses what it cannot continue", {
                         likelihood = c("  for (i in 1:length(y)) e[i] ~ norm(0, 0.1)", "  for (i in 1:length(y)) y[i] ~ norm(mu + e[i], 1)"))
   expect_error(ilike::continue_SMC("cs_first", list(y = 1), fixed, results_name = "cs_bad"), "same size")
   # a recipe whose data are not the run's: more rows, or the same rows in another order
-  expect_true(file.exists(file.path("cs_first", "ilike_data_record.rds")))
+  expect_named(ilike:::read_values_in_core(file.path("cs_first", "ilike_smc", "output.h5"), "data_record"), "y")
   expect_error(ilike::continue_SMC("cs_first", list(y = 1), continue_file(continue_y[1:6], particles = 50), results_name = "cs_bad_rows"),
                "not those of the run continued")
   expect_error(ilike::continue_SMC("cs_first", list(y = 1), continue_file(rev(continue_y[1:5]), particles = 50),

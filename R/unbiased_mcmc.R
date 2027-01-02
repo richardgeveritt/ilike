@@ -164,8 +164,6 @@ unbiased_MCMC = function(recipe,
   cap = part$cap
   if (!is.null(part$budget))
     return(invisible(unbiased_mcmc_budget(run)))
-  if (results_directory != "")
-    on.exit(write_pairs_settings(run, results_directory), add = TRUE)
   tau = run_prepared(run$run)
 
   result = data.frame(Pair = seq_along(tau),
@@ -176,9 +174,6 @@ unbiased_MCMC = function(recipe,
   attr(result, "length") = length
   attr(result, "lag") = lag
   attr(result, "cap") = cap
-  if (results_directory != "")
-    utils::write.csv(data.frame(result, BurnIn = burn_in, Length = length, Lag = lag, Cap = if (is.null(cap)) NA_integer_ else cap),
-                     file.path(dirname(results_directory), "unbiased_mcmc.csv"), row.names = FALSE)
   if (any(is.na(tau)))
     warning(paste0("unbiased_MCMC: ", sum(is.na(tau)), " of ", base::length(tau), " pairs did not meet by the cap (", cap,
                    "), so the run gives no unbiased estimate. Rerun with a larger cap, or other settings; ",
@@ -231,8 +226,6 @@ unbiased_mcmc_budget <- function(run)
       round_directory = file.path(round_folder, "ilike")
     }
     tau = run_prepared(run$run, list(pairs = n, cap = round_cap, prefix = round_directory, add_to_seed = (round - 1)*2^36), last = FALSE)
-    if (round_directory != "")
-      write_pairs_settings(run, round_directory)
     pair_cost = unbiased_cost(tau, length, lag, if (round_cap > 0L) round_cap else NULL)
     # a worker's first pair is always kept; a later one if it ends within the budget
     kept = (round == 1L) | (!is.na(tau) & (cost[who] + pair_cost <= budget))
@@ -249,37 +242,37 @@ unbiased_mcmc_budget <- function(run)
   attr(result, "budget") = budget
   attr(result, "workers") = workers
   if (base != "")
-    utils::write.csv(data.frame(result, BurnIn = burn_in, Length = length, Lag = lag, Cap = NA_integer_, Budget = budget,
-                                Workers = workers),
-                     file.path(base, "unbiased_mcmc.csv"), row.names = FALSE)
+    write_values_in_core(file.path(base, unbiased_mcmc_file), "unbiased_mcmc",
+                         list(pairs = as.list(result), burn_in = as.integer(burn_in), length = as.integer(length), lag = as.integer(lag),
+                              budget = as.numeric(budget), workers = as.integer(workers)))
   result
-}
-
-# What the loaders of chains need to know of the pairs, all of whose states are stored
-write_pairs_settings <- function(run, results_directory)
-{
-  write_mcmc_settings(results_directory, 0, 1)
-  write_padded_variables(run$recipe, results_directory)
-  write_reparameterisation(run$recipe, results_directory)
 }
 
 # The cost of each pair: the number of steps of one chain's kernel, a coupled
 # step counted as two; a pair stopped at the cap (tau NA) ran to the cap.
 unbiased_cost <- function(tau, l, L, cap)
-{
-  end = tau
-  if (any(is.na(tau)))
-    end[is.na(tau)] = cap
-  as.integer(L + 2*(end - L) + pmax(0, l - end))
-}
+  cost_of_pairs_in_core(as.integer(tau), as.integer(l), as.integer(L), if (is.null(cap)) 0L else as.integer(cap))
 
-# The settings and meeting times of a run of unbiased_MCMC (a run written
-# before the cap existed has every pair met and no cap).
+# The pairs of a run, in its folder (written by the run itself, or by its rounds under a budget)
+unbiased_mcmc_file = "unbiased_mcmc.h5"
+
+# The settings and meeting times of a run of unbiased_MCMC: one row for each pair, with the settings
+# in every row. Runs of earlier versions have them in a CSV file (in which, before the cap existed,
+# every pair met).
 read_unbiased_mcmc_info <- function(results_directory)
 {
+  record = read_values_in_core(path.expand(file.path(results_directory, unbiased_mcmc_file)), "unbiased_mcmc")
+  if (!is.null(record))
+  {
+    info = data.frame(record$pairs, BurnIn = record$burn_in, Length = record$length, Lag = record$lag,
+                      Cap = if (is.null(record$cap)) NA_integer_ else record$cap)
+    if (!is.null(record$budget))
+      info = data.frame(info, Budget = record$budget, Workers = record$workers)
+    return(info)
+  }
   path = file.path(results_directory, "unbiased_mcmc.csv")
   if (!file.exists(path))
-    stop(paste0("No unbiased MCMC run was found in ", results_directory, " (no unbiased_mcmc.csv): load it with the folder unbiased_MCMC wrote."),
+    stop(paste0("No unbiased MCMC run was found in ", results_directory, " (no ", unbiased_mcmc_file, "): load it with the folder unbiased_MCMC wrote."),
          call. = FALSE)
   info = utils::read.csv(path)
   if (is.null(info$Met))
@@ -381,7 +374,7 @@ load_unbiased_mcmc_output <- function(results_directory, nonzero = TRUE, capped 
 }
 
 # (UM-22) a run under a budget: the kept pairs of every round, numbered 1, 2,
-# ... in the order of unbiased_mcmc.csv, with each one's worker
+# ... in the order of the record of pairs, with each one's worker
 load_unbiased_mcmc_budget_output <- function(results_directory, info, nonzero)
 {
   k = info$BurnIn[1]

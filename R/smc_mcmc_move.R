@@ -70,13 +70,6 @@ SMC_with_MCMC = function(recipe,
                          fixed_parameter_list)
 {
   run = prepare_call("SMC_with_MCMC", match.call(), environment())
-  if (run$results_directory != "")
-    on.exit({
-      write_reparameterisation(run$recipe, run$results_directory) # (a reparameterised model's own variable, added when loading)
-      write_padded_variables(run$recipe, run$results_directory) # (the variables padded to a model indicator, for load_smc_output)
-      if (isTRUE(run$over_data))
-        write_data_record(run$recipe, run$results_directory) # (which continue_SMC checks the recipe's data against)
-    }, add = TRUE)
   if (is.null(run$front_end_part))
     return(run_prepared(run$run))
   if (isTRUE(run$front_end_part$unbiased)) nested_sampling_twice(run) else smc_rounds(run)
