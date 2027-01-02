@@ -168,7 +168,7 @@ compiled_as_needed <- function(recipe, constants, prepare)
     if (is.null(prepared$compile_again))
       break
     constants = prepared$given
-    again = recompile_with_constants(recipe, constants, vapply(prepared$compile_again, constant_text, character(1), given = constants))
+    again = recompile_with_constants(recipe, constants, prepared$compile_again)
     if (is.null(again))
     {
       prepared = from_core(prepare(recipe, constants, FALSE), tell = FALSE)
@@ -185,7 +185,7 @@ set_model_state <- function(prepared)
 {
   set_run_constants(prepared$constant_setters, prepared$read_constants)
   for (s in prepared$ode_solvers)
-    do.call(model_set_ode_solver, c(list(.ilike_env$ode_models[[s[[1]]]]), s[-1]))
+    do.call(model_set_ode_solver, c(list(.ilike_env$told_models[[s[[1]]]]), s[-1]))
 }
 
 # The same once more, after another run was made between the preparation of this one and its start

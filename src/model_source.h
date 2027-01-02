@@ -58,6 +58,9 @@ RecipeValue model_source(const RecipeValue &lowered, const RecipeValue &constant
 
 // the name under which a model hands over a function used in a role
 std::string handed_over_as(const std::string &function, const std::string &role);
+// and one in another language, or the gradient by finite differences of such a one (placeholder: as the
+// lowering leaves it)
+std::string foreign_function_name(const RecipeValue &placeholder);
 
 }
 

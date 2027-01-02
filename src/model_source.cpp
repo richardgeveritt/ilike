@@ -652,7 +652,7 @@ void write_foreign_gradient(const RecipeValue &placeholder, ForeignCode &foreign
 {
   const RecipeValue &log = placeholder["log"];
   write_foreign_function(log, foreign, types);
-  const std::string name = foreign_name(log) + "_gradient";
+  const std::string name = foreign_function_name(placeholder);
   if (types.contains(name))
     return;
   const bool prior = placeholder["ilike_finite_difference"].as_string() == "prior";
@@ -686,6 +686,11 @@ const char *const ode_setters =
   "    if (reset) c.solved = c.too_many_steps = c.not_finite = 0;\n"
   "  };\n";
 
+}
+
+std::string foreign_function_name(const RecipeValue &placeholder)
+{
+  return placeholder.contains("ilike_finite_difference") ? foreign_name(placeholder["log"]) + "_gradient" : foreign_name(placeholder);
 }
 
 std::string handed_over_as(const std::string &function, const std::string &role)

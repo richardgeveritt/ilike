@@ -17,7 +17,7 @@ namespace ilike
 size_t default_seed();
 
 // A number as people write it: 15 significant digits at most, without those that say nothing.
-std::string number_text(double value);
+std::string number_text(double value, int most = 15); // (most: significant digits)
 
 // Numbers that the front end keeps and does not copy into the value it gives:
 // their sizes only (one: a vector; none given: a vector of that length). For
@@ -71,6 +71,14 @@ PreparedRecipe prepare_recipe(const RecipeValue &recipe, const std::vector<std::
 // The section to run, as a place in the recipe's list "algorithms": that with the name given, or the
 // only one (-1: there is none).
 int chosen_section(const RecipeValue &recipe, const std::vector<std::string> &section);
+
+// Of a recipe whose section was chosen (prepare_recipe()): a method, such as "mcmc_termination"
+// (null: the section has none).
+RecipeValue section_method(const RecipeValue &recipe, const std::string &name);
+// Its SMC sequences ("smc_sequence") or those of ensemble inversion ("enk_sequence"), as calls of
+// built-in functions: {sequences: [{builtin, arguments}, ...]}. The variable is a text; another
+// argument that is one is a constant's name. Null if there are none.
+RecipeValue section_sequences(const RecipeValue &recipe, const RecipeValue &constants, const std::string &name);
 
 // Starting values (a list, one for each chain) against the declarations of the
 // parameters section: kind, sizes and range. Variables not declared, or not

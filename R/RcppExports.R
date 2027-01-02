@@ -13,6 +13,18 @@ prepare_recipe_in_core <- function(recipe, section, constants_given, transform_a
     .Call(`_ilike_prepare_recipe_in_core`, recipe, section, constants_given, transform_allowed, likelihood_allowed, imports_complete, sets_constants, can_compile_again)
 }
 
+compile_in_core <- function(texts, names, constants, host) {
+    .Call(`_ilike_compile_in_core`, texts, names, constants, host)
+}
+
+compile_again_in_core <- function(recipe, given, changed, host) {
+    .Call(`_ilike_compile_again_in_core`, recipe, given, changed, host)
+}
+
+describe_model <- function(texts, names) {
+    .Call(`_ilike_describe_model`, texts, names)
+}
+
 entry_points_table <- function() {
     .Call(`_ilike_entry_points_table`)
 }

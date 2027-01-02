@@ -50,6 +50,44 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// compile_in_core
+SEXP compile_in_core(const std::vector<std::string>& texts, const std::vector<std::string>& names, const Rcpp::List& constants, const Rcpp::List& host);
+RcppExport SEXP _ilike_compile_in_core(SEXP textsSEXP, SEXP namesSEXP, SEXP constantsSEXP, SEXP hostSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type texts(textsSEXP);
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type names(namesSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type constants(constantsSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type host(hostSEXP);
+    rcpp_result_gen = Rcpp::wrap(compile_in_core(texts, names, constants, host));
+    return rcpp_result_gen;
+END_RCPP
+}
+// compile_again_in_core
+SEXP compile_again_in_core(const Rcpp::List& recipe, const Rcpp::List& given, const std::vector<std::vector<std::string>>& changed, const Rcpp::List& host);
+RcppExport SEXP _ilike_compile_again_in_core(SEXP recipeSEXP, SEXP givenSEXP, SEXP changedSEXP, SEXP hostSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type recipe(recipeSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type given(givenSEXP);
+    Rcpp::traits::input_parameter< const std::vector<std::vector<std::string>>& >::type changed(changedSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type host(hostSEXP);
+    rcpp_result_gen = Rcpp::wrap(compile_again_in_core(recipe, given, changed, host));
+    return rcpp_result_gen;
+END_RCPP
+}
+// describe_model
+SEXP describe_model(const std::vector<std::string>& texts, const std::vector<std::string>& names);
+RcppExport SEXP _ilike_describe_model(SEXP textsSEXP, SEXP namesSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type texts(textsSEXP);
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type names(namesSEXP);
+    rcpp_result_gen = Rcpp::wrap(describe_model(texts, names));
+    return rcpp_result_gen;
+END_RCPP
+}
 // entry_points_table
 SEXP entry_points_table();
 RcppExport SEXP _ilike_entry_points_table() {
@@ -937,6 +975,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_ilike_reset_informs", (DL_FUNC) &_ilike_reset_informs, 0},
     {"_ilike_default_seed", (DL_FUNC) &_ilike_default_seed, 0},
     {"_ilike_prepare_recipe_in_core", (DL_FUNC) &_ilike_prepare_recipe_in_core, 8},
+    {"_ilike_compile_in_core", (DL_FUNC) &_ilike_compile_in_core, 4},
+    {"_ilike_compile_again_in_core", (DL_FUNC) &_ilike_compile_again_in_core, 4},
+    {"_ilike_describe_model", (DL_FUNC) &_ilike_describe_model, 2},
     {"_ilike_entry_points_table", (DL_FUNC) &_ilike_entry_points_table, 0},
     {"_ilike_likely_entry_point", (DL_FUNC) &_ilike_likely_entry_point, 2},
     {"_ilike_setting_aliases", (DL_FUNC) &_ilike_setting_aliases, 1},

@@ -43,17 +43,17 @@ RecipeValue kept_numbers(size_t length, const std::vector<size_t> &dimensions)
   return RecipeValue::other(text);
 }
 
-std::string number_text(double value)
+std::string number_text(double value, int most)
 {
   if (std::isnan(value))
     return "NaN";
   if (std::isinf(value))
     return (value > 0) ? "Inf" : "-Inf";
   char text[64];
-  std::snprintf(text, sizeof(text), "%.14e", value);
+  std::snprintf(text, sizeof(text), "%.*e", most - 1, value);
   const double rounded = std::strtod(text, NULL);
   int digits = 1;
-  for (; digits < 15; ++digits)
+  for (; digits < most; ++digits)
   {
     std::snprintf(text, sizeof(text), "%.*e", digits - 1, value);
     if (std::strtod(text, NULL) == rounded)
@@ -699,6 +699,75 @@ void check_initial_values(const RecipeValue &initial_values, const RecipeValue &
         ilike::stop(where + " is declared on [" + number_text(lower) + ", " + number_text(upper) + "], but has a value outside it.");
     }
   }
+}
+
+// ---- what the chosen section says, as the engine takes it
+
+RecipeValue section_method(const RecipeValue &recipe, const std::string &name)
+{
+  RecipeValue found;
+  const RecipeValue &methods = entry(recipe, "method");
+  for (size_t i = 0; methods.is_list() && (i < methods.size()); ++i)
+  {
+    if (!methods[i].contains(name))
+      continue;
+    const RecipeValue &method = methods[i][name];
+    if ((name == "mcmc_weights") || (name == "enk_likelihood_index"))
+    {
+      found = RecipeValue::list();
+      found.push_back(method, "func");
+    }
+    else if (method.contains("type") && method.contains("parameters"))
+    {
+      found = RecipeValue::list();
+      found.push_back(method["type"], "method");
+      found.push_back(method["parameters"], "values");
+    }
+  }
+  return found;
+}
+
+RecipeValue section_sequences(const RecipeValue &recipe, const RecipeValue &constants, const std::string &name)
+{
+  RecipeValue found = RecipeValue::list();
+  const RecipeValue &methods = entry(recipe, "method");
+  for (size_t i = 0; methods.is_list() && (i < methods.size()); ++i)
+  {
+    if (!methods[i].contains(name))
+      continue;
+    const RecipeValue &block = methods[i][name];
+    if (!block.contains("type") || !block.contains("variables") || !block.contains("parameters"))
+      continue;
+    RecipeValue arguments = RecipeValue::list();
+    const RecipeValue &variable = block["variables"], &given = block["parameters"];
+    if (!variable.is_string() || (variable.size() != 1) || !variable.as_string().empty())
+      arguments.push_back(variable);
+    for (size_t k = 0; k < given.size(); ++k)
+    {
+      const std::string &argument = given.name_of(k);
+      if (!given[k].is_string() || (given[k].size() != 1))
+      {
+        arguments.push_back(given[k], argument);
+        continue;
+      }
+      const std::string text = given[k].as_string();
+      if (text.empty())
+        continue;
+      const RecipeValue &constant = entry(constants, text);
+      if (constant.is_null() && argument.empty())
+        ilike::stop(name + " ilike::" + block["type"].as_string() + ": " + text + " uses " + text + ", which is not a run-time constant (in constants).");
+      arguments.push_back(constant.is_null() ? given[k] : constant, argument);
+    }
+    RecipeValue sequence = RecipeValue::list();
+    sequence.push_back(block["type"], "builtin");
+    sequence.push_back(arguments, "arguments");
+    found.push_back(sequence);
+  }
+  if (found.size() == 0)
+    return RecipeValue();
+  RecipeValue output = RecipeValue::list();
+  output.push_back(found, "sequences");
+  return output;
 }
 
 }

@@ -281,77 +281,13 @@ struct Preparation
       }
   }
 
-  // A method of the section (its termination, ...), as the engine takes it; null if there is none
-  RecipeValue method(const std::string &name)
-  {
-    RecipeValue found;
-    const RecipeValue &methods = entry_of(this->recipe(), "method");
-    for (size_t i = 0; methods.is_list() && (i < methods.size()); ++i)
-    {
-      if (!methods[i].contains(name))
-        continue;
-      const RecipeValue &method = methods[i][name];
-      if ((name == "mcmc_weights") || (name == "enk_likelihood_index"))
-      {
-        found = RecipeValue::list();
-        found.push_back(method, "func");
-      }
-      else if (method.contains("type") && method.contains("parameters"))
-      {
-        found = RecipeValue::list();
-        found.push_back(method["type"], "method");
-        found.push_back(method["parameters"], "values");
-      }
-    }
-    return found;
-  }
-
-  // The SMC sequences of the section, as calls of built-in functions: {sequences: [{builtin, arguments}, ...]}.
-  // The variable is a text; another argument that is one is a constant's name. Null if there are none.
+  RecipeValue method(const std::string &name) { return section_method(this->recipe(), name); }
   RecipeValue sequences(const std::string &name)
   {
     // (of a recipe in the old format, whose arguments are expressions of R: R has evaluated them)
     if (!entry_of(this->recipe(), "ilike_evaluated_sequences").is_null())
       return entry_of(this->recipe()["ilike_evaluated_sequences"], name.c_str());
-    RecipeValue found = RecipeValue::list();
-    const RecipeValue &methods = entry_of(this->recipe(), "method"), &constants = this->output.prepared.constants;
-    for (size_t i = 0; methods.is_list() && (i < methods.size()); ++i)
-    {
-      if (!methods[i].contains(name))
-        continue;
-      const RecipeValue &block = methods[i][name];
-      if (!block.contains("type") || !block.contains("variables") || !block.contains("parameters"))
-        continue;
-      RecipeValue arguments = RecipeValue::list();
-      const RecipeValue &variable = block["variables"], &given = block["parameters"];
-      if (!variable.is_string() || (variable.size() != 1) || !variable.as_string().empty())
-        arguments.push_back(variable);
-      for (size_t k = 0; k < given.size(); ++k)
-      {
-        const std::string &argument = given.name_of(k);
-        if (!given[k].is_string() || (given[k].size() != 1))
-        {
-          arguments.push_back(given[k], argument);
-          continue;
-        }
-        const std::string text = given[k].as_string();
-        if (text.empty())
-          continue;
-        const RecipeValue &constant = entry_of(constants, text.c_str());
-        if (constant.is_null() && argument.empty())
-          ilike::stop(name + " ilike::" + block["type"].as_string() + ": " + text + " uses " + text + ", which is not a run-time constant (in constants).");
-        arguments.push_back(constant.is_null() ? given[k] : constant, argument);
-      }
-      RecipeValue sequence = RecipeValue::list();
-      sequence.push_back(block["type"], "builtin");
-      sequence.push_back(arguments, "arguments");
-      found.push_back(sequence);
-    }
-    if (found.size() == 0)
-      return RecipeValue();
-    RecipeValue output = RecipeValue::list();
-    output.push_back(found, "sequences");
-    return output;
+    return section_sequences(this->recipe(), this->output.prepared.constants, name);
   }
 
   // With no sequence given: anneal from the prior (power 0) to the posterior (power 1) in one step.

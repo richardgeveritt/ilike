@@ -56,11 +56,12 @@ target_include_directories(ilike_core SYSTEM PUBLIC
 # PUBLIC: what is linked to the core must see the same types. The integers of
 # Armadillo are of 32 bits, as in RcppArmadillo; its other settings keep it to
 # BLAS and LAPACK, called directly, whatever its installed copy was set up for.
-target_compile_definitions(ilike_core PUBLIC
+set(ILIKE_DEFINITIONS
   ILIKE_WITHOUT_R
   ARMA_32BIT_WORD ARMA_DONT_USE_WRAPPER ARMA_DONT_USE_ARPACK ARMA_DONT_USE_SUPERLU
   ARMA_DONT_USE_HDF5 ARMA_DONT_USE_OPENMP
   BOOST_DISABLE_ASSERTS HIGHFIVE_USE_EIGEN=0 HIGHFIVE_USE_BOOST=0)
+target_compile_definitions(ilike_core PUBLIC ${ILIKE_DEFINITIONS})
 target_link_libraries(ilike_core PUBLIC
   ${ILIKE_TBB_LIBRARY} ${HDF5_C_LIBRARIES} LAPACK::LAPACK Threads::Threads ${CMAKE_DL_LIBS})
 # On macOS a symbol that nothing defines is an error; on Linux only when asked
@@ -68,10 +69,55 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_options(ilike_core PRIVATE "LINKER:--no-undefined")
 endif()
 
+# How a model's C++ is compiled by a program that uses this build: model_compiler.txt, for
+# read_compiler_settings() (../src/model_compiler.h). With the compiler, the settings and the
+# headers of the core itself, since a model shares its types. A model asks nothing of the core's
+# library; it calls LAPACK and BLAS. (-fno-gnu-unique: g++ would make the models in one process
+# share the static variables of inline functions.)
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag(-fno-gnu-unique ILIKE_NO_GNU_UNIQUE)
+set(ILIKE_MODEL_FLAGS "flag -std=gnu++20\nflag -O2\nflag -fPIC\nflag -shared\n")
+if(ILIKE_NO_GNU_UNIQUE AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  string(APPEND ILIKE_MODEL_FLAGS "flag -fno-gnu-unique\n")
+endif()
+if(CMAKE_OSX_SYSROOT)
+  string(APPEND ILIKE_MODEL_FLAGS "flag -isysroot\nflag ${CMAKE_OSX_SYSROOT}\n")
+endif()
+foreach(ARCHITECTURE ${CMAKE_OSX_ARCHITECTURES})
+  string(APPEND ILIKE_MODEL_FLAGS "flag -arch\nflag ${ARCHITECTURE}\n")
+endforeach()
+string(APPEND ILIKE_MODEL_FLAGS "flag -I${ILIKE_ROOT}/inst/include\n")
+set(ILIKE_MODEL_FOLDERS ${ILIKE_ARMADILLO_INCLUDE} ${ILIKE_BOOST_INCLUDE})
+list(REMOVE_DUPLICATES ILIKE_MODEL_FOLDERS)
+foreach(FOLDER ${ILIKE_MODEL_FOLDERS})
+  string(APPEND ILIKE_MODEL_FLAGS "flag -isystem\nflag ${FOLDER}\n")
+endforeach()
+foreach(DEFINITION ${ILIKE_DEFINITIONS})
+  string(APPEND ILIKE_MODEL_FLAGS "flag -D${DEFINITION}\n")
+endforeach()
+foreach(LIBRARY ${LAPACK_LINKER_FLAGS} ${LAPACK_LIBRARIES})
+  if(LIBRARY MATCHES "/([^/]+)\\.framework$") # (macOS's own)
+    string(APPEND ILIKE_MODEL_FLAGS "library -framework\nlibrary ${CMAKE_MATCH_1}\n")
+  else()
+    string(APPEND ILIKE_MODEL_FLAGS "library ${LIBRARY}\n")
+  endif()
+endforeach()
+file(WRITE "${CMAKE_BINARY_DIR}/model_compiler.txt" "# How ilike's models are compiled (written by CMake)\ncompiler ${CMAKE_CXX_COMPILER}\n${ILIKE_MODEL_FLAGS}headers ${ILIKE_ROOT}/inst/include\n")
+
 add_executable(run_core run_core.cpp)
 target_link_libraries(run_core PRIVATE ilike_core)
+add_executable(run_checks run_checks.cpp)
+target_link_libraries(run_checks PRIVATE ilike_core)
+add_executable(run_compiler run_compiler.cpp)
+target_link_libraries(run_compiler PRIVATE ilike_core)
 
 enable_testing()
 add_test(NAME runs_without_r COMMAND run_core "${CMAKE_BINARY_DIR}/results")
+# Some of the checks stored as data: whole model files, compiled and run, one of each kind of run
+set(ILIKE_CHECKS "${ILIKE_ROOT}/tests/testthat/checks")
+add_test(NAME model_files COMMAND run_checks "${CMAKE_BINARY_DIR}/model_compiler.txt" "${CMAKE_BINARY_DIR}"
+  ${ILIKE_CHECKS}/importance_sampling ${ILIKE_CHECKS}/importance_sampling_cpp ${ILIKE_CHECKS}/evaluate_matrix ${ILIKE_CHECKS}/gradient_vector
+  ${ILIKE_CHECKS}/constant_at_run ${ILIKE_CHECKS}/kalman_filter ${ILIKE_CHECKS}/smc_with_mcmc ${ILIKE_CHECKS}/particle_filter ${ILIKE_CHECKS}/evaluate_imported_model ${ILIKE_CHECKS}/constant_new_compile)
+add_test(NAME compiler_driver COMMAND run_compiler "${CMAKE_BINARY_DIR}/model_compiler.txt" "${CMAKE_BINARY_DIR}/compiler_driver")
 add_test(NAME nothing_of_r COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/check_no_r.sh"
   "${CMAKE_BINARY_DIR}" "$<TARGET_FILE:ilike_core>" "$<TARGET_FILE:run_core>")

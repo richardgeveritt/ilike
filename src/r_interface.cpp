@@ -7,6 +7,7 @@
 #include "model_library.h"
 #include "model_source.h"
 #include "builtin_registry.h"
+#include "compiled_recipe.h"
 #include "core_functions.h"
 #include "entry_points.h"
 #include "finite_state_recursions.h"
@@ -20,6 +21,7 @@
 #include "smc_mcmc_move.h"
 #include "transport_plan.h"
 #include "utils.h"
+#include <limits>
 #include <map>
 #include <memory>
 #include <unordered_map>
@@ -217,6 +219,115 @@ SEXP prepare_recipe_in_core(const Rcpp::List &recipe, SEXP section, SEXP constan
   for (const std::string &w : warnings)
     told.push_back({true, w});
   return with_told(output, told);
+}
+
+// ---- compiling a model file (compiled_recipe.h)
+
+// An error of an R function that the core called: it goes back to R as it is, with its class
+struct ConditionFromR : public std::runtime_error
+{
+  ConditionFromR(const std::string &text, const Rcpp::RObject &condition_in) : std::runtime_error(text), condition(condition_in) {}
+  Rcpp::RObject condition;
+};
+
+// What R does for the core while it compiles a file: functions, each of which returns list(value =),
+// or list(error =) with the condition that stopped it (compile_host() in R/ilike_language.R)
+class RCompileHost
+{
+public:
+  RCompileHost(const Rcpp::List &functions_in) : functions(functions_in), objects(std::numeric_limits<R_xlen_t>::max()) {}
+
+  KeptObjects &kept() { return this->objects; }
+
+  template <class... Arguments>
+  Rcpp::RObject call(const char *name, const Arguments &... arguments) const
+  {
+    const Rcpp::Function function = this->functions[name];
+    const Rcpp::List outcome = function(arguments...);
+    if (outcome.containsElementNamed("error"))
+      throw ConditionFromR(Rcpp::as<std::string>(outcome["message"]), outcome["error"]);
+    return outcome["value"];
+  }
+
+  ilike::CompileHost host()
+  {
+    ilike::CompileHost host;
+    host.message = [this](const std::string &text) { this->call("message", text); };
+    host.warning = [this](const std::string &text) { this->call("warning", text); };
+    host.exists = [this](const std::string &path) { return Rcpp::as<bool>(this->call("exists", path)); };
+    host.read_import = [this](const std::string &path) { return Rcpp::as<std::string>(this->call("read_import", path)); };
+    host.build = [this](const ilike::ModelToBuild &model, bool quiet) {
+      const Rcpp::List built(this->call("build", model.text, model.names, Rcpp::RObject(recipe_to_R(model.functions)), Rcpp::RObject(recipe_to_R(model.foreign)),
+                                        model.user_code, model.file, model.solves_equations, model.reads_constants, quiet));
+      ilike::BuiltModel output;
+      output.key = Rcpp::as<std::string>(built["key"]);
+      const Rcpp::List functions = built["functions"];
+      const Rcpp::CharacterVector names = functions.names();
+      for (R_xlen_t i = 0; i < functions.size(); ++i)
+      {
+        const std::string name = Rcpp::as<std::string>(names[i]);
+        this->held.push_back(Rcpp::RObject(functions[i]));
+        output.functions.emplace_back(name, this->objects.take(functions[i], name));
+      }
+      return output; };
+    host.load_code = [this](const std::string &language, const std::string &path, const std::string &code, bool quiet) { this->call("load_code", language, path, code, quiet); };
+    host.with_values = [this](const std::string &, const std::string &expression, const std::vector<std::string> &used, const RecipeValue &constants) {
+      return Rcpp::as<std::string>(this->call("with_values", expression, used, Rcpp::RObject(this->objects.give(constants)))); };
+    host.notes_on_code = [this](const std::string &code) { return value_from_R(this->call("notes_on_code", code)); };
+    host.find_subspace = [this](const RecipeValue &recipe, const RecipeValue &request, const RecipeValue &constants) {
+      const Rcpp::RObject found = this->call("find_subspace", Rcpp::RObject(this->objects.give(recipe)), Rcpp::RObject(recipe_to_R(request)), Rcpp::RObject(this->objects.give(constants)));
+      this->held.push_back(found);
+      return this->objects.take(found); };
+    host.source = this->objects.take(this->functions["source"]);
+    host.whole_factors = Rcpp::as<bool>(this->functions["whole_factors"]);
+    host.moves_in_place = Rcpp::as<bool>(this->functions["moves_in_place"]);
+    return host;
+  }
+
+private:
+  Rcpp::List functions;
+  KeptObjects objects;
+  std::vector<Rcpp::RObject> held; // (so that R keeps what objects refers to)
+};
+
+template <class Function>
+static SEXP compiled_or_condition(const Function &function)
+{
+  return or_refusal([&]() -> SEXP {
+    try
+    {
+      return function();
+    }
+    catch (const ConditionFromR &error)
+    {
+      Rcpp::List output = Rcpp::List::create(error.condition);
+      output.attr("class") = "ilike_condition";
+      return output;
+    } });
+}
+
+// (rng = false: R code runs inside, and may set R's seed)
+// [[Rcpp::export(rng = false)]]
+SEXP compile_in_core(const std::vector<std::string> &texts, const std::vector<std::string> &names, const Rcpp::List &constants, const Rcpp::List &host)
+{
+  return compiled_or_condition([&]() -> SEXP {
+    RCompileHost r(host);
+    return r.kept().give(ilike::compile_recipe(texts, names, r.kept().take(constants), r.host())); });
+}
+
+// The recipe compiled again with these constants (changed: the names of those that need it), or NULL
+// [[Rcpp::export(rng = false)]]
+SEXP compile_again_in_core(const Rcpp::List &recipe, const Rcpp::List &given, const std::vector<std::vector<std::string>> &changed, const Rcpp::List &host)
+{
+  return compiled_or_condition([&]() -> SEXP {
+    RCompileHost r(host);
+    return r.kept().give(ilike::compile_again(r.kept().take(recipe), r.kept().take(given), changed, r.host())); });
+}
+
+// [[Rcpp::export]]
+SEXP describe_model(const std::vector<std::string> &texts, const std::vector<std::string> &names)
+{
+  return or_refusal([&]() -> SEXP { return recipe_to_R(ilike::describe_model(texts, names)); });
 }
 
 // The entry points and their options (entry_points.h).

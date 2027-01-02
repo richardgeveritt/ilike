@@ -2260,24 +2260,9 @@ compile <- function(filenames,
                     error = function(e) ilike_version_error(e, prepared)))
   }
 
-  # Files in the ilike language (dev/ilike-language.md) are read by the C++
-  # parser (I3b). Since 0.0.3.3 (owner, 2026-12-09) files in the old format
-  # (with /***...***/ block lines) are refused, with how to convert them.
-  texts = vapply(filenames, function(f) paste(readLines(f, warn = FALSE), collapse = "\n"), character(1))
-  in_language = vapply(texts, is_ilike_language_text, logical(1))
-  if (!all(in_language))
-  {
-    old = filenames[!in_language]
-    stop(structure(class = c("ilike_old_format_error", "error", "condition"), list(call = NULL, message = paste0(if (length(old) == 1) "The file " else "The files ", paste(old, collapse = ", "),
-                if (length(old) == 1) " is" else " are",
-                " in the old .ilike format (with /***...***/ blocks), which this version of ilike no longer reads. ",
-                "Convert the recipe to the ilike language with convert_ilike_file(), e.g. convert_ilike_file(",
-                if (length(filenames) == 1) paste0("\"", filenames, "\"") else paste0("c(", paste0("\"", filenames, "\"", collapse = ", "), ")"),
-                ", \"recipe.ilike\"), and compile the new file."))))
-  }
-  compile_ilike_language(filenames, unname(texts), keep_temporary_recipe_code = keep_temporary_recipe_code,
-                         given_values = constants, external_packages = external_packages,
-                         julia_bin_dir = julia_bin_dir, julia_required_libraries = julia_required_libraries)
+  compiled_by_core(compile_in_core(model_file_texts(filenames), filenames, tables_as_matrices(as.list(constants)),
+                                   compile_host(list(external_packages = external_packages, julia_bin_dir = julia_bin_dir, julia_required_libraries = julia_required_libraries,
+                                                     keep_temporary_recipe_code = keep_temporary_recipe_code))))
 }
 
 # The blocks of files in the old format, for convert_ilike_file(): one entry for
